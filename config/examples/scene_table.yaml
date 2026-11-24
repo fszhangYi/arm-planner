@@ -1,0 +1,17 @@
+frame: world
+collision_mode: sphere_approx
+obstacles:
+  - id: box1
+    type: aabb
+    pose:
+      xyz: [0.45, -0.28, 0.12]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.10, 0.12, 0.24]
+    enabled: true
+  - id: ball1
+    type: sphere
+    pose:
+      xyz: [0.30, -0.25, 0.18]
+      rpy: [0.0, 0.0, 0.0]
+    radius: 0.05
+    enabled: true

@@ -1,0 +1,8 @@
+numpy>=1.23,<3
+PyYAML>=6.0
+fastapi>=0.110
+uvicorn[standard]>=0.27
+matplotlib>=3.7
+# Optional desktop shell (P3+):
+# PyQt5>=5.15
+# PyQtWebEngine>=5.15

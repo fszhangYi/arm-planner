@@ -1,0 +1,18 @@
+name: demo_6r
+source: dh
+dof: 6
+joint_names: [j1, j2, j3, j4, j5, j6]
+q_min: [-3.14, -1.57, -1.57, -3.14, -1.57, -3.14]
+q_max: [3.14, 1.57, 1.57, 3.14, 1.57, 3.14]
+dh:
+  - { alpha: 0.0, a: 0.0, d: 0.15, theta_offset: 0.0 }
+  - { alpha: -1.57079632679, a: 0.0, d: 0.0, theta_offset: 0.0 }
+  - { alpha: 0.0, a: 0.35, d: 0.0, theta_offset: 0.0 }
+  - { alpha: -1.57079632679, a: 0.0, d: 0.30, theta_offset: 0.0 }
+  - { alpha: 1.57079632679, a: 0.0, d: 0.0, theta_offset: 0.0 }
+  - { alpha: -1.57079632679, a: 0.0, d: 0.08, theta_offset: 0.0 }
+link_radius_approx: 0.04
+mesh_unit: m
+urdf_path: null
+stl_paths: []
+fk_check_tolerance_m: 0.002

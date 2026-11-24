@@ -1,0 +1,8 @@
+{
+  "username": "ccs",
+  "password": "Sbk12345",
+  "auth_enabled": false,
+  "bind_host": "127.0.0.1",
+  "port": 7050,
+  "cookie_name": "arm_planner_session"
+}

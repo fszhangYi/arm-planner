@@ -1,0 +1,20 @@
+# arm-planner
+
+机械臂路径规划定制系统（仿真）。设计文档见仓库根目录三份 md。
+
+## 环境
+
+```bat
+pip install -r requirements.txt
+set PYTHONPATH=src
+```
+
+## P0：命令行规划
+
+```bat
+python -m arm_planner algorithms
+
+python -m arm_planner plan --start 0,0,0,0,0,0 --goal -0.6,0.3,0.2,-0.2,0.4,0.1 --json
+```
+
+默认加载 `config/examples/` 下的 DH 六轴、场景与 RRT 参数。成功时退出码 0，失败为 3。

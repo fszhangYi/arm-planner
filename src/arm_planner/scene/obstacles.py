@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from arm_planner.types import Obstacle, Pose, SceneState
+
+
+def _pose_from_dict(data: dict[str, Any] | None) -> Pose:
+    data = data or {}
+    return Pose(
+        xyz=[float(x) for x in (data.get("xyz") or [0.0, 0.0, 0.0])],
+        rpy=[float(x) for x in (data.get("rpy") or [0.0, 0.0, 0.0])],
+    )
+
+
+def obstacle_from_dict(data: dict[str, Any]) -> Obstacle:
+    return Obstacle(
+        id=str(data["id"]),
+        type=data.get("type", "aabb"),
+        pose=_pose_from_dict(data.get("pose")),
+        radius=float(data["radius"]) if data.get("radius") is not None else None,
+        size=[float(x) for x in data["size"]] if data.get("size") is not None else None,
+        mesh_path=data.get("mesh_path"),
+        enabled=bool(data.get("enabled", True)),
+    )
+
+
+def scene_from_dict(data: dict[str, Any]) -> SceneState:
+    obstacles = [obstacle_from_dict(o) for o in (data.get("obstacles") or [])]
+    return SceneState(
+        frame=str(data.get("frame") or "world"),
+        obstacles=obstacles,
+        collision_mode=data.get("collision_mode") or "sphere_approx",
+    )
+
+
+def load_scene_yaml(path: str | Path) -> SceneState:
+    path = Path(path)
+    with path.open("r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    return scene_from_dict(data)
