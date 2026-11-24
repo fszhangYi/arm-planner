@@ -253,6 +253,16 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             ex / "plan_defaults.yaml",
         )
 
+    @app.post("/api/runtime/load-cs66")
+    def load_cs66() -> dict[str, Any]:
+        """Load Elite CS66 MDH case imported from sensors-arm."""
+        case = examples_dir() / "cs66"
+        return get_service().load_examples_bundle(
+            case / "robot_cs66.yaml",
+            case / "scene_cs66.yaml",
+            case / "plan_defaults.yaml",
+        )
+
     @app.post("/api/runtime/apply-config")
     def apply_config(body: PathBody) -> dict[str, Any]:
         from arm_planner.runtime.reexec import schedule_reexec

@@ -1,0 +1,18 @@
+frame: world
+collision_mode: sphere_approx
+obstacles:
+  # table-ish block under forward workspace (avoid home teach cloud)
+  - id: table
+    type: aabb
+    pose:
+      xyz: [0.45, 0.10, 0.05]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.35, 0.40, 0.08]
+    enabled: true
+  - id: pillar
+    type: sphere
+    pose:
+      xyz: [0.28, -0.15, 0.35]
+      rpy: [0.0, 0.0, 0.0]
+    radius: 0.07
+    enabled: true

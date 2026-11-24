@@ -59,6 +59,7 @@ class DHRobot:
     link_radius_approx: float = 0.04
     warnings: list[str] = field(default_factory=list)
     source: str = "dh"
+    convention: str = "standard"  # standard | mdh (Elite CS MDH)
 
     @property
     def dof(self) -> int:
@@ -71,7 +72,7 @@ class DHRobot:
             joint_names=list(self.joint_names),
             q_min=self.q_min.tolist(),
             q_max=self.q_max.tolist(),
-            source="dh",
+            source="dh" if self.convention == "standard" else "dh",
             has_collision_geometry=False,
             warnings=list(self.warnings),
         )
@@ -91,6 +92,17 @@ class DHRobot:
             raise ValueError(f"q length {q.shape[0]} != dof {self.dof}")
         frames: list[np.ndarray] = [np.eye(4, dtype=float)]
         t = np.eye(4, dtype=float)
+        if self.convention == "mdh":
+            # Elite CS modified DH: T *= RotX(alpha) * Trans(a,0,d) * RotZ(q)
+            for i, row in enumerate(self.dh_rows):
+                alpha = float(row["alpha"])
+                a = float(row["a"])
+                d = float(row["d"])
+                theta = float(q[i] + row.get("theta_offset", 0.0))
+                ti = _rotx(alpha) @ _transl(x=a, z=d) @ _rotz(theta)
+                t = t @ ti
+                frames.append(t.copy())
+            return frames
         for i, row in enumerate(self.dh_rows):
             theta = float(q[i] + row.get("theta_offset", 0.0))
             ti = dh_transform(
@@ -127,6 +139,8 @@ def _precheck(data: dict[str, Any]) -> tuple[list[str], list[str]]:
     q_min = list(data.get("q_min") or [])
     q_max = list(data.get("q_max") or [])
     dh = list(data.get("dh") or [])
+    mdh = data.get("mdh")
+    source = str(data.get("source") or "dh")
     if dof <= 0:
         errors.append("dof must be positive")
     if len(names) != dof:
@@ -137,13 +151,37 @@ def _precheck(data: dict[str, Any]) -> tuple[list[str], list[str]]:
         for i, (lo, hi) in enumerate(zip(q_min, q_max)):
             if float(lo) >= float(hi):
                 errors.append(f"q_min[{i}] >= q_max[{i}]")
-    if data.get("source", "dh") == "dh" and len(dh) != dof:
-        errors.append("dh rows length mismatch")
-    if not data.get("urdf_path") and data.get("source") == "urdf":
+    if source in {"dh", "mdh"}:
+        if mdh:
+            for key in ("alpha_rad", "a_m", "d_m"):
+                vals = list((mdh or {}).get(key) or [])
+                if len(vals) != dof:
+                    errors.append(f"mdh.{key} length mismatch")
+        elif len(dh) != dof:
+            errors.append("dh rows length mismatch")
+    if not data.get("urdf_path") and source == "urdf":
         errors.append("urdf_path required for urdf source")
     if not data.get("has_collision_geometry", False):
         warnings.append("no mesh collision geometry; using link sphere approximation")
     return errors, warnings
+
+
+def _rows_from_mdh(mdh: dict[str, Any]) -> list[dict[str, float]]:
+    alpha = list(mdh["alpha_rad"])
+    a = list(mdh["a_m"])
+    d = list(mdh["d_m"])
+    offs = list(mdh.get("theta_offset") or [0.0] * len(alpha))
+    rows = []
+    for i in range(len(alpha)):
+        rows.append(
+            {
+                "alpha": float(alpha[i]),
+                "a": float(a[i]),
+                "d": float(d[i]),
+                "theta_offset": float(offs[i] if i < len(offs) else 0.0),
+            }
+        )
+    return rows
 
 
 def load_robot_yaml(path: str | Path) -> DHRobot:
@@ -153,14 +191,23 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
     errors, warnings = _precheck(data)
     if errors:
         raise ValueError("; ".join(errors))
-    if data.get("source", "dh") != "dh":
-        raise ValueError("P0 only supports source=dh robots")
+    source = str(data.get("source") or "dh")
+    if source not in {"dh", "mdh"}:
+        raise ValueError(f"unsupported robot source={source} (need dh|mdh)")
+    convention = str(data.get("dh_convention") or ("mdh" if source == "mdh" else "standard"))
+    if data.get("mdh"):
+        rows = _rows_from_mdh(data["mdh"])
+        convention = "mdh"
+    else:
+        rows = list(data["dh"])
     return DHRobot(
         name=str(data.get("name") or path.stem),
         joint_names=list(data["joint_names"]),
         q_min=np.asarray(data["q_min"], dtype=float),
         q_max=np.asarray(data["q_max"], dtype=float),
-        dh_rows=list(data["dh"]),
+        dh_rows=rows,
         link_radius_approx=float(data.get("link_radius_approx", 0.04)),
         warnings=warnings,
+        source=source,
+        convention=convention,
     )

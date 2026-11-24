@@ -167,6 +167,17 @@ document.getElementById("btnLoadExamples").addEventListener("click", async () =>
   await refreshModelScene();
   await refreshHealth();
 });
+document.getElementById("btnLoadCs66").addEventListener("click", async () => {
+  await api("/api/runtime/load-cs66", { method: "POST", body: "{}" });
+  // sensors-arm teach pose1 -> pose8 (rad)
+  document.getElementById("start").value =
+    "3.0423,-1.8483,1.8505,-2.7710,4.6625,0.0060";
+  document.getElementById("goal").value =
+    "3.0340,-2.0041,1.9962,-1.5091,4.7527,0.0061";
+  await refreshModelScene();
+  await refreshHealth();
+  document.getElementById("status").textContent = "已加载 Elite CS66（sensors-arm MDH）";
+});
 document.getElementById("btnExit").addEventListener("click", async () => {
   if (!confirm("确认安全退出？")) return;
   try {

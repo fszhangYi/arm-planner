@@ -30,6 +30,18 @@ python -m arm_planner web --port 7050
 浏览器打开 `http://127.0.0.1:7050/`，可加载示例并运行规划、算法对比与 PNG 导出。  
 UI 图标由 `tools/generate_icons.py`（pycairo）生成；结果「三维」页使用 Three.js 显示 FK 轨迹。
 
+## sensors-arm CS66 试跑
+
+Elite CS66 MDH 来自 `sensors-arm` 的 `elite_cs66` 剖面，已写入 `config/examples/cs66/`。
+
+```bat
+set PYTHONPATH=src
+python scripts/try_cs66.py
+python -m arm_planner plan --robot config/examples/cs66/robot_cs66.yaml --scene config/examples/cs66/scene_cs66.yaml --defaults config/examples/cs66/plan_defaults.yaml --start 3.0423,-1.8483,1.8505,-2.7710,4.6625,0.0060 --goal 3.0340,-2.0041,1.9962,-1.5091,4.7527,0.0061
+```
+
+Web 页可点「CS66」加载同一案例。
+
 已注册算法：`astar` `prm` `apf` `rrt` `rrt_star` `bi_rrt` `apf_rrt` `bi_apf_rrt` `informed_rrt_star`。
 
 登录默认关闭（`config/host.json` 中 `auth_enabled`）；开启后访问 `/login`，默认账号见同文件。

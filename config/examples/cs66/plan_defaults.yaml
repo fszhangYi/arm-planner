@@ -1,0 +1,13 @@
+space: joint
+seed: 7
+max_iterations: 8000
+goal_tolerance: 0.15
+step_size: 0.12
+collision_resolution: 0.08
+timeout_s: 60
+return_tree: false
+tree_max_nodes: 2000
+strict_params: false
+default_algorithm: rrt
+extra:
+  goal_bias: 0.2

@@ -1,0 +1,22 @@
+# Elite CS66 from sensors-arm (elite_cs66 MDH pack / G26562)
+name: elite_cs66
+source: mdh
+dh_convention: mdh
+dof: 6
+joint_names: [joint1, joint2, joint3, joint4, joint5, joint6]
+# soft limits ±363° from teach / URDF
+q_min: [-6.33554518474, -6.33554518474, -6.33554518474, -6.33554518474, -6.33554518474, -6.33554518474]
+q_max: [6.33554518474, 6.33554518474, 6.33554518474, 6.33554518474, 6.33554518474, 6.33554518474]
+mdh:
+  alpha_rad: [0.0, 1.5708, 0.0, 0.0, 1.5708, -1.5708]
+  a_m: [0.0, 0.0, -0.427807, -0.391197, 0.0, 0.0]
+  d_m: [0.162458, 0.0, 0.0, 0.147834, 0.0958973, 0.094623]
+link_radius_approx: 0.06
+mesh_unit: m
+urdf_path: null
+notes: Imported from sensors-arm cs66_kin profile elite_cs66
+fk_check_tolerance_m: 0.005
+# teach pose1 flange xyz (m) for smoke check
+teach_pose1_xyz_m: [0.409165, 0.10309, 0.627906]
+teach_pose1_joint_deg: [174.316, -105.899, 106.028, -158.769, 267.136, 0.344]
+teach_pose8_joint_deg: [173.84, -114.826, 114.373, -86.466, 272.31, 0.349]
