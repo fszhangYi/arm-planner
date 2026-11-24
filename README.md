@@ -42,3 +42,10 @@ start_desktop.bat
 
 `desktop --ui` 需要安装 `PyQt5` 与 `PyQtWebEngine`；未安装时自动回退系统浏览器。  
 网页「安全退出」会调用 `POST /api/shutdown` 结束进程。
+
+## P4：Windows 打包入口
+
+根目录 `win-win-build.bat` → `packaging/build_windows.ps1`。
+
+要求：官方 CPython（拒绝 conda Qt）、可装 PyInstaller。产物名带时间戳。  
+可选仿真桥接：`adapters/coppelia.py`、`matlab_bridge.py`、`ros_bridge.py`（按确认单启用，默认未实现）。
