@@ -32,3 +32,13 @@ python -m arm_planner web --port 7050
 已注册算法：`astar` `prm` `apf` `rrt` `rrt_star` `bi_rrt` `apf_rrt` `bi_apf_rrt` `informed_rrt_star`。
 
 登录默认关闭（`config/host.json` 中 `auth_enabled`）；开启后访问 `/login`，默认账号见同文件。
+
+## P3：启动脚本 / 桌面壳
+
+```bat
+start_web.bat
+start_desktop.bat
+```
+
+`desktop --ui` 需要安装 `PyQt5` 与 `PyQtWebEngine`；未安装时自动回退系统浏览器。  
+网页「安全退出」会调用 `POST /api/shutdown` 结束进程。

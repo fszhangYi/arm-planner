@@ -248,9 +248,20 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             ex / "plan_defaults.yaml",
         )
 
+    @app.post("/api/runtime/apply-config")
+    def apply_config(body: PathBody) -> dict[str, Any]:
+        from arm_planner.runtime.reexec import schedule_reexec
+
+        try:
+            return schedule_reexec(body.path)
+        except ValueError as exc:
+            raise ServiceError("config_invalid", str(exc), 400) from exc
+
     @app.post("/api/shutdown")
     def shutdown() -> dict[str, Any]:
-        return {"ok": True, "message": "shutdown requested (noop until desktop shell)"}
+        from arm_planner.runtime.shutdown import request_shutdown
+
+        return request_shutdown()
 
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")

@@ -28,6 +28,13 @@ def _build_parser() -> argparse.ArgumentParser:
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=7050)
     web.add_argument("--no-examples", action="store_true")
+    web.add_argument("--config", "-c", type=Path, default=None, help="case dir to load")
+
+    desk = sub.add_parser("desktop", help="Start desktop shell (browser or PyQt)")
+    desk.add_argument("--host", default="127.0.0.1")
+    desk.add_argument("--port", type=int, default=7050)
+    desk.add_argument("--ui", action="store_true", help="PyQt WebEngine window")
+    desk.add_argument("--no-ui", action="store_true", help="system browser only")
 
     sub.add_parser("algorithms", help="List registered algorithms")
     return p
@@ -46,11 +53,34 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "web":
-        from arm_planner.web.server import run_uvicorn
+        from arm_planner.web.deps import get_service, set_service
+        from arm_planner.web.server import create_app
+        import uvicorn
 
+        set_service(svc)
+        if args.config:
+            svc.load_case_dir(args.config)
+        elif not args.no_examples:
+            ex = examples_dir()
+            svc.load_examples_bundle(ex / "robot_dh_6r.yaml", ex / "scene_table.yaml", ex / "plan_defaults.yaml")
         print(f"[arm-planner] web http://{args.host}:{args.port}/")
-        run_uvicorn(host=args.host, port=args.port, load_examples=not args.no_examples)
+        app = create_app(svc)
+        from arm_planner.runtime.shutdown import bind, install_signal_handlers
+
+        install_signal_handlers()
+        config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+        server = uvicorn.Server(config)
+        bind(server=server, on_stop=svc.request_cancel)
+        server.run()
         return 0
+
+    if args.cmd == "desktop":
+        from arm_planner.desktop_entry import run_desktop
+
+        use_ui = not args.no_ui
+        if args.ui:
+            use_ui = True
+        return run_desktop(host=args.host, port=args.port, use_ui=use_ui)
 
     if args.cmd == "plan":
         ex = examples_dir()
