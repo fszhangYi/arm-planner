@@ -4,28 +4,49 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>arm-planner</title>
+  <link rel="icon" type="image/png" href="/icons/favicon.png" />
   <link rel="stylesheet" href="/css/app.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
 </head>
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">arm-planner</div>
+      <div class="brand">
+        <img class="icon icon-lg" src="/icons/brand.png" alt="" />
+        <span>arm-planner</span>
+      </div>
       <div class="topbar-actions">
-        <span id="healthPill" class="pill warn">connecting</span>
-        <button id="btnLoadExamples" class="btn">加载示例</button>
-        <button id="btnExit" class="btn danger">安全退出</button>
+        <span id="healthPill" class="pill warn">
+          <img id="healthIcon" class="icon" src="/icons/health-warn.png" alt="" />
+          <span id="healthText">connecting</span>
+        </span>
+        <button id="btnLoadExamples" class="btn">
+          <img class="icon" src="/icons/load.png" alt="" />加载示例
+        </button>
+        <button id="btnExit" class="btn danger">
+          <img class="icon" src="/icons/exit.png" alt="" />安全退出
+        </button>
       </div>
     </header>
 
     <main class="layout">
       <section class="panel">
-        <h2>模型 / 场景</h2>
+        <h2><img class="icon" src="/icons/model.png" alt="" />模型 / 场景</h2>
+        <div class="subhead"><img class="icon icon-sm" src="/icons/model.png" alt="" />Robot</div>
         <pre id="modelBox" class="mono">未加载</pre>
+        <div class="subhead"><img class="icon icon-sm" src="/icons/scene.png" alt="" />Scene</div>
         <pre id="sceneBox" class="mono"></pre>
       </section>
 
       <section class="panel">
-        <h2>规划</h2>
+        <h2><img class="icon" src="/icons/plan.png" alt="" />规划</h2>
         <label>算法
           <select id="algorithm"></select>
         </label>
@@ -42,22 +63,36 @@
           <input id="maxIter" type="number" value="5000" />
         </label>
         <div class="row">
-          <button id="btnRun" class="btn primary">运行</button>
-          <button id="btnCancel" class="btn" disabled>取消</button>
+          <button id="btnRun" class="btn primary">
+            <img class="icon" src="/icons/run.png" alt="" />运行
+          </button>
+          <button id="btnCancel" class="btn" disabled>
+            <img class="icon" src="/icons/cancel.png" alt="" />取消
+          </button>
         </div>
         <div class="row">
-          <button id="btnCompare" class="btn">对比 rrt/apf_rrt/bi_rrt</button>
-          <button id="btnExport" class="btn">导出 PNG</button>
+          <button id="btnCompare" class="btn">
+            <img class="icon" src="/icons/compare.png" alt="" />对比 rrt/apf_rrt/bi_rrt
+          </button>
+          <button id="btnExport" class="btn">
+            <img class="icon" src="/icons/export.png" alt="" />导出 PNG
+          </button>
         </div>
         <p id="status" class="muted"></p>
       </section>
 
       <section class="panel grow">
-        <h2>结果</h2>
+        <h2><img class="icon" src="/icons/viz.png" alt="" />结果</h2>
         <div class="tabs">
-          <button class="tab active" data-tab="metrics">指标</button>
-          <button class="tab" data-tab="path">路径</button>
-          <button class="tab" data-tab="viz">示意</button>
+          <button class="tab active" data-tab="metrics">
+            <img class="icon icon-sm" src="/icons/metrics.png" alt="" />指标
+          </button>
+          <button class="tab" data-tab="path">
+            <img class="icon icon-sm" src="/icons/path.png" alt="" />路径
+          </button>
+          <button class="tab" data-tab="viz">
+            <img class="icon icon-sm" src="/icons/viz.png" alt="" />三维
+          </button>
         </div>
         <div id="tab-metrics" class="tab-pane active">
           <pre id="metricsBox" class="mono">尚无结果</pre>
@@ -66,13 +101,13 @@
           <pre id="pathBox" class="mono"></pre>
         </div>
         <div id="tab-viz" class="tab-pane">
-          <canvas id="vizCanvas" width="640" height="400"></canvas>
+          <div id="vizHost" class="viz-host" aria-label="Three.js workspace"></div>
+          <p class="muted viz-hint">拖拽旋转 · 滚轮缩放 · 末端轨迹青线 · 臂姿回放</p>
         </div>
       </section>
     </main>
   </div>
   <script src="/js/api.js"></script>
-  <script src="/js/viz3d.js"></script>
-  <script src="/js/app.js"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>

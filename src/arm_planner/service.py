@@ -194,3 +194,45 @@ class PlanningService:
             "planning": self.planning,
             "model_loaded": self.robot is not None,
         }
+
+    def trajectory_fk(self, result: Optional[PlanResult] = None) -> dict[str, Any]:
+        """Link polyline samples for each waypoint (for Three.js workspace view)."""
+        with self._lock:
+            robot = self.robot
+            scene = self.scene
+            plan = result or self.last_result
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        if plan is None or not plan.path:
+            raise ServiceError("not_found", "尚无路径可导出 FK", 404)
+
+        frames: list[dict[str, Any]] = []
+        for wp in plan.path:
+            q = np.asarray(wp.q, dtype=float)
+            link_ts = robot.fk(q)
+            links = [[float(t[0, 3]), float(t[1, 3]), float(t[2, 3])] for t in link_ts]
+            ee = links[-1]
+            frames.append({"q": list(wp.q), "links": links, "ee": ee})
+
+        obstacles = []
+        for obs in scene.obstacles:
+            if not obs.enabled:
+                continue
+            obstacles.append(
+                {
+                    "id": obs.id,
+                    "type": obs.type,
+                    "xyz": list(obs.pose.xyz),
+                    "rpy": list(obs.pose.rpy),
+                    "radius": obs.radius,
+                    "size": list(obs.size) if obs.size else None,
+                }
+            )
+        return {
+            "job_id": plan.job_id,
+            "algorithm": plan.algorithm,
+            "success": plan.success,
+            "frames": frames,
+            "obstacles": obstacles,
+            "tree": plan.tree.to_dict() if plan.tree else None,
+        }

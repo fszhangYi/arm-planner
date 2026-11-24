@@ -27,7 +27,8 @@ set PYTHONPATH=src
 python -m arm_planner web --port 7050
 ```
 
-浏览器打开 `http://127.0.0.1:7050/`，可加载示例并运行规划、算法对比与 PNG 导出。
+浏览器打开 `http://127.0.0.1:7050/`，可加载示例并运行规划、算法对比与 PNG 导出。  
+UI 图标由 `tools/generate_icons.py`（pycairo）生成；结果「三维」页使用 Three.js 显示 FK 轨迹。
 
 已注册算法：`astar` `prm` `apf` `rrt` `rrt_star` `bi_rrt` `apf_rrt` `bi_apf_rrt` `informed_rrt_star`。
 

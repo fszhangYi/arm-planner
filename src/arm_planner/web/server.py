@@ -28,6 +28,7 @@ PUBLIC_PREFIXES = (
     "/login",
     "/css/",
     "/js/",
+    "/icons/",
 )
 
 
@@ -183,6 +184,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         if last is None:
             raise ServiceError("not_found", "尚无规划结果", 404)
         return last.to_dict()
+
+    @app.get("/api/plan/last/trajectory_fk")
+    def plan_trajectory_fk() -> dict[str, Any]:
+        return get_service().trajectory_fk()
 
     @app.get("/api/plan/compare/last")
     def compare_last() -> dict[str, Any]:

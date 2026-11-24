@@ -1,5 +1,11 @@
+import { initArmViz, showTrajectory, resize as resizeViz } from "./viz3d.js";
+
 function parseVec(text) {
-  return text.split(",").map((s) => s.trim()).filter(Boolean).map(Number);
+  return text
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(Number);
 }
 
 function setPlanning(active) {
@@ -7,15 +13,21 @@ function setPlanning(active) {
   document.getElementById("btnCancel").disabled = !active;
 }
 
-async function refreshHealth() {
+function setHealth(ok, text) {
   const pill = document.getElementById("healthPill");
+  const icon = document.getElementById("healthIcon");
+  const label = document.getElementById("healthText");
+  label.textContent = text;
+  pill.className = "pill " + (ok ? "ok" : "warn");
+  icon.src = ok ? "/icons/health-ok.png" : "/icons/health-warn.png";
+}
+
+async function refreshHealth() {
   try {
     const h = await api("/api/health");
-    pill.textContent = h.model_loaded ? "ready" : "no model";
-    pill.className = "pill " + (h.ok ? "ok" : "warn");
+    setHealth(!!h.ok, h.model_loaded ? "ready" : "no model");
   } catch (_) {
-    pill.textContent = "down";
-    pill.className = "pill warn";
+    setHealth(false, "down");
   }
 }
 
@@ -46,6 +58,15 @@ async function loadAlgorithms() {
   });
 }
 
+async function refreshVizFromLast() {
+  try {
+    const traj = await api("/api/plan/last/trajectory_fk");
+    showTrajectory(traj);
+  } catch (_) {
+    /* no path yet */
+  }
+}
+
 function showResult(result) {
   document.getElementById("metricsBox").textContent = JSON.stringify(
     {
@@ -61,8 +82,8 @@ function showResult(result) {
   document.getElementById("pathBox").textContent = (result.path || [])
     .map((p, i) => `${i}: [${p.q.map((v) => v.toFixed(4)).join(", ")}]`)
     .join("\n");
-  drawPathSketch(document.getElementById("vizCanvas"), result);
   document.getElementById("status").textContent = result.metrics.message || "";
+  refreshVizFromLast();
 }
 
 async function runPlan() {
@@ -78,7 +99,10 @@ async function runPlan() {
         max_iterations: Number(document.getElementById("maxIter").value),
       },
     };
-    const result = await api("/api/plan/run", { method: "POST", body: JSON.stringify(body) });
+    const result = await api("/api/plan/run", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
     showResult(result);
   } catch (e) {
     document.getElementById("status").textContent = e.message || String(e);
@@ -94,6 +118,9 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
     document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "viz") {
+      resizeViz();
+    }
   });
 });
 
@@ -111,7 +138,10 @@ document.getElementById("btnCompare").addEventListener("click", async () => {
       goal: parseVec(document.getElementById("goal").value),
       params: { seed: Number(document.getElementById("seed").value) },
     };
-    const result = await api("/api/plan/compare", { method: "POST", body: JSON.stringify(body) });
+    const result = await api("/api/plan/compare", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
     document.getElementById("metricsBox").textContent = JSON.stringify(result.ranking, null, 2);
     document.getElementById("status").textContent = "对比完成";
     if (result.runs && result.runs[0]) showResult(result.runs[0]);
@@ -148,6 +178,7 @@ document.getElementById("btnExit").addEventListener("click", async () => {
 });
 
 (async function boot() {
+  initArmViz(document.getElementById("vizHost"));
   await refreshHealth();
   await loadAlgorithms();
   await refreshModelScene();

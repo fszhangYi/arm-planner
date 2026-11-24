@@ -36,10 +36,35 @@ html, body {
   border-bottom: 1px solid var(--border); z-index: 10;
 }
 .brand {
+  display: flex; align-items: center; gap: 10px;
   font-weight: 650; font-size: 18px;
+}
+.brand > span {
   background: linear-gradient(120deg, #e7ecf3 25%, #3dd6c6 70%, #f0b429 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
+.icon {
+  width: 18px; height: 18px; vertical-align: -4px;
+  margin-right: 6px; flex: 0 0 auto;
+}
+.icon-sm { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.icon-lg { width: 28px; height: 28px; margin-right: 0; }
+.btn .icon { margin-right: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 4px; }
+.pill .icon { margin-right: 0; width: 14px; height: 14px; }
+.subhead {
+  display: flex; align-items: center;
+  color: var(--muted); font-size: 11px; letter-spacing: 0.06em;
+  text-transform: uppercase; margin: 8px 0 4px;
+}
+.tab { display: inline-flex; align-items: center; }
+.viz-host {
+  width: 100%; min-height: 380px;
+  border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; background: #080c14;
+}
+.viz-host canvas { display: block; width: 100% !important; }
+.viz-hint { margin: 8px 0 0; font-size: 12px; }
 .topbar-actions { display: flex; gap: 8px; align-items: center; }
 .layout {
   display: grid;
@@ -57,6 +82,7 @@ html, body {
 .panel h2 {
   margin: 0 0 12px; font-size: 12px; letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--muted); font-weight: 600;
+  display: flex; align-items: center; gap: 2px;
 }
 label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
 input, select {
@@ -90,7 +116,3 @@ input, select {
 .tab.active { color: var(--accent); border-color: var(--accent); }
 .tab-pane { display: none; }
 .tab-pane.active { display: block; }
-#vizCanvas {
-  width: 100%; max-width: 640px; background: #080c14;
-  border: 1px solid var(--border); border-radius: 8px;
-}

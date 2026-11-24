@@ -4,12 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>登录 — arm-planner</title>
+  <link rel="icon" type="image/png" href="/icons/favicon.png" />
   <link rel="stylesheet" href="/css/app.css" />
   <link rel="stylesheet" href="/css/login.css" />
 </head>
 <body class="login-page">
   <div class="login-main">
     <div class="login-brand">
+      <img class="login-logo" src="/icons/brand.png" alt="" />
       <div class="login-brand-name">arm-planner</div>
       <div class="muted">机械臂路径规划控制台</div>
     </div>
@@ -17,7 +19,9 @@
       <label>用户名 <input id="username" value="ccs" autocomplete="username" /></label>
       <label>密码 <input id="password" type="password" value="Sbk12345" autocomplete="current-password" /></label>
       <div class="login-error" id="loginError" hidden></div>
-      <button class="btn primary" type="submit">登录</button>
+      <button class="btn primary" type="submit">
+        <img class="icon" src="/icons/login.png" alt="" />登录
+      </button>
     </form>
   </div>
   <script src="/js/api.js"></script>

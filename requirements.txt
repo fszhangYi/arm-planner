@@ -3,6 +3,7 @@ PyYAML>=6.0
 fastapi>=0.110
 uvicorn[standard]>=0.27
 matplotlib>=3.7
+pycairo>=1.25
 # Optional desktop shell / packaging (P3/P4):
 # PyQt5>=5.15
 # PyQtWebEngine>=5.15
