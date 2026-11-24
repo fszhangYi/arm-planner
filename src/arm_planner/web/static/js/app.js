@@ -181,32 +181,44 @@ document.getElementById("btnExport").addEventListener("click", async function ()
   }
 });
 document.getElementById("btnLoadExamples").addEventListener("click", async function () {
-  await api("/api/runtime/load-examples", { method: "POST", body: "{}" });
-  document.getElementById("start").value = "0,0,0,0,0,0";
-  document.getElementById("goal").value = "-0.6,0.3,0.2,-0.2,0.4,0.1";
-  await refreshModelScene();
-  await refreshHealth();
-  await previewCurrentPose();
+  document.getElementById("status").textContent = "正在加载示例…";
+  try {
+    await api("/api/runtime/load-examples", { method: "POST", body: "{}" });
+    document.getElementById("start").value = "0,0,0,0,0,0";
+    document.getElementById("goal").value = "-0.6,0.3,0.2,-0.2,0.4,0.1";
+    await refreshModelScene();
+    await refreshHealth();
+    await previewCurrentPose();
+    document.getElementById("status").textContent = "示例已加载";
+  } catch (e) {
+    document.getElementById("status").textContent = "加载示例失败: " + (e.message || String(e));
+  }
 });
 document.getElementById("btnLoadCs66").addEventListener("click", async function () {
-  await api("/api/runtime/load-cs66", { method: "POST", body: "{}" });
-  document.getElementById("start").value =
-    "3.0423,-1.8483,1.8505,-2.7710,4.6625,0.0060";
-  document.getElementById("goal").value =
-    "3.0340,-2.0041,1.9962,-1.5091,4.7527,0.0061";
-  await refreshModelScene();
-  await refreshHealth();
-  document.getElementById("status").textContent = "已加载 Elite CS66（sensors-arm URDF/MDH）";
-  // Switch to 3D tab so canvas has size, then preview + load mesh
-  document.querySelector('.tab[data-tab="viz"]').click();
-  await previewCurrentPose();
+  document.getElementById("status").textContent = "正在加载 CS66…";
   try {
-    const st = await api("/api/runtime/models-status");
-    if (!st.mounted) {
-      document.getElementById("status").textContent =
-        "CS66 已加载，但未挂载 sensors-arm 网格目录（仅显示连杆近似）。设置 SENSORS_ARM_MODELS。";
-    }
-  } catch (_) {}
+    await api("/api/runtime/load-cs66", { method: "POST", body: "{}" });
+    document.getElementById("start").value =
+      "3.0423,-1.8483,1.8505,-2.7710,4.6625,0.0060";
+    document.getElementById("goal").value =
+      "3.0340,-2.0041,1.9962,-1.5091,4.7527,0.0061";
+    await refreshModelScene();
+    await refreshHealth();
+    document.getElementById("status").textContent = "已加载 Elite CS66（sensors-arm URDF/MDH）";
+    document.querySelector('.tab[data-tab="viz"]').click();
+    await previewCurrentPose();
+    try {
+      const st = await api("/api/runtime/models-status");
+      if (!st.mounted) {
+        document.getElementById("status").textContent =
+          "CS66 已加载，但未挂载 sensors-arm 网格目录（仅显示连杆近似）。设置 SENSORS_ARM_MODELS。";
+      }
+    } catch (_) {}
+  } catch (e) {
+    document.getElementById("status").textContent =
+      "CS66 加载失败: " + (e.message || String(e)) +
+      "（若为 Method Not Allowed，请关掉旧的 python/web 进程后重启）";
+  }
 });
 document.getElementById("btnExit").addEventListener("click", async function () {
   if (!confirm("确认安全退出？")) return;
