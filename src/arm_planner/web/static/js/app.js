@@ -101,6 +101,37 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
 document.getElementById("btnCancel").addEventListener("click", async () => {
   await api("/api/plan/cancel", { method: "POST", body: "{}" });
 });
+document.getElementById("btnCompare").addEventListener("click", async () => {
+  setPlanning(true);
+  document.getElementById("status").textContent = "对比中…";
+  try {
+    const body = {
+      algorithms: ["rrt", "apf_rrt", "bi_rrt"],
+      start: parseVec(document.getElementById("start").value),
+      goal: parseVec(document.getElementById("goal").value),
+      params: { seed: Number(document.getElementById("seed").value) },
+    };
+    const result = await api("/api/plan/compare", { method: "POST", body: JSON.stringify(body) });
+    document.getElementById("metricsBox").textContent = JSON.stringify(result.ranking, null, 2);
+    document.getElementById("status").textContent = "对比完成";
+    if (result.runs && result.runs[0]) showResult(result.runs[0]);
+  } catch (e) {
+    document.getElementById("status").textContent = e.message || String(e);
+  } finally {
+    setPlanning(false);
+  }
+});
+document.getElementById("btnExport").addEventListener("click", async () => {
+  try {
+    const out = await api("/api/plan/export/png", {
+      method: "POST",
+      body: JSON.stringify({ views: ["workspace", "joints", "tree"] }),
+    });
+    document.getElementById("status").textContent = "已导出: " + JSON.stringify(out.files);
+  } catch (e) {
+    document.getElementById("status").textContent = e.message || String(e);
+  }
+});
 document.getElementById("btnLoadExamples").addEventListener("click", async () => {
   await api("/api/runtime/load-examples", { method: "POST", body: "{}" });
   await refreshModelScene();

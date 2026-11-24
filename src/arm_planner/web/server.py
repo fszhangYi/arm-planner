@@ -5,14 +5,30 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from arm_planner import __version__
+from arm_planner.adapters.matplotlib_export import export_plan_pngs
+from arm_planner.auth import (
+    authenticate,
+    create_session,
+    destroy_session,
+    get_session,
+    load_auth_config,
+)
 from arm_planner.paths import config_dir, examples_dir
 from arm_planner.service import PlanningService, ServiceError
 from arm_planner.web.deps import get_service, set_service
+
+PUBLIC_PREFIXES = (
+    "/api/health",
+    "/api/auth/",
+    "/login",
+    "/css/",
+    "/js/",
+)
 
 
 class PlanRunBody(BaseModel):
@@ -38,6 +54,16 @@ class SceneBody(BaseModel):
     obstacles: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+class ExportBody(BaseModel):
+    job_id: Optional[str] = None
+    views: list[str] = Field(default_factory=lambda: ["workspace", "joints", "tree"])
+
+
 def _error_response(exc: ServiceError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.http_status,
@@ -45,7 +71,7 @@ def _error_response(exc: ServiceError) -> JSONResponse:
             "ok": False,
             "error": exc.code,
             "message": exc.message,
-            "authRequired": False,
+            "authRequired": exc.code == "auth_required",
             "loginPath": "/login",
             "detail": {},
         },
@@ -56,10 +82,35 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     if service is not None:
         set_service(service)
     app = FastAPI(title="arm-planner", version=__version__)
+    static_dir = Path(__file__).resolve().parent / "static"
 
     @app.exception_handler(ServiceError)
     async def service_error_handler(_: Request, exc: ServiceError) -> JSONResponse:
         return _error_response(exc)
+
+    @app.middleware("http")
+    async def auth_gate(request: Request, call_next):
+        cfg = load_auth_config()
+        path = request.url.path
+        if not cfg.enabled:
+            return await call_next(request)
+        if path == "/" or path.startswith(PUBLIC_PREFIXES) or path == "/favicon.ico":
+            return await call_next(request)
+        if path.startswith("/api/"):
+            token = request.cookies.get(cfg.cookie_name)
+            if not get_session(token, cfg):
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "ok": False,
+                        "error": "auth_required",
+                        "message": "未登录",
+                        "authRequired": True,
+                        "loginPath": "/login",
+                        "detail": {},
+                    },
+                )
+        return await call_next(request)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -67,12 +118,45 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
 
     @app.get("/api/auth/status")
     def auth_status() -> dict[str, Any]:
-        host = _load_host()
-        return {"auth_enabled": bool(host.get("auth_enabled", False))}
+        cfg = load_auth_config()
+        return {"auth_enabled": cfg.enabled}
 
     @app.get("/api/auth/me")
-    def auth_me() -> dict[str, Any]:
-        return {"authenticated": True, "username": "local", "auth_disabled": True}
+    def auth_me(request: Request) -> dict[str, Any]:
+        cfg = load_auth_config()
+        sess = get_session(request.cookies.get(cfg.cookie_name), cfg)
+        if not cfg.enabled:
+            return {"authenticated": True, "username": "local", "auth_disabled": True}
+        if not sess:
+            return {"authenticated": False}
+        return {"authenticated": True, "username": sess.get("username")}
+
+    @app.post("/api/auth/login")
+    def auth_login(body: LoginBody) -> JSONResponse:
+        cfg = load_auth_config()
+        if not cfg.enabled:
+            return JSONResponse({"ok": True, "auth_disabled": True})
+        if not authenticate(body.username, body.password, cfg):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "error": "auth_required", "message": "登录失败"},
+            )
+        token = create_session(body.username, cfg)
+        resp = JSONResponse({"ok": True, "username": body.username})
+        resp.set_cookie(cfg.cookie_name, token, httponly=True, samesite="lax", path="/")
+        return resp
+
+    @app.post("/api/auth/logout")
+    def auth_logout(request: Request) -> JSONResponse:
+        cfg = load_auth_config()
+        destroy_session(request.cookies.get(cfg.cookie_name))
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(cfg.cookie_name, path="/")
+        return resp
+
+    @app.get("/login")
+    def login_page() -> FileResponse:
+        return FileResponse(static_dir / "login.html")
 
     @app.get("/api/plan/algorithms")
     def algorithms() -> dict[str, Any]:
@@ -100,6 +184,13 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             raise ServiceError("not_found", "尚无规划结果", 404)
         return last.to_dict()
 
+    @app.get("/api/plan/compare/last")
+    def compare_last() -> dict[str, Any]:
+        last = get_service().last_compare
+        if last is None:
+            raise ServiceError("not_found", "尚无对比结果", 404)
+        return last.to_dict()
+
     @app.post("/api/plan/cancel")
     def plan_cancel() -> dict[str, Any]:
         get_service().request_cancel()
@@ -109,6 +200,21 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def plan_compare(body: CompareBody) -> dict[str, Any]:
         result = get_service().run_compare(body.algorithms, body.start, body.goal, body.params)
         return result.to_dict()
+
+    @app.post("/api/plan/export/png")
+    def export_png(body: ExportBody) -> dict[str, Any]:
+        svc = get_service()
+        result = svc.last_result
+        if result is None:
+            raise ServiceError("not_found", "尚无规划结果", 404)
+        if body.job_id and body.job_id != result.job_id:
+            raise ServiceError("not_found", "job_id 不匹配最近结果", 404)
+        # ensure tree for tree view
+        if "tree" in body.views and result.tree is None:
+            # re-run not automatic; export sketch without tree edges
+            pass
+        files = export_plan_pngs(result, views=body.views)
+        return {"ok": True, "files": files}
 
     @app.get("/api/model")
     def get_model() -> dict[str, Any]:
@@ -144,10 +250,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
 
     @app.post("/api/shutdown")
     def shutdown() -> dict[str, Any]:
-        # Full async force-exit wired in P3; P1 acknowledges cleanly.
         return {"ok": True, "message": "shutdown requested (noop until desktop shell)"}
 
-    static_dir = Path(__file__).resolve().parent / "static"
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
 

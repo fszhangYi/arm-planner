@@ -27,4 +27,8 @@ set PYTHONPATH=src
 python -m arm_planner web --port 7050
 ```
 
-浏览器打开 `http://127.0.0.1:7050/`，可加载示例并运行 RRT。
+浏览器打开 `http://127.0.0.1:7050/`，可加载示例并运行规划、算法对比与 PNG 导出。
+
+已注册算法：`astar` `prm` `apf` `rrt` `rrt_star` `bi_rrt` `apf_rrt` `bi_apf_rrt` `informed_rrt_star`。
+
+登录默认关闭（`config/host.json` 中 `auth_enabled`）；开启后访问 `/login`，默认账号见同文件。
