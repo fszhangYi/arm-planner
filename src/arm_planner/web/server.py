@@ -29,6 +29,8 @@ PUBLIC_PREFIXES = (
     "/css/",
     "/js/",
     "/icons/",
+    "/vendor/",
+    "/models/",
 )
 
 
@@ -63,6 +65,10 @@ class LoginBody(BaseModel):
 class ExportBody(BaseModel):
     job_id: Optional[str] = None
     views: list[str] = Field(default_factory=lambda: ["workspace", "joints", "tree"])
+
+
+class PreviewBody(BaseModel):
+    q: list[float]
 
 
 def _error_response(exc: ServiceError) -> JSONResponse:
@@ -189,6 +195,21 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def plan_trajectory_fk() -> dict[str, Any]:
         return get_service().trajectory_fk()
 
+    @app.post("/api/model/preview_fk")
+    def model_preview_fk(body: PreviewBody) -> dict[str, Any]:
+        return get_service().preview_fk(body.q)
+
+    @app.get("/api/runtime/models-status")
+    def models_status() -> dict[str, Any]:
+        from arm_planner.paths_models import sensors_arm_models_dir
+
+        root = sensors_arm_models_dir()
+        return {
+            "mounted": root is not None,
+            "path": str(root) if root else None,
+            "cs66_urdf": "/models/cs66/cs66.urdf" if root else None,
+        }
+
     @app.get("/api/plan/compare/last")
     def compare_last() -> dict[str, Any]:
         last = get_service().last_compare
@@ -277,6 +298,12 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         from arm_planner.runtime.shutdown import request_shutdown
 
         return request_shutdown()
+
+    from arm_planner.paths_models import sensors_arm_models_dir
+
+    models_root = sensors_arm_models_dir()
+    if models_root is not None:
+        app.mount("/models", StaticFiles(directory=str(models_root)), name="models")
 
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")

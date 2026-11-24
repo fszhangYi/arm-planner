@@ -6,14 +6,10 @@
   <title>arm-planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
   <link rel="stylesheet" href="/css/app.css" />
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-    }
-  }
-  </script>
+  <script src="/vendor/three.min.js"></script>
+  <script src="/vendor/OrbitControls.js"></script>
+  <script src="/vendor/STLLoader.js"></script>
+  <script src="/vendor/URDFLoader.js"></script>
 </head>
 <body>
   <div class="app">
@@ -87,30 +83,31 @@
       <section class="panel grow">
         <h2><img class="icon" src="/icons/viz.png" alt="" />结果</h2>
         <div class="tabs">
-          <button class="tab active" data-tab="metrics">
+          <button class="tab" data-tab="metrics">
             <img class="icon icon-sm" src="/icons/metrics.png" alt="" />指标
           </button>
           <button class="tab" data-tab="path">
             <img class="icon icon-sm" src="/icons/path.png" alt="" />路径
           </button>
-          <button class="tab" data-tab="viz">
+          <button class="tab active" data-tab="viz">
             <img class="icon icon-sm" src="/icons/viz.png" alt="" />三维
           </button>
         </div>
-        <div id="tab-metrics" class="tab-pane active">
+        <div id="tab-metrics" class="tab-pane">
           <pre id="metricsBox" class="mono">尚无结果</pre>
         </div>
         <div id="tab-path" class="tab-pane">
           <pre id="pathBox" class="mono"></pre>
         </div>
-        <div id="tab-viz" class="tab-pane">
+        <div id="tab-viz" class="tab-pane active">
           <div id="vizHost" class="viz-host" aria-label="Three.js workspace"></div>
-          <p class="muted viz-hint">拖拽旋转 · 滚轮缩放 · 末端轨迹青线 · 臂姿回放</p>
+          <p id="vizHint" class="muted viz-hint">拖拽旋转 · 滚轮缩放</p>
         </div>
       </section>
     </main>
   </div>
   <script src="/js/api.js"></script>
-  <script type="module" src="/js/app.js"></script>
+  <script src="/js/viz3d.js"></script>
+  <script src="/js/app.js"></script>
 </body>
 </html>

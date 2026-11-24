@@ -1,9 +1,9 @@
-import { initArmViz, showTrajectory, resize as resizeViz } from "./viz3d.js";
-
 function parseVec(text) {
   return text
     .split(",")
-    .map((s) => s.trim())
+    .map(function (s) {
+      return s.trim();
+    })
     .filter(Boolean)
     .map(Number);
 }
@@ -50,7 +50,7 @@ async function loadAlgorithms() {
   const sel = document.getElementById("algorithm");
   sel.innerHTML = "";
   const data = await api("/api/plan/algorithms");
-  (data.algorithms || []).forEach((name) => {
+  (data.algorithms || []).forEach(function (name) {
     const opt = document.createElement("option");
     opt.value = name;
     opt.textContent = name;
@@ -58,12 +58,24 @@ async function loadAlgorithms() {
   });
 }
 
+async function previewCurrentPose() {
+  try {
+    const traj = await api("/api/model/preview_fk", {
+      method: "POST",
+      body: JSON.stringify({ q: parseVec(document.getElementById("start").value) }),
+    });
+    ArmViz.showTrajectory(traj);
+  } catch (e) {
+    document.getElementById("status").textContent = e.message || String(e);
+  }
+}
+
 async function refreshVizFromLast() {
   try {
     const traj = await api("/api/plan/last/trajectory_fk");
-    showTrajectory(traj);
+    ArmViz.showTrajectory(traj);
   } catch (_) {
-    /* no path yet */
+    await previewCurrentPose();
   }
 }
 
@@ -80,7 +92,9 @@ function showResult(result) {
     2
   );
   document.getElementById("pathBox").textContent = (result.path || [])
-    .map((p, i) => `${i}: [${p.q.map((v) => v.toFixed(4)).join(", ")}]`)
+    .map(function (p, i) {
+      return i + ": [" + p.q.map(function (v) { return v.toFixed(4); }).join(", ") + "]";
+    })
     .join("\n");
   document.getElementById("status").textContent = result.metrics.message || "";
   refreshVizFromLast();
@@ -112,28 +126,32 @@ async function runPlan() {
   }
 }
 
-document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+document.querySelectorAll(".tab").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    document.querySelectorAll(".tab").forEach(function (b) {
+      b.classList.remove("active");
+    });
+    document.querySelectorAll(".tab-pane").forEach(function (p) {
+      p.classList.remove("active");
+    });
     btn.classList.add("active");
     document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "viz") {
-      resizeViz();
+      ArmViz.resize();
     }
   });
 });
 
 document.getElementById("btnRun").addEventListener("click", runPlan);
-document.getElementById("btnCancel").addEventListener("click", async () => {
+document.getElementById("btnCancel").addEventListener("click", async function () {
   await api("/api/plan/cancel", { method: "POST", body: "{}" });
 });
-document.getElementById("btnCompare").addEventListener("click", async () => {
+document.getElementById("btnCompare").addEventListener("click", async function () {
   setPlanning(true);
   document.getElementById("status").textContent = "对比中…";
   try {
     const body = {
-      algorithms: ["rrt", "apf_rrt", "bi_rrt"],
+      algorithms: ["rrt", "bi_rrt", "apf_rrt"],
       start: parseVec(document.getElementById("start").value),
       goal: parseVec(document.getElementById("goal").value),
       params: { seed: Number(document.getElementById("seed").value) },
@@ -151,7 +169,7 @@ document.getElementById("btnCompare").addEventListener("click", async () => {
     setPlanning(false);
   }
 });
-document.getElementById("btnExport").addEventListener("click", async () => {
+document.getElementById("btnExport").addEventListener("click", async function () {
   try {
     const out = await api("/api/plan/export/png", {
       method: "POST",
@@ -162,35 +180,48 @@ document.getElementById("btnExport").addEventListener("click", async () => {
     document.getElementById("status").textContent = e.message || String(e);
   }
 });
-document.getElementById("btnLoadExamples").addEventListener("click", async () => {
+document.getElementById("btnLoadExamples").addEventListener("click", async function () {
   await api("/api/runtime/load-examples", { method: "POST", body: "{}" });
+  document.getElementById("start").value = "0,0,0,0,0,0";
+  document.getElementById("goal").value = "-0.6,0.3,0.2,-0.2,0.4,0.1";
   await refreshModelScene();
   await refreshHealth();
+  await previewCurrentPose();
 });
-document.getElementById("btnLoadCs66").addEventListener("click", async () => {
+document.getElementById("btnLoadCs66").addEventListener("click", async function () {
   await api("/api/runtime/load-cs66", { method: "POST", body: "{}" });
-  // sensors-arm teach pose1 -> pose8 (rad)
   document.getElementById("start").value =
     "3.0423,-1.8483,1.8505,-2.7710,4.6625,0.0060";
   document.getElementById("goal").value =
     "3.0340,-2.0041,1.9962,-1.5091,4.7527,0.0061";
   await refreshModelScene();
   await refreshHealth();
-  document.getElementById("status").textContent = "已加载 Elite CS66（sensors-arm MDH）";
+  document.getElementById("status").textContent = "已加载 Elite CS66（sensors-arm URDF/MDH）";
+  // Switch to 3D tab so canvas has size, then preview + load mesh
+  document.querySelector('.tab[data-tab="viz"]').click();
+  await previewCurrentPose();
+  try {
+    const st = await api("/api/runtime/models-status");
+    if (!st.mounted) {
+      document.getElementById("status").textContent =
+        "CS66 已加载，但未挂载 sensors-arm 网格目录（仅显示连杆近似）。设置 SENSORS_ARM_MODELS。";
+    }
+  } catch (_) {}
 });
-document.getElementById("btnExit").addEventListener("click", async () => {
+document.getElementById("btnExit").addEventListener("click", async function () {
   if (!confirm("确认安全退出？")) return;
   try {
     await api("/api/shutdown", { method: "POST", body: "{}" });
-  } catch (_) {
-    /* process may die before response */
-  }
+  } catch (_) {}
   document.getElementById("status").textContent = "退出已发出";
 });
 
 (async function boot() {
-  initArmViz(document.getElementById("vizHost"));
+  ArmViz.init(document.getElementById("vizHost"), document.getElementById("vizHint"));
   await refreshHealth();
   await loadAlgorithms();
   await refreshModelScene();
+  try {
+    await previewCurrentPose();
+  } catch (_) {}
 })();
