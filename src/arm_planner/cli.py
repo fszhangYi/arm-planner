@@ -24,6 +24,11 @@ def _build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--seed", type=int, default=None)
     plan.add_argument("--json", action="store_true", help="print full JSON result")
 
+    web = sub.add_parser("web", help="Start FastAPI web UI (P1)")
+    web.add_argument("--host", default="127.0.0.1")
+    web.add_argument("--port", type=int, default=7050)
+    web.add_argument("--no-examples", action="store_true")
+
     sub.add_parser("algorithms", help="List registered algorithms")
     return p
 
@@ -38,6 +43,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "algorithms":
         print("\n".join(svc.algorithms()))
+        return 0
+
+    if args.cmd == "web":
+        from arm_planner.web.server import run_uvicorn
+
+        print(f"[arm-planner] web http://{args.host}:{args.port}/")
+        run_uvicorn(host=args.host, port=args.port, load_examples=not args.no_examples)
         return 0
 
     if args.cmd == "plan":

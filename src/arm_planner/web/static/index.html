@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>arm-planner</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">arm-planner</div>
+      <div class="topbar-actions">
+        <span id="healthPill" class="pill warn">connecting</span>
+        <button id="btnLoadExamples" class="btn">加载示例</button>
+        <button id="btnExit" class="btn danger">安全退出</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel">
+        <h2>模型 / 场景</h2>
+        <pre id="modelBox" class="mono">未加载</pre>
+        <pre id="sceneBox" class="mono"></pre>
+      </section>
+
+      <section class="panel">
+        <h2>规划</h2>
+        <label>算法
+          <select id="algorithm"></select>
+        </label>
+        <label>起点 q
+          <input id="start" class="mono" value="0,0,0,0,0,0" />
+        </label>
+        <label>终点 q
+          <input id="goal" class="mono" value="-0.6,0.3,0.2,-0.2,0.4,0.1" />
+        </label>
+        <label>seed
+          <input id="seed" type="number" value="42" />
+        </label>
+        <label>max_iterations
+          <input id="maxIter" type="number" value="5000" />
+        </label>
+        <div class="row">
+          <button id="btnRun" class="btn primary">运行</button>
+          <button id="btnCancel" class="btn" disabled>取消</button>
+        </div>
+        <p id="status" class="muted"></p>
+      </section>
+
+      <section class="panel grow">
+        <h2>结果</h2>
+        <div class="tabs">
+          <button class="tab active" data-tab="metrics">指标</button>
+          <button class="tab" data-tab="path">路径</button>
+          <button class="tab" data-tab="viz">示意</button>
+        </div>
+        <div id="tab-metrics" class="tab-pane active">
+          <pre id="metricsBox" class="mono">尚无结果</pre>
+        </div>
+        <div id="tab-path" class="tab-pane">
+          <pre id="pathBox" class="mono"></pre>
+        </div>
+        <div id="tab-viz" class="tab-pane">
+          <canvas id="vizCanvas" width="640" height="400"></canvas>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/js/api.js"></script>
+  <script src="/js/viz3d.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

@@ -18,3 +18,13 @@ python -m arm_planner plan --start 0,0,0,0,0,0 --goal -0.6,0.3,0.2,-0.2,0.4,0.1 
 ```
 
 默认加载 `config/examples/` 下的 DH 六轴、场景与 RRT 参数。成功时退出码 0，失败为 3。
+
+## P1：Web 界面
+
+```bat
+pip install -r requirements.txt
+set PYTHONPATH=src
+python -m arm_planner web --port 7050
+```
+
+浏览器打开 `http://127.0.0.1:7050/`，可加载示例并运行 RRT。
