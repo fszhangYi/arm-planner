@@ -63,6 +63,32 @@ def active_config_pointer() -> Path:
     return user_data_dir() / "configs" / "active_config.path"
 
 
+def profile_config_dir(profile_id: str) -> Path:
+    """Per-profile user overrides (scene.yaml, tool.yaml, …)."""
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(profile_id))
+    path = user_data_dir() / "configs" / "profiles" / safe
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def last_profile_pointer() -> Path:
+    ensure_user_dirs()
+    return user_data_dir() / "configs" / "last_profile.id"
+
+
+def read_last_profile_id() -> str | None:
+    path = last_profile_pointer()
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8").strip()
+    return text or None
+
+
+def write_last_profile_id(profile_id: str) -> None:
+    ensure_user_dirs()
+    last_profile_pointer().write_text(str(profile_id).strip() + "\n", encoding="utf-8")
+
+
 def startup_log_path() -> Path:
     ensure_user_dirs()
     return local_app_dir() / "startup.log"

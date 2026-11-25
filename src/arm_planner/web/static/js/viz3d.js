@@ -11,13 +11,22 @@
   let stickGroup;
   let obstacleGroup;
   let pathGroup;
+  let trajLineGroup;
   let poseGroup;
   let draftGroup;
   let toolGroup;
   let urdfRobot = null;
   let hostEl = null;
   let frames = [];
+  let pathFrames = [];
+  let trajFrames = [];
   let frameIndex = 0;
+  let playMode = "trajectory"; // trajectory | path
+  let showPathLine = true;
+  let showTrajLine = true;
+  let playTime = 0;
+  let lastAnimWall = 0;
+  let trajDuration = 0;
   let lastTick = 0;
   let hintEl = null;
   let pendingUrdf = null;
@@ -143,11 +152,13 @@
     stickGroup = new THREE.Group();
     obstacleGroup = new THREE.Group();
     pathGroup = new THREE.Group();
+    trajLineGroup = new THREE.Group();
     poseGroup = new THREE.Group();
     draftGroup = new THREE.Group();
     toolGroup = new THREE.Group();
     root.add(obstacleGroup);
     root.add(pathGroup);
+    root.add(trajLineGroup);
     root.add(stickGroup);
     root.add(poseGroup);
     root.add(draftGroup);
@@ -489,18 +500,84 @@
     }
   }
 
-  function drawPath(frameList) {
+  function _eePoints(frameList) {
+    return (frameList || [])
+      .filter(function (f) {
+        return f && f.ee;
+      })
+      .map(function (f) {
+        return robotToThree(f.ee[0], f.ee[1], f.ee[2]);
+      });
+  }
+
+  function drawPathPreview(frameList) {
     clearGroup(pathGroup);
-    const pts = (frameList || []).map(function (f) {
-      return robotToThree(f.ee[0], f.ee[1], f.ee[2]);
+    pathGroup.visible = showPathLine;
+    const pts = _eePoints(frameList);
+    if (pts.length < 1) return;
+    if (pts.length >= 2) {
+      const geom = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineDashedMaterial({
+        color: 0x3dd6c6,
+        dashSize: 0.04,
+        gapSize: 0.025,
+        linewidth: 2,
+      });
+      const line = new THREE.Line(geom, mat);
+      line.computeLineDistances();
+      pathGroup.add(line);
+    }
+    // Waypoint markers — geometric path nodes
+    pts.forEach(function (p, i) {
+      const r = i === 0 || i === pts.length - 1 ? 0.018 : 0.012;
+      const sph = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 12, 10),
+        new THREE.MeshStandardMaterial({
+          color: i === 0 ? 0x4ade80 : i === pts.length - 1 ? 0x60a5fa : 0x3dd6c6,
+          transparent: true,
+          opacity: 0.92,
+        })
+      );
+      sph.position.copy(p);
+      pathGroup.add(sph);
     });
+  }
+
+  function drawTrajPreview(frameList) {
+    clearGroup(trajLineGroup);
+    trajLineGroup.visible = showTrajLine;
+    const pts = _eePoints(frameList);
     if (pts.length < 2) return;
-    pathGroup.add(
+    trajLineGroup.add(
       new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0x3dd6c6 })
+        new THREE.LineBasicMaterial({ color: 0xf0b429 })
       )
     );
+  }
+
+  function applyFrame(fr) {
+    if (!fr) return;
+    if (urdfRobot) paintUrdfJoints(fr.q);
+    else drawStick(fr.links);
+    drawToolViz(fr.tool_viz, fr.tool_spheres);
+  }
+
+  function findFrameByTime(list, t) {
+    if (!list || !list.length) return null;
+    if (t <= 0) return list[0];
+    for (let i = 0; i < list.length; i++) {
+      const ti = list[i].t != null ? Number(list[i].t) : i;
+      if (ti >= t) return list[i];
+    }
+    return list[list.length - 1];
+  }
+
+  function redrawRouteLines() {
+    drawPathPreview(pathFrames);
+    drawTrajPreview(trajFrames.length ? trajFrames : []);
+    pathGroup.visible = showPathLine;
+    trajLineGroup.visible = showTrajLine;
   }
 
   function fitCamera(links) {
@@ -869,14 +946,49 @@
   }
 
   function showTrajectory(data, opts) {
+    // Legacy single-list API — treat as path preview + play source.
     opts = opts || {};
-    frames = (data && data.frames) || [];
+    const list = (data && data.frames) || [];
+    showWorkspace({
+      path_frames: list,
+      traj_frames: [],
+      frames: list,
+      obstacles: data && data.obstacles,
+      urdf: data && data.urdf,
+      start_pose: data && data.start_pose,
+      goal_pose: data && data.goal_pose,
+      tool: data && data.tool,
+    }, opts);
+  }
+
+  function showWorkspace(data, opts) {
+    opts = opts || {};
+    pathFrames = (data && data.path_frames) || [];
+    trajFrames = (data && data.traj_frames) || [];
+    if (!pathFrames.length && data && data.frames) pathFrames = data.frames;
+    // Playback source: timed trajectory when available.
+    if (playMode === "trajectory" && trajFrames.length) {
+      frames = trajFrames;
+    } else if (pathFrames.length) {
+      frames = pathFrames;
+    } else {
+      frames = trajFrames;
+    }
     frameIndex = 0;
+    playTime = 0;
+    lastAnimWall = 0;
+    trajDuration = 0;
+    if (data && data.trajectory && data.trajectory.duration != null) {
+      trajDuration = Number(data.trajectory.duration) || 0;
+    } else if (trajFrames.length && trajFrames[trajFrames.length - 1].t != null) {
+      trajDuration = Number(trajFrames[trajFrames.length - 1].t) || 0;
+    }
+
     if (data && data.obstacles) setObstacles(data.obstacles, false);
-    drawPath(frames);
+    redrawRouteLines();
+
     if (frames.length) {
-      drawStick(frames[0].links);
-      drawToolViz(frames[0].tool_viz, frames[0].tool_spheres);
+      applyFrame(frames[0]);
       if (data.urdf) loadUrdf(data.urdf);
       else {
         stickGroup.visible = true;
@@ -889,29 +1001,24 @@
       } else {
         stickGroup.visible = true;
       }
-      // Keep orbit/zoom unless explicitly asked to fit, or first paint.
       const forceFit = !!opts.fitCamera;
       const keep =
         !forceFit &&
         (opts.keepCamera === true || userLockedView || cameraFitted);
       if (!keep) fitCamera(frames[0].links);
-      if (frames[0].tool_viz && frames[0].tool_viz.enabled) {
-        const tv = frames[0].tool_viz;
-        if (tv.shape === "box" && tv.size) {
-          setHint(
-            "工具盒包络 · " +
-              Number(tv.size[0]).toFixed(3) +
-              "×" +
-              Number(tv.size[1]).toFixed(3) +
-              "×" +
-              Number(tv.size[2]).toFixed(3) +
-              " m"
-          );
-        } else {
-          const r = tv.radius != null ? Number(tv.radius).toFixed(3) : "-";
-          const h = tv.height != null ? Number(tv.height).toFixed(3) : "-";
-          setHint("工具包络已更新 · Ø=" + r + " × h=" + h + " m");
-        }
+
+      const nPath = pathFrames.length;
+      const nTraj = trajFrames.length;
+      if (nTraj > 0) {
+        setHint(
+          "路径 " +
+            nPath +
+            " 路点（青虚线）· 轨迹 " +
+            nTraj +
+            " 采样（琥珀实线）· 播放跟真实轨迹时间"
+        );
+      } else if (nPath > 0) {
+        setHint("路径 " + nPath + " 路点 · 尚无时间轨迹");
       }
     } else {
       drawToolViz(null, []);
@@ -921,19 +1028,48 @@
     }
   }
 
+  function setPlayMode(mode) {
+    playMode = mode === "path" ? "path" : "trajectory";
+    if (playMode === "trajectory" && trajFrames.length) frames = trajFrames;
+    else if (pathFrames.length) frames = pathFrames;
+    else frames = trajFrames;
+    frameIndex = 0;
+    playTime = 0;
+    if (frames[0]) applyFrame(frames[0]);
+  }
+
+  function setRouteVisibility(opts) {
+    opts = opts || {};
+    if (opts.path != null) showPathLine = !!opts.path;
+    if (opts.traj != null) showTrajLine = !!opts.traj;
+    redrawRouteLines();
+  }
+
   function frameIntervalMs() {
     return 70 / playbackSpeed;
   }
 
   function animate(t) {
     requestAnimationFrame(animate);
-    if (!playbackPaused && frames.length > 1 && t - lastTick > frameIntervalMs()) {
-      lastTick = t;
-      frameIndex = (frameIndex + 1) % frames.length;
-      const fr = frames[frameIndex];
-      if (urdfRobot) paintUrdfJoints(fr.q);
-      else drawStick(fr.links);
-      drawToolViz(fr.tool_viz, fr.tool_spheres);
+    const wallDt = lastAnimWall ? (t - lastAnimWall) / 1000 : 0;
+    lastAnimWall = t;
+
+    if (!playbackPaused && frames.length > 1) {
+      const timed =
+        playMode === "trajectory" &&
+        trajFrames.length > 1 &&
+        trajFrames[0].t != null;
+      if (timed) {
+        const dur = trajDuration > 1e-9 ? trajDuration : trajFrames[trajFrames.length - 1].t || 1;
+        playTime += wallDt * playbackSpeed;
+        if (playTime > dur) playTime = playTime % dur;
+        const fr = findFrameByTime(trajFrames, playTime);
+        if (fr) applyFrame(fr);
+      } else if (t - lastTick > frameIntervalMs()) {
+        lastTick = t;
+        frameIndex = (frameIndex + 1) % frames.length;
+        applyFrame(frames[frameIndex]);
+      }
     }
     if (controls) controls.update();
     if (renderer && scene && camera) renderer.render(scene, camera);
@@ -943,6 +1079,9 @@
     init: init,
     resize: resize,
     showTrajectory: showTrajectory,
+    showWorkspace: showWorkspace,
+    setPlayMode: setPlayMode,
+    setRouteVisibility: setRouteVisibility,
     setEndpointPoses: setEndpointPoses,
     loadUrdf: loadUrdf,
     setPlaybackSpeed: setPlaybackSpeed,

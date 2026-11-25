@@ -4,7 +4,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional  # noqa: F401 — Any used by _fk_frame / workspace payloads
 
 import numpy as np
 import yaml
@@ -14,7 +14,9 @@ from arm_planner.planners._result import make_result
 from arm_planner.planners.registry import get_planner, list_algorithms, register_defaults
 from arm_planner.robot.dh import DHRobot, load_robot_yaml
 from arm_planner.scene.collision import CollisionChecker
-from arm_planner.scene.obstacles import load_scene_yaml, scene_from_dict
+from arm_planner.paths import profile_config_dir, write_last_profile_id
+from arm_planner.scene.obstacles import load_scene_yaml, save_scene_yaml, scene_from_dict
+from arm_planner.trajectory.generate import generate_timed_trajectory
 from arm_planner.types import (
     CompareResult,
     JointState,
@@ -22,6 +24,8 @@ from arm_planner.types import (
     PlanParams,
     PlanResult,
     SceneState,
+    TimedTrajectory,
+    TrajectoryParams,
 )
 
 
@@ -39,11 +43,46 @@ class PlanningService:
         self.robot: Optional[DHRobot] = None
         self.scene: SceneState = SceneState()
         self.defaults = PlanParams()
+        self.traj_defaults = TrajectoryParams()
         self.last_result: Optional[PlanResult] = None
         self.last_compare: Optional[CompareResult] = None
+        self.last_trajectory: Optional[TimedTrajectory] = None
+        self.current_profile_id: Optional[str] = None
+        self.last_scene_persist_path: Optional[str] = None
         self._lock = threading.RLock()
         self.cancel_flag = threading.Event()
         self.planning = False
+
+    def set_current_profile(self, profile_id: str | None) -> None:
+        with self._lock:
+            self.current_profile_id = str(profile_id) if profile_id else None
+        if profile_id:
+            try:
+                write_last_profile_id(str(profile_id))
+            except OSError:
+                pass
+
+    def profile_scene_override_path(self, profile_id: Optional[str] = None) -> Optional[Path]:
+        pid = profile_id if profile_id is not None else self.current_profile_id
+        if not pid:
+            return None
+        return profile_config_dir(str(pid)) / "scene.yaml"
+
+    def persist_scene(self) -> Optional[str]:
+        """Write current scene to the active profile's user override YAML."""
+        with self._lock:
+            scene = self.scene
+            path = self.profile_scene_override_path()
+        if path is None:
+            # No profile yet — still keep a global override so edits are not lost.
+            path = profile_config_dir("_default") / "scene.yaml"
+        try:
+            saved = save_scene_yaml(path, scene)
+        except OSError as exc:
+            raise ServiceError("persist_failed", f"场景无法写入磁盘: {exc}", 500) from exc
+        with self._lock:
+            self.last_scene_persist_path = str(saved)
+        return str(saved)
 
     def load_robot(self, path: str | Path) -> dict[str, Any]:
         robot = load_robot_yaml(path)
@@ -57,11 +96,31 @@ class PlanningService:
             self.scene = scene
         return scene.to_dict()
 
-    def set_scene(self, data: dict[str, Any]) -> dict[str, Any]:
+    def load_scene_with_override(
+        self, builtin_path: str | Path, profile_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Load builtin scene, then replace with user override if present."""
+        if profile_id:
+            self.set_current_profile(profile_id)
+        override = self.profile_scene_override_path(profile_id)
+        if override is not None and override.exists():
+            out = self.load_scene(override)
+            out["source"] = "user_override"
+            out["source_path"] = str(override)
+            return out
+        out = self.load_scene(builtin_path)
+        out["source"] = "builtin"
+        out["source_path"] = str(builtin_path)
+        return out
+
+    def set_scene(self, data: dict[str, Any], *, persist: bool = True) -> dict[str, Any]:
         scene = scene_from_dict(data)
         with self._lock:
             self.scene = scene
-        return scene.to_dict()
+        out = scene.to_dict()
+        if persist:
+            out["persisted_to"] = self.persist_scene()
+        return out
 
     def get_tool(self) -> dict[str, Any]:
         with self._lock:
@@ -115,10 +174,14 @@ class PlanningService:
         robot_yaml: str | Path,
         scene_yaml: str | Path,
         plan_yaml: str | Path,
+        *,
+        profile_id: Optional[str] = None,
     ) -> dict[str, Any]:
+        if profile_id:
+            self.set_current_profile(profile_id)
         return {
             "robot": self.load_robot(robot_yaml),
-            "scene": self.load_scene(scene_yaml),
+            "scene": self.load_scene_with_override(scene_yaml, profile_id=profile_id),
             "defaults": self.load_plan_defaults(plan_yaml),
         }
 
@@ -222,7 +285,7 @@ class PlanningService:
                         checker,
                         raw,
                         float(params.collision_resolution),
-                        rounds=60,
+                        rounds=int(params.extra.get("shortcut_rounds", 48)),
                     )
                     if len(short) < len(raw):
                         result.path = [JointState(p.tolist()) for p in short]
@@ -240,6 +303,20 @@ class PlanningService:
                         ]
             with self._lock:
                 self.last_result = result
+                self.last_trajectory = None
+            # Step 3: path → timed trajectory (only when planning succeeded).
+            if result.success and result.path and len(result.path) >= 2:
+                try:
+                    traj = self.generate_trajectory(result=result)
+                    with self._lock:
+                        self.last_trajectory = traj
+                    result.warnings = list(result.warnings or []) + [
+                        f"轨迹已生成 duration={traj.duration:.3f}s samples={traj.n_samples}"
+                    ]
+                except Exception as exc:  # noqa: BLE001 — keep plan success even if traj fails
+                    result.warnings = list(result.warnings or []) + [
+                        f"轨迹生成失败: {exc}"
+                    ]
             return result
         finally:
             with self._lock:
@@ -265,8 +342,10 @@ class PlanningService:
             [
                 {
                     "algorithm": r.algorithm,
+                    "job_id": r.job_id,
                     "path_length": r.metrics.path_length,
                     "time_ms": r.metrics.time_ms,
+                    "n_waypoints": r.metrics.n_waypoints,
                     "success": r.success,
                 }
                 for r in runs
@@ -276,7 +355,55 @@ class PlanningService:
         result = CompareResult(compare_id=str(uuid.uuid4()), runs=runs, ranking=ranking)
         with self._lock:
             self.last_compare = result
+            # Activate the best-ranked successful run (else first run).
+            best = next((r for r in runs if r.algorithm == ranking[0]["algorithm"]), runs[0])
+            self.last_result = best
+            self.last_trajectory = None
+        if best.success and best.path and len(best.path) >= 2:
+            try:
+                self.generate_trajectory(result=best)
+            except Exception:
+                pass
         return result
+
+    def select_compare_run(
+        self,
+        *,
+        algorithm: Optional[str] = None,
+        job_id: Optional[str] = None,
+        index: Optional[int] = None,
+    ) -> PlanResult:
+        """Activate one run from the last compare as current plan + regenerate trajectory."""
+        with self._lock:
+            cmp = self.last_compare
+        if cmp is None or not cmp.runs:
+            raise ServiceError("not_found", "尚无对比结果可切换", 404)
+
+        chosen: Optional[PlanResult] = None
+        if job_id:
+            chosen = next((r for r in cmp.runs if r.job_id == job_id), None)
+        elif algorithm:
+            matches = [r for r in cmp.runs if r.algorithm == algorithm]
+            chosen = matches[-1] if matches else None
+        elif index is not None:
+            if index < 0 or index >= len(cmp.runs):
+                raise ServiceError("validation_error", f"index 越界: {index}", 400)
+            chosen = cmp.runs[index]
+        else:
+            raise ServiceError("validation_error", "请提供 algorithm / job_id / index 之一", 400)
+
+        if chosen is None:
+            raise ServiceError("not_found", "对比结果中未找到该算法/任务", 404)
+
+        with self._lock:
+            self.last_result = chosen
+            self.last_trajectory = None
+        if chosen.success and chosen.path and len(chosen.path) >= 2:
+            try:
+                self.generate_trajectory(result=chosen)
+            except Exception as exc:  # noqa: BLE001
+                chosen.warnings = list(chosen.warnings or []) + [f"轨迹生成失败: {exc}"]
+        return chosen
 
     def health(self) -> dict[str, Any]:
         return {
@@ -397,8 +524,100 @@ class PlanningService:
         out.update(self._viz_meta())
         return out
 
+    def get_trajectory_defaults(self) -> dict[str, Any]:
+        with self._lock:
+            return self.traj_defaults.to_dict()
+
+    def set_trajectory_defaults(self, data: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self.traj_defaults = self.traj_defaults.merged(data)
+            return self.traj_defaults.to_dict()
+
+    def generate_trajectory(
+        self,
+        *,
+        result: Optional[PlanResult] = None,
+        params_override: Optional[dict[str, Any]] = None,
+        path: Optional[list[list[float]]] = None,
+    ) -> TimedTrajectory:
+        """Smooth a geometric path into a timed joint trajectory (trapezoidal)."""
+        with self._lock:
+            plan = result or self.last_result
+            traj_defaults = self.traj_defaults
+
+        if path is not None:
+            waypoints = path
+            job_id = plan.job_id if plan else ""
+        else:
+            if plan is None or not plan.path:
+                raise ServiceError("not_found", "尚无规划路径可生成轨迹", 404)
+            if not plan.success:
+                raise ServiceError("validation_error", "规划未成功，无法生成轨迹", 400)
+            waypoints = [list(wp.q) for wp in plan.path]
+            job_id = plan.job_id
+
+        if len(waypoints) < 2:
+            raise ServiceError("validation_error", "路径路点不足 2 个", 400)
+
+        try:
+            traj = generate_timed_trajectory(
+                waypoints,
+                job_id=job_id,
+                params=traj_defaults,
+                params_override=params_override,
+            )
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+
+        with self._lock:
+            self.last_trajectory = traj
+        return traj
+
+    def get_last_trajectory(self, include_samples: bool = True) -> dict[str, Any]:
+        with self._lock:
+            traj = self.last_trajectory
+        if traj is None:
+            raise ServiceError("not_found", "尚无时间轨迹（请先规划成功或调用生成接口）", 404)
+        return traj.to_dict(include_samples=include_samples)
+
+    def _fk_frame(
+        self,
+        robot: Any,
+        q: list[float] | np.ndarray,
+        *,
+        t: Optional[float] = None,
+        qd: Optional[list[float]] = None,
+        qdd: Optional[list[float]] = None,
+    ) -> dict[str, Any]:
+        q_a = np.asarray(q, dtype=float).reshape(-1)
+        link_ts = robot.fk(q_a)
+        links = [[float(t_[0, 3]), float(t_[1, 3]), float(t_[2, 3])] for t_ in link_ts]
+        tool_spheres = []
+        tool_viz = None
+        if hasattr(robot, "tool_spheres"):
+            tool_spheres = [
+                {"xyz": c.tolist(), "radius": float(r)}
+                for c, r in robot.tool_spheres(q_a)
+            ]
+        if hasattr(robot, "tool_viz"):
+            tool_viz = robot.tool_viz(q_a)
+        frame: dict[str, Any] = {
+            "q": q_a.tolist(),
+            "links": links,
+            "ee": links[-1],
+            "tool_spheres": tool_spheres,
+            "tool_viz": tool_viz,
+        }
+        if t is not None:
+            frame["t"] = float(t)
+        if qd is not None:
+            frame["qd"] = [float(x) for x in qd]
+        if qdd is not None:
+            frame["qdd"] = [float(x) for x in qdd]
+        return frame
+
     def trajectory_fk(self, result: Optional[PlanResult] = None) -> dict[str, Any]:
-        """Link polyline samples for each waypoint (for Three.js workspace view)."""
+        """FK frames for geometric path waypoints (how the plan goes)."""
         with self._lock:
             robot = self.robot
             plan = result or self.last_result
@@ -407,36 +626,89 @@ class PlanningService:
         if plan is None or not plan.path:
             raise ServiceError("not_found", "尚无路径可导出 FK", 404)
 
-        frames: list[dict[str, Any]] = []
-        for wp in plan.path:
-            q = np.asarray(wp.q, dtype=float)
-            link_ts = robot.fk(q)
-            links = [[float(t[0, 3]), float(t[1, 3]), float(t[2, 3])] for t in link_ts]
-            ee = links[-1]
-            tool_spheres = []
-            tool_viz = None
-            if hasattr(robot, "tool_spheres"):
-                tool_spheres = [
-                    {"xyz": c.tolist(), "radius": float(r)}
-                    for c, r in robot.tool_spheres(q)
-                ]
-            if hasattr(robot, "tool_viz"):
-                tool_viz = robot.tool_viz(q)
-            frames.append(
-                {
-                    "q": list(wp.q),
-                    "links": links,
-                    "ee": ee,
-                    "tool_spheres": tool_spheres,
-                    "tool_viz": tool_viz,
-                }
-            )
-
+        frames = [self._fk_frame(robot, wp.q) for wp in plan.path]
         out = {
             "job_id": plan.job_id,
             "algorithm": plan.algorithm,
             "success": plan.success,
+            "kind": "path",
             "frames": frames,
+            "obstacles": self._scene_obstacles(),
+            "tool": self.get_tool(),
+            "tree": plan.tree.to_dict() if plan.tree else None,
+        }
+        out.update(self._viz_meta())
+        return out
+
+    def timed_trajectory_fk(self) -> dict[str, Any]:
+        """FK frames for timed trajectory samples (real motion state)."""
+        with self._lock:
+            robot = self.robot
+            traj = self.last_trajectory
+            plan = self.last_result
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        if traj is None or not traj.samples:
+            raise ServiceError("not_found", "尚无时间轨迹可导出 FK", 404)
+
+        frames = [
+            self._fk_frame(robot, s.q, t=s.t, qd=s.qd, qdd=s.qdd) for s in traj.samples
+        ]
+        out = {
+            "job_id": traj.job_id,
+            "algorithm": plan.algorithm if plan else "",
+            "success": True,
+            "kind": "trajectory",
+            "duration": float(traj.duration),
+            "dt": float(traj.dt),
+            "method": traj.method,
+            "frames": frames,
+            "obstacles": self._scene_obstacles(),
+            "tool": self.get_tool(),
+        }
+        out.update(self._viz_meta())
+        return out
+
+    def workspace_viz(self) -> dict[str, Any]:
+        """
+        Combined canvas payload:
+        - path_frames: geometric waypoints (route preview)
+        - traj_frames: timed samples (executable motion)
+        Playback should follow traj_frames when present.
+        """
+        with self._lock:
+            robot = self.robot
+            plan = self.last_result
+            traj = self.last_trajectory
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        if plan is None or not plan.path:
+            raise ServiceError("not_found", "尚无规划路径", 404)
+
+        path_frames = [self._fk_frame(robot, wp.q) for wp in plan.path]
+        traj_frames: list[dict[str, Any]] = []
+        traj_meta: dict[str, Any] = {}
+        if traj is not None and traj.samples:
+            traj_frames = [
+                self._fk_frame(robot, s.q, t=s.t, qd=s.qd, qdd=s.qdd)
+                for s in traj.samples
+            ]
+            traj_meta = {
+                "duration": float(traj.duration),
+                "dt": float(traj.dt),
+                "method": traj.method,
+                "n_samples": int(traj.n_samples),
+            }
+
+        out: dict[str, Any] = {
+            "job_id": plan.job_id,
+            "algorithm": plan.algorithm,
+            "success": plan.success,
+            "path_frames": path_frames,
+            "traj_frames": traj_frames,
+            "trajectory": traj_meta,
+            # Backward-compatible alias: prefer timed frames for old clients.
+            "frames": traj_frames if traj_frames else path_frames,
             "obstacles": self._scene_obstacles(),
             "tool": self.get_tool(),
             "tree": plan.tree.to_dict() if plan.tree else None,

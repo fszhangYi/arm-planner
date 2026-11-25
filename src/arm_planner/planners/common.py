@@ -36,14 +36,15 @@ def steer(q_from: np.ndarray, q_to: np.ndarray, step: float) -> np.ndarray:
 
 
 def nearest(nodes: Sequence[np.ndarray], q: np.ndarray) -> int:
-    best_i = 0
-    best_d = float("inf")
-    for i, n in enumerate(nodes):
-        d = float(np.linalg.norm(n - q))
-        if d < best_d:
-            best_d = d
-            best_i = i
-    return best_i
+    if not nodes:
+        return 0
+    if len(nodes) == 1:
+        return 0
+    # Vectorized L2 nearest — dominant cost once the tree grows.
+    mat = np.asarray(nodes, dtype=float)
+    q_a = np.asarray(q, dtype=float).reshape(1, -1)
+    d2 = np.sum((mat - q_a) ** 2, axis=1)
+    return int(np.argmin(d2))
 
 
 def goal_sampled(
@@ -99,7 +100,7 @@ def reconstruct_path(nodes: list[np.ndarray], parents: list[int], end_idx: int) 
     return path
 
 
-def shortcut_path(
+def shortcut_path(  # noqa: C901 — greedy geometric shortcut
     checker: CollisionChecker,
     path: Sequence[np.ndarray],
     resolution: float,

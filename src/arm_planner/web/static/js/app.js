@@ -606,6 +606,10 @@ async function persistObstaclesFromViz() {
       document.getElementById("sceneBox").textContent = JSON.stringify(saved, null, 2);
       renderSceneCard(saved);
       renderObstacleList(sceneObstaclesToViz(saved));
+      if (saved.persisted_to) {
+        document.getElementById("status").textContent =
+          "障碍物已保存到本地 · " + saved.persisted_to;
+      }
     } while (sceneDirty);
   } catch (e) {
     document.getElementById("status").textContent =
@@ -678,7 +682,7 @@ function collectPlanParams() {
   const algo = document.getElementById("algorithm").value;
   const keys = EXTRA_BY_ALGO[algo] || [];
   const extraAll = {
-    goal_bias: numInput("goalBias", 0.15),
+    goal_bias: numInput("goalBias", 0.25),
     rewire_radius: numInput("rewireRadius", 0.45),
     apf_weight: numInput("apfWeight", 0.35),
     k_att: numInput("kAtt", 1.0),
@@ -721,8 +725,8 @@ function applyPlanDefaults(d) {
   setNumInput("collRes", d.collision_resolution);
   setNumInput("timeoutS", d.timeout_s);
   const ex = d.extra || {};
-  setNumInput("goalBias", ex.goal_bias);
-  setNumInput("rewireRadius", ex.rewire_radius != null ? ex.rewire_radius : (d.step_size || 0.15) * 3);
+  setNumInput("goalBias", ex.goal_bias != null ? ex.goal_bias : 0.25);
+  setNumInput("rewireRadius", ex.rewire_radius != null ? ex.rewire_radius : (d.step_size || 0.18) * 3);
   setNumInput("apfWeight", ex.apf_weight);
   setNumInput("kAtt", ex.k_att);
   setNumInput("kRep", ex.k_rep);
@@ -739,6 +743,12 @@ async function loadPlanDefaults() {
     applyPlanDefaults(d);
   } catch (_) {
     updateExtraVisibility();
+  }
+  try {
+    const td = await api("/api/plan/trajectory/defaults");
+    applyTrajDefaults(td);
+  } catch (_) {
+    /* keep HTML defaults */
   }
 }
 
@@ -798,26 +808,58 @@ async function previewArmAtStart(opts) {
   });
   traj.start_pose = readStartPose();
   traj.goal_pose = readGoalPose();
-  ArmViz.showTrajectory(traj, {
-    keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
-    fitCamera: !!opts.fitCamera,
-  });
+  traj.path_frames = traj.frames || [];
+  traj.traj_frames = [];
+  if (ArmViz.showWorkspace) {
+    ArmViz.showWorkspace(traj, {
+      keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
+      fitCamera: !!opts.fitCamera,
+    });
+  } else {
+    ArmViz.showTrajectory(traj, {
+      keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
+      fitCamera: !!opts.fitCamera,
+    });
+  }
   drawEndpointPosesLive();
 }
 
 async function refreshVizFromLast(opts) {
   opts = opts || {};
   try {
-    const traj = await api("/api/plan/last/trajectory_fk");
-    traj.start_pose = readStartPose();
-    traj.goal_pose = readGoalPose();
-    ArmViz.showTrajectory(traj, {
-      keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
-      fitCamera: !!opts.fitCamera,
-    });
+    const viz = await api("/api/plan/last/workspace_viz");
+    viz.start_pose = readStartPose();
+    viz.goal_pose = readGoalPose();
+    if (ArmViz.showWorkspace) {
+      ArmViz.showWorkspace(viz, {
+        keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
+        fitCamera: !!opts.fitCamera,
+      });
+    } else {
+      ArmViz.showTrajectory(viz, {
+        keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
+        fitCamera: !!opts.fitCamera,
+      });
+    }
     drawEndpointPosesLive();
+    syncVizRouteControls();
   } catch (_) {
     await previewArmAtStart(opts);
+  }
+}
+
+function syncVizRouteControls() {
+  const pathCb = document.getElementById("showPathLine");
+  const trajCb = document.getElementById("showTrajLine");
+  const src = document.getElementById("playSource");
+  if (ArmViz.setRouteVisibility) {
+    ArmViz.setRouteVisibility({
+      path: !pathCb || pathCb.checked,
+      traj: !trajCb || trajCb.checked,
+    });
+  }
+  if (ArmViz.setPlayMode && src) {
+    ArmViz.setPlayMode(src.value || "trajectory");
   }
 }
 
@@ -903,35 +945,105 @@ function renderMetricsView(result, extra) {
   }
 
   if (extra && extra.ranking && extra.ranking.length) {
-    html += '<div class="metrics-compare"><div class="subhead">算法对比</div><table class="metrics-table">';
-    html += "<thead><tr><th>#</th><th>算法</th><th>结果</th><th>耗时 ms</th><th>路点</th></tr></thead><tbody>";
+    const selectedAlgo =
+      (extra.selectedAlgorithm || (result && result.algorithm) || "").toString();
+    html +=
+      '<div class="metrics-compare"><div class="subhead">算法对比' +
+      '<span class="subhead-hint">点击行切换查看</span></div>' +
+      '<table class="metrics-table"><thead><tr>' +
+      "<th>#</th><th>算法</th><th>结果</th><th>耗时 ms</th><th>路点</th><th>路径长</th>" +
+      "</tr></thead><tbody>";
     extra.ranking.forEach(function (row, i) {
-      const rOk = row.success || (row.metrics && row.metrics.success);
+      const algo = row.algorithm || row.name || "";
+      const rOk = !!(row.success || (row.metrics && row.metrics.success));
       const ms =
         row.time_ms != null
           ? row.time_ms
           : row.metrics && row.metrics.time_ms;
-      const nwp =
+      let nwp =
         row.n_waypoints != null
           ? row.n_waypoints
           : row.metrics && row.metrics.n_waypoints;
+      if (nwp == null && extra.runs) {
+        const run = extra.runs.find(function (r) {
+          return r.algorithm === algo;
+        });
+        if (run && run.metrics) nwp = run.metrics.n_waypoints;
+      }
+      const plen =
+        row.path_length != null
+          ? row.path_length
+          : row.metrics && row.metrics.path_length;
+      const active = algo && algo === selectedAlgo;
       html +=
-        "<tr><td>" +
+        '<tr class="compare-row' +
+        (active ? " is-active" : "") +
+        '" data-algo="' +
+        algo +
+        '" data-job="' +
+        (row.job_id || "") +
+        '" title="切换到 ' +
+        algo +
+        '">' +
+        "<td>" +
         (i + 1) +
         "</td><td class='mono'>" +
-        (row.algorithm || row.name || "—") +
+        (algo || "—") +
         "</td><td>" +
         (rOk ? '<span class="chip ok">成功</span>' : '<span class="chip warn">失败</span>') +
         "</td><td class='mono'>" +
         fmtMetricNum(ms, 2) +
         "</td><td class='mono'>" +
         fmtMetricNum(nwp) +
+        "</td><td class='mono'>" +
+        fmtMetricNum(plen, 4) +
         "</td></tr>";
     });
     html += "</tbody></table></div>";
   }
 
   host.innerHTML = html;
+  bindCompareRowClicks(extra || null);
+}
+
+let lastCompareExtra = null;
+
+function bindCompareRowClicks(extra) {
+  if (!extra || !extra.ranking || !extra.ranking.length) return;
+  lastCompareExtra = extra;
+  document.querySelectorAll(".metrics-compare tr.compare-row").forEach(function (tr) {
+    tr.addEventListener("click", function () {
+      const algo = tr.getAttribute("data-algo");
+      const job = tr.getAttribute("data-job");
+      selectCompareRun({ algorithm: algo || null, job_id: job || null });
+    });
+  });
+}
+
+async function selectCompareRun(sel) {
+  const status = document.getElementById("status");
+  try {
+    status.textContent = "切换算法结果…";
+    const body = {};
+    if (sel.job_id) body.job_id = sel.job_id;
+    else if (sel.algorithm) body.algorithm = sel.algorithm;
+    else if (sel.index != null) body.index = sel.index;
+    const result = await api("/api/plan/compare/select", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const extra = lastCompareExtra
+      ? {
+          ranking: lastCompareExtra.ranking || [],
+          runs: lastCompareExtra.runs || null,
+          selectedAlgorithm: result.algorithm,
+        }
+      : { ranking: [], selectedAlgorithm: result.algorithm };
+    showResult(result, extra);
+    status.textContent = "已切换到 " + (result.algorithm || "—");
+  } catch (e) {
+    status.textContent = e.message || String(e);
+  }
 }
 
 function setPathTabEnabled(enabled) {
@@ -943,6 +1055,162 @@ function setPathTabEnabled(enabled) {
   if (!enabled && btn.classList.contains("active")) {
     const metricsBtn = document.querySelector('.tab[data-tab="metrics"]');
     if (metricsBtn) metricsBtn.click();
+  }
+}
+
+function setTrajTabEnabled(enabled) {
+  const btn = document.querySelector('.tab[data-tab="traj"]');
+  if (!btn) return;
+  btn.disabled = !enabled;
+  btn.classList.toggle("is-disabled", !enabled);
+  btn.title = enabled ? "" : "尚无时间轨迹";
+  if (!enabled && btn.classList.contains("active")) {
+    const metricsBtn = document.querySelector('.tab[data-tab="metrics"]');
+    if (metricsBtn) metricsBtn.click();
+  }
+}
+
+function collectTrajParams() {
+  const methodEl = document.getElementById("trajMethod");
+  const contEl = document.getElementById("trajContinuity");
+  return {
+    v_max: numInput("trajVmax", 1.0),
+    a_max: numInput("trajAmax", 2.0),
+    j_max: numInput("trajJmax", 15),
+    speed_scale: numInput("trajScale", 1.0),
+    dt: numInput("trajDt", 0.02),
+    densify_step: numInput("trajDensify", 0.12),
+    continuity: contEl ? contEl.value : "coast",
+    method: methodEl ? methodEl.value : "scurve",
+  };
+}
+
+function applyTrajDefaults(d) {
+  if (!d) return;
+  const vmax = Array.isArray(d.v_max) ? d.v_max[0] : d.v_max;
+  const amax = Array.isArray(d.a_max) ? d.a_max[0] : d.a_max;
+  setNumInput("trajVmax", vmax);
+  setNumInput("trajAmax", amax);
+  setNumInput("trajJmax", d.j_max != null ? d.j_max : 15);
+  setNumInput("trajScale", d.speed_scale != null ? d.speed_scale : 1.0);
+  setNumInput("trajDt", d.dt);
+  setNumInput("trajDensify", d.densify_step);
+  const contEl = document.getElementById("trajContinuity");
+  if (contEl && d.continuity) contEl.value = d.continuity;
+  const methodEl = document.getElementById("trajMethod");
+  if (methodEl && d.method) {
+    const m = d.method.indexOf("scurve") >= 0 ? "scurve" : "trapezoid";
+    methodEl.value = m;
+  }
+}
+
+async function pushTrajDefaults() {
+  await api("/api/plan/trajectory/defaults", {
+    method: "PUT",
+    body: JSON.stringify(collectTrajParams()),
+  });
+}
+
+function _samplePeakAbs(arr) {
+  let m = 0;
+  (arr || []).forEach(function (v) {
+    const a = Math.abs(Number(v) || 0);
+    if (a > m) m = a;
+  });
+  return m;
+}
+
+function _fmtSampleLine(s) {
+  return (
+    s.t.toFixed(3) +
+    "  [" +
+    (s.q || [])
+      .map(function (v) {
+        return Number(v).toFixed(3);
+      })
+      .join(", ") +
+    "]  qd≤" +
+    _samplePeakAbs(s.qd).toFixed(2) +
+    "  qdd≤" +
+    _samplePeakAbs(s.qdd).toFixed(2)
+  );
+}
+
+function renderTrajectoryView(traj) {
+  const host = document.getElementById("trajSummary");
+  const box = document.getElementById("trajBox");
+  if (!traj) {
+    host.innerHTML = '<div class="metrics-empty muted">尚无时间轨迹</div>';
+    box.textContent = "";
+    setTrajTabEnabled(false);
+    return;
+  }
+  setTrajTabEnabled(true);
+  let html = '<div class="metrics-grid">';
+  html += metricCell("方法", traj.method || "—");
+  html += metricCell("连续模式", traj.continuity || "coast");
+  html += metricCell("时长", fmtMetricNum(traj.duration, 3) + " s");
+  html += metricCell("采样点", fmtMetricNum(traj.n_samples));
+  html += metricCell("speed_scale", fmtMetricNum(traj.speed_scale, 2));
+  html += metricCell("j_max", fmtMetricNum(traj.j_max, 1));
+  html += "</div>";
+  if (traj.warnings && traj.warnings.length) {
+    html += '<div class="metrics-warns"><div class="subhead">提示</div><ul>';
+    traj.warnings.forEach(function (w) {
+      html += "<li>" + w + "</li>";
+    });
+    html += "</ul></div>";
+  }
+  host.innerHTML = html;
+
+  // Compact preview: only start / a few evenly spaced / end (full dump via API).
+  const samples = traj.samples || [];
+  const lines = [];
+  if (!samples.length) {
+    lines.push("(无采样点；完整数据见 GET /api/plan/last/trajectory)");
+  } else {
+    const nShow = Math.min(6, samples.length);
+    const idxs = [];
+    if (nShow === 1) {
+      idxs.push(0);
+    } else {
+      for (let k = 0; k < nShow; k++) {
+        idxs.push(Math.round((k * (samples.length - 1)) / (nShow - 1)));
+      }
+    }
+    const uniq = [];
+    idxs.forEach(function (i) {
+      if (uniq.indexOf(i) < 0) uniq.push(i);
+    });
+    lines.push(
+      "# 抽样 " +
+        uniq.length +
+        "/" +
+        samples.length +
+        "  ·  t  q  |qd|_max  |qdd|_max"
+    );
+    uniq.forEach(function (i) {
+      lines.push(_fmtSampleLine(samples[i]));
+    });
+    lines.push("");
+    lines.push(
+      "完整 " +
+        samples.length +
+        " 点不在此展开（避免刷屏）。Swagger：GET /api/plan/last/trajectory"
+    );
+  }
+  box.textContent = lines.join("\n");
+}
+
+async function refreshTrajectoryView() {
+  try {
+    // Still need a few samples for preview; response is OK for typical sizes.
+    const traj = await api("/api/plan/last/trajectory?include_samples=true");
+    renderTrajectoryView(traj);
+    return traj;
+  } catch (_) {
+    renderTrajectoryView(null);
+    return null;
   }
 }
 
@@ -960,12 +1228,26 @@ function showResult(result, extra) {
   document.getElementById("status").textContent =
     (result.metrics && result.metrics.message) || "";
   refreshVizFromLast({ keepCamera: true });
+  refreshTrajectoryView().then(function (traj) {
+    if (traj && result && result.success) {
+      const host = document.getElementById("metricsView");
+      if (host && !host.querySelector(".metric-traj")) {
+        const wrap = document.createElement("div");
+        wrap.className = "metrics-grid metric-traj";
+        wrap.innerHTML =
+          metricCell("轨迹时长", fmtMetricNum(traj.duration, 3) + " s") +
+          metricCell("轨迹采样", fmtMetricNum(traj.n_samples));
+        host.appendChild(wrap);
+      }
+    }
+  });
 }
 
 async function runPlan() {
   setPlanning(true);
   document.getElementById("status").textContent = "规划中…";
   try {
+    await pushTrajDefaults();
     // Pose → IK → joints, then plan in joint space
     await syncQFromPose("start");
     await syncQFromPose("goal");
@@ -1060,6 +1342,31 @@ document.querySelectorAll(".tab").forEach(function (btn) {
   });
 });
 setPathTabEnabled(false);
+setTrajTabEnabled(false);
+
+function applyPlanPreset(kind) {
+  // Quality-preserving presets: same collision_resolution / step as plan_defaults.
+  // Speed comes from bi_rrt + NN index / midpoint reject / OBB broadphase — not coarsening.
+  const sel = document.getElementById("algorithm");
+  if (sel && [].some.call(sel.options, function (o) { return o.value === "bi_rrt"; })) {
+    sel.value = "bi_rrt";
+  }
+  setNumInput("maxIter", 8000);
+  setNumInput("stepSize", 0.18);
+  setNumInput("goalTol", 0.10);
+  setNumInput("collRes", 0.08);
+  setNumInput("timeoutS", 30);
+  setNumInput("goalBias", kind === "fast" ? 0.30 : 0.25);
+  updateExtraVisibility();
+  document.getElementById("status").textContent =
+    kind === "fast"
+      ? "已切 bi_rrt（质量分辨率不变，偏双向连接）"
+      : "已恢复 plan_defaults 质量参数";
+}
+const btnFast = document.getElementById("btnPresetFast");
+const btnBal = document.getElementById("btnPresetBalanced");
+if (btnFast) btnFast.addEventListener("click", function () { applyPlanPreset("fast"); });
+if (btnBal) btnBal.addEventListener("click", function () { applyPlanPreset("balanced"); });
 
 document.getElementById("btnRun").addEventListener("click", runPlan);
 document.getElementById("btnCancel").addEventListener("click", async function () {
@@ -1083,9 +1390,27 @@ document.getElementById("btnCompare").addEventListener("click", async function (
       method: "POST",
       body: JSON.stringify(body),
     });
-    document.getElementById("status").textContent = "对比完成";
-    if (result.runs && result.runs[0]) {
-      showResult(result.runs[0], { ranking: result.ranking || [] });
+    const ranking = result.ranking || [];
+    const runs = result.runs || [];
+    // Prefer best-ranked run (server also activates it).
+    let active = null;
+    if (ranking.length && runs.length) {
+      active = runs.find(function (r) {
+        return r.algorithm === ranking[0].algorithm;
+      });
+    }
+    if (!active && runs.length) active = runs[0];
+    const extra = {
+      ranking: ranking,
+      runs: runs,
+      selectedAlgorithm: active ? active.algorithm : null,
+    };
+    lastCompareExtra = extra;
+    document.getElementById("status").textContent = active
+      ? "对比完成 · 当前 " + active.algorithm + "（可点击表格切换）"
+      : "对比完成，无可用 run";
+    if (active) {
+      showResult(active, extra);
     } else {
       renderMetricsView(
         {
@@ -1095,7 +1420,7 @@ document.getElementById("btnCompare").addEventListener("click", async function (
           metrics: { message: "对比完成，无可用 run" },
           warnings: [],
         },
-        { ranking: result.ranking || [] }
+        extra
       );
     }
     document.querySelector('.tab[data-tab="metrics"]').click();
@@ -1188,12 +1513,17 @@ async function initProfiles() {
     opt.textContent = p.label || p.id;
     sel.appendChild(opt);
   });
-  const defaultId = data.default || (profileCatalog[0] && profileCatalog[0].id) || "demo_6r";
-  sel.value = defaultId;
+  const startupId =
+    data.startup ||
+    data.last ||
+    data.default ||
+    (profileCatalog[0] && profileCatalog[0].id) ||
+    "demo_6r";
+  sel.value = startupId;
   sel.addEventListener("change", function () {
     loadProfileById(sel.value);
   });
-  return defaultId;
+  return startupId;
 }
 document.getElementById("btnExit").addEventListener("click", async function () {
   if (!confirm("确认安全退出？")) return;
@@ -1222,6 +1552,15 @@ document.getElementById("drawHeight").addEventListener("change", function () {
 document.getElementById("drawHeight").addEventListener("input", function () {
   ArmViz.setDrawHeight(document.getElementById("drawHeight").value);
 });
+["showPathLine", "showTrajLine"].forEach(function (id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener("change", syncVizRouteControls);
+});
+const playSourceEl = document.getElementById("playSource");
+if (playSourceEl) {
+  playSourceEl.addEventListener("change", syncVizRouteControls);
+}
 
 (async function boot() {
   ArmViz.init(document.getElementById("vizHost"), document.getElementById("vizHint"));
@@ -1283,13 +1622,13 @@ document.getElementById("drawHeight").addEventListener("input", function () {
   });
   await refreshHealth();
   await loadAlgorithms();
-  let defaultProfile = "demo_6r";
+  let startupProfile = "demo_6r";
   try {
-    defaultProfile = await initProfiles();
+    startupProfile = await initProfiles();
   } catch (e) {
     document.getElementById("status").textContent =
       "构型列表加载失败: " + (e.message || String(e));
   }
-  // Always start from the default example profile (not CS66).
-  await loadProfileById(defaultProfile || "demo_6r", { silent: true });
+  // Restore last-used profile (falls back to default); scene user overrides reload with it.
+  await loadProfileById(startupProfile || "demo_6r", { silent: true });
 })();

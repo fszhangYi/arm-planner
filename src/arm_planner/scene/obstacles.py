@@ -42,3 +42,16 @@ def load_scene_yaml(path: str | Path) -> SceneState:
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     return scene_from_dict(data)
+
+
+def scene_to_yaml_dict(scene: SceneState) -> dict[str, Any]:
+    return scene.to_dict()
+
+
+def save_scene_yaml(path: str | Path, scene: SceneState) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = scene_to_yaml_dict(scene)
+    with path.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
+    return path

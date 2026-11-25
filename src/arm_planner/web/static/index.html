@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>arm-planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261125v" />
+  <link rel="stylesheet" href="/css/app.css?v=20261126f" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -45,10 +45,15 @@
           <div class="warn-list" id="modelWarns"></div>
         </div>
 
-        <div class="subhead">关节限位 <span class="legend"><i class="lg start"></i>起点 <i class="lg goal"></i>终点</span></div>
-        <div id="jointScales" class="scale-list">
-          <div class="obs-empty">加载模型后显示限位刻度</div>
-        </div>
+        <details class="adv" id="jointLimitsPanel">
+          <summary>
+            关节限位
+            <span class="legend"><i class="lg start"></i>起点 <i class="lg goal"></i>终点</span>
+          </summary>
+          <div id="jointScales" class="scale-list">
+            <div class="obs-empty">加载模型后显示限位刻度</div>
+          </div>
+        </details>
 
         <div class="subhead">末端工具碰撞（可选）</div>
         <div class="info-card tool-card">
@@ -186,19 +191,24 @@
           </label>
         </details>
 
-        <div class="subhead">通用规划参数</div>
+        <div class="subhead">通用规划参数
+          <span class="preset-row">
+            <button type="button" id="btnPresetFast" class="btn compact" title="bi_rrt + 默认质量分辨率（不降碰撞精度，靠索引/剪枝加速）">Bi-RRT</button>
+            <button type="button" id="btnPresetBalanced" class="btn compact" title="恢复 plan_defaults 质量参数">默认</button>
+          </span>
+        </div>
         <div class="param-grid">
           <label>seed
             <input id="seed" type="number" value="42" />
           </label>
           <label>max_iterations
-            <input id="maxIter" type="number" value="5000" min="100" step="100" />
+            <input id="maxIter" type="number" value="8000" min="100" step="100" />
           </label>
           <label>step_size
-            <input id="stepSize" type="number" value="0.15" min="0.01" step="0.01" />
+            <input id="stepSize" type="number" value="0.18" min="0.01" step="0.01" />
           </label>
           <label>goal_tolerance
-            <input id="goalTol" type="number" value="0.12" min="0.01" step="0.01" />
+            <input id="goalTol" type="number" value="0.10" min="0.01" step="0.01" />
           </label>
           <label>collision_resolution
             <input id="collRes" type="number" value="0.08" min="0.01" step="0.01" />
@@ -208,11 +218,48 @@
           </label>
         </div>
 
+        <details class="adv" id="trajParams" open>
+          <summary>轨迹生成（路径 → 时间轨迹）</summary>
+          <div class="param-grid">
+            <label>v_max (rad/s)
+              <input id="trajVmax" type="number" value="1.0" min="0.05" step="0.05" title="关节速度上限" />
+            </label>
+            <label>a_max (rad/s²)
+              <input id="trajAmax" type="number" value="2.0" min="0.05" step="0.05" title="关节加速度上限" />
+            </label>
+            <label>j_max (rad/s³)
+              <input id="trajJmax" type="number" value="15" min="0" step="1" title="0=梯形；>0 启用 S 曲线（限制 jerk）" />
+            </label>
+            <label>speed_scale
+              <input id="trajScale" type="number" value="1.0" min="0.1" max="2" step="0.05" title="整体变速，不影响路径形状" />
+            </label>
+            <label>dt (s)
+              <input id="trajDt" type="number" value="0.02" min="0.005" step="0.005" />
+            </label>
+            <label>densify_step (rad)
+              <input id="trajDensify" type="number" value="0.12" min="0.02" step="0.02" />
+            </label>
+            <label>continuity
+              <select id="trajContinuity" title="coast 连续通过中间点；stop 每段停靠">
+                <option value="coast" selected>coast（连续，推荐）</option>
+                <option value="stop">stop（分段停靠）</option>
+              </select>
+            </label>
+            <label>method
+              <select id="trajMethod">
+                <option value="trapezoid">trapezoid</option>
+                <option value="scurve" selected>scurve</option>
+              </select>
+            </label>
+          </div>
+          <p class="muted" style="margin:6px 0 0">规划成功后自动生成；默认沿路径连续定时（不再在加密点停车）。完整采样见 API。</p>
+        </details>
+
         <details class="adv" id="extraParams" open>
           <summary>算法专属参数 <span id="extraAlgoHint" class="muted"></span></summary>
           <div class="param-grid" id="extraParamGrid">
             <label data-extra="goal_bias">goal_bias
-              <input id="goalBias" type="number" value="0.15" min="0" max="1" step="0.05" />
+              <input id="goalBias" type="number" value="0.25" min="0" max="1" step="0.05" />
             </label>
             <label data-extra="rewire_radius">rewire_radius
               <input id="rewireRadius" type="number" value="0.45" min="0.05" step="0.05" />
@@ -269,6 +316,9 @@
           <button class="tab is-disabled" data-tab="path" disabled title="规划未成功，无路径可查看">
             <img class="icon icon-sm" src="/icons/path.png" alt="" />路径
           </button>
+          <button class="tab is-disabled" data-tab="traj" disabled title="尚无时间轨迹">
+            <img class="icon icon-sm" src="/icons/path.png" alt="" />轨迹
+          </button>
           <button class="tab active" data-tab="viz">
             <img class="icon icon-sm" src="/icons/viz.png" alt="" />三维
           </button>
@@ -285,33 +335,65 @@
         <div id="tab-path" class="tab-pane">
           <pre id="pathBox" class="mono"></pre>
         </div>
+        <div id="tab-traj" class="tab-pane">
+          <div id="trajSummary" class="metrics-view">
+            <div class="metrics-empty muted">尚无时间轨迹</div>
+          </div>
+          <pre id="trajBox" class="mono"></pre>
+        </div>
         <div id="tab-viz" class="tab-pane active">
           <div class="viz-toolbar">
-            <label class="inline">播放
-              <input id="playSpeed" type="range" min="0.25" max="4" step="0.25" value="1" />
-              <span id="playSpeedLabel" class="mono">1.00×</span>
-            </label>
-            <button id="btnPause" class="btn compact" type="button">暂停</button>
-            <label class="inline">绘制
-              <select id="drawMode">
-                <option value="orbit">旋转</option>
-                <option value="sphere">球障碍</option>
-                <option value="aabb">盒障碍</option>
-              </select>
-            </label>
-            <label class="inline">高度 z
-              <input id="drawHeight" type="number" min="0.02" max="1.2" step="0.02" value="0.12" />
-            </label>
+            <div class="viz-toolbar-row">
+              <label class="inline">
+                <span class="inline-label">播放</span>
+                <input id="playSpeed" type="range" min="0.25" max="4" step="0.25" value="1" />
+                <span id="playSpeedLabel" class="mono">1.00×</span>
+              </label>
+              <button id="btnPause" class="btn compact" type="button">暂停</button>
+              <label class="inline">
+                <span class="inline-label">播放源</span>
+                <select id="playSource" title="轨迹=真实时间运动；路径=按路点步进">
+                  <option value="trajectory" selected>轨迹（真实运动）</option>
+                  <option value="path">路径（路点）</option>
+                </select>
+              </label>
+              <span class="viz-check-group" title="画布叠加显示">
+                <label class="inline check">
+                  <input id="showPathLine" type="checkbox" checked />
+                  <span>路径</span>
+                </label>
+                <label class="inline check">
+                  <input id="showTrajLine" type="checkbox" checked />
+                  <span>轨迹</span>
+                </label>
+              </span>
+            </div>
+            <div class="viz-toolbar-row">
+              <label class="inline">
+                <span class="inline-label">绘制</span>
+                <select id="drawMode">
+                  <option value="orbit">旋转</option>
+                  <option value="sphere">球障碍</option>
+                  <option value="aabb">盒障碍</option>
+                </select>
+              </label>
+              <label class="inline">
+                <span class="inline-label">高度 z</span>
+                <input id="drawHeight" type="number" min="0.02" max="1.2" step="0.02" value="0.12" />
+              </label>
+            </div>
           </div>
           <div class="viz-stage">
             <div id="vizHost" class="viz-host" aria-label="Three.js workspace"></div>
             <div class="viz-legend" aria-label="三维图例">
               <span><i class="lg start sphere"></i>起点</span>
               <span><i class="lg goal diamond"></i>终点</span>
+              <span><i class="lg path-line"></i>路径</span>
+              <span><i class="lg traj-line"></i>轨迹</span>
               <span><i class="lg tool"></i>工具</span>
             </div>
           </div>
-          <p id="vizHint" class="muted viz-hint">拖拽旋转 · 滚轮缩放 · 可调播放速度</p>
+          <p id="vizHint" class="muted viz-hint">青虚线=规划路径 · 琥珀线=时间轨迹 · 播放默认跟轨迹</p>
         </div>
       </section>
     </main>
@@ -383,8 +465,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261125v"></script>
-  <script src="/js/viz3d.js?v=20261125v"></script>
-  <script src="/js/app.js?v=20261125v"></script>
+  <script src="/js/api.js?v=20261126f"></script>
+  <script src="/js/viz3d.js?v=20261126f"></script>
+  <script src="/js/app.js?v=20261126f"></script>
 </body>
 </html>

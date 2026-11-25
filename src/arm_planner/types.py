@@ -222,3 +222,85 @@ class CompareResult:
             "runs": [r.to_dict() for r in self.runs],
             "ranking": list(self.ranking),
         }
+
+
+@dataclass
+class TrajectoryParams:
+    """Joint-space time parameterization (trapezoid / optional S-curve)."""
+
+    v_max: float | list[float] = 1.0
+    a_max: float | list[float] = 2.0
+    j_max: float = 15.0
+    speed_scale: float = 1.0
+    dt: float = 0.02
+    densify_step: float = 0.12
+    continuity: str = "coast"
+    method: str = "scurve"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def merged(self, override: Optional[dict[str, Any]]) -> "TrajectoryParams":
+        if not override:
+            return TrajectoryParams(**asdict(self))
+        data = asdict(self)
+        for key, value in override.items():
+            if key in data and value is not None:
+                data[key] = value
+        return TrajectoryParams(**data)
+
+
+@dataclass
+class TrajectorySample:
+    t: float
+    q: list[float]
+    qd: list[float]
+    qdd: list[float]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "t": float(self.t),
+            "q": list(self.q),
+            "qd": list(self.qd),
+            "qdd": list(self.qdd),
+        }
+
+
+@dataclass
+class TimedTrajectory:
+    job_id: str
+    method: str
+    dt: float
+    duration: float
+    n_samples: int
+    v_max: list[float]
+    a_max: list[float]
+    path_waypoints: int
+    densified_waypoints: int
+    samples: list[TrajectorySample]
+    created_at: str = field(default_factory=utc_now_iso)
+    warnings: list[str] = field(default_factory=list)
+    speed_scale: float = 1.0
+    j_max: float = 0.0
+    continuity: str = "coast"
+
+    def to_dict(self, include_samples: bool = True) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "job_id": self.job_id,
+            "method": self.method,
+            "dt": float(self.dt),
+            "duration": float(self.duration),
+            "n_samples": int(self.n_samples),
+            "v_max": list(self.v_max),
+            "a_max": list(self.a_max),
+            "j_max": float(self.j_max),
+            "speed_scale": float(self.speed_scale),
+            "continuity": self.continuity,
+            "path_waypoints": int(self.path_waypoints),
+            "densified_waypoints": int(self.densified_waypoints),
+            "created_at": self.created_at,
+            "warnings": list(self.warnings),
+        }
+        if include_samples:
+            out["samples"] = [s.to_dict() for s in self.samples]
+        return out

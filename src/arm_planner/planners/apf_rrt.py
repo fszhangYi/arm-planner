@@ -7,6 +7,7 @@ import numpy as np
 
 from arm_planner.planners import common as C
 from arm_planner.planners._result import make_result
+from arm_planner.planners.nn_index import NearestIndex
 from arm_planner.scene.collision import CollisionChecker
 from arm_planner.types import PlanParams, PlanResult
 
@@ -69,46 +70,50 @@ class APFRRTPlanner:
                 path=[], n_nodes=0, n_iterations=0,
             )
 
-        nodes = [start.copy()]
+        tree = NearestIndex(int(start.size))
         parents = [-1]
+        tree.add(start)
         success = False
         end_idx = -1
         iterations = 0
+        reso = float(params.collision_resolution)
+        step = float(params.step_size)
+        tol = float(params.goal_tolerance)
         for iterations in range(1, int(params.max_iterations) + 1):
             if cancel():
                 return make_result(
                     algorithm=self.name, params=params, robot=robot, start=start, goal=goal,
                     seed=seed, t0=t0, success=False, message="cancelled",
-                    path=[], n_nodes=len(nodes), n_iterations=iterations,
-                    nodes=nodes, parents=parents,
+                    path=[], n_nodes=len(tree), n_iterations=iterations,
+                    nodes=tree.as_list(), parents=parents,
                 )
             q_rand = C.goal_sampled(goal, q_min, q_max, goal_bias, rng)
-            near_i = C.nearest(nodes, q_rand)
-            q_new = C.steer(nodes[near_i], q_rand, float(params.step_size))
-            q_new = q_new + apf_w * float(params.step_size) * _apf_delta(
+            near_i = tree.nearest(q_rand)
+            q_new = C.steer(tree.get(near_i), q_rand, step)
+            q_new = q_new + apf_w * step * _apf_delta(
                 q_new, goal, checker, q_min, q_max, rng, k_att, k_rep, rho0
             )
             q_new = np.clip(q_new, q_min, q_max)
-            if not C.segment_valid(checker, nodes[near_i], q_new, float(params.collision_resolution)):
+            if not C.segment_valid(checker, tree.get(near_i), q_new, reso):
                 continue
-            nodes.append(q_new)
+            new_i = tree.add(q_new)
             parents.append(near_i)
-            if C.within_goal(q_new, goal, float(params.goal_tolerance)):
-                if C.segment_valid(checker, q_new, goal, float(params.collision_resolution)):
-                    nodes.append(goal.copy())
-                    parents.append(len(nodes) - 2)
-                    end_idx = len(nodes) - 1
+            if C.within_goal(q_new, goal, tol):
+                if C.segment_valid(checker, q_new, goal, reso):
+                    end_idx = tree.add(goal)
+                    parents.append(new_i)
                 else:
-                    end_idx = len(nodes) - 1
+                    end_idx = new_i
                 success = True
                 break
 
+        nodes = tree.as_list()
         path = C.reconstruct_path(nodes, parents, end_idx) if success else []
         return make_result(
             algorithm=self.name, params=params, robot=robot, start=start, goal=goal,
             seed=seed, t0=t0, success=success,
             message="ok" if success else "goal not reached",
-            path=path, n_nodes=len(nodes), n_iterations=iterations,
+            path=path, n_nodes=len(tree), n_iterations=iterations,
             nodes=nodes, parents=parents,
         )
 

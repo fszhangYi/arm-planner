@@ -61,11 +61,24 @@ def run_desktop(host: str = "127.0.0.1", port: int = 7050, use_ui: bool = True) 
     set_service(svc)
     ex = examples_dir()
     try:
-        svc.load_examples_bundle(
-            ex / "robot_dh_6r.yaml",
-            ex / "scene_table.yaml",
-            ex / "plan_defaults.yaml",
-        )
+        from arm_planner.paths import read_last_profile_id
+
+        last = read_last_profile_id() or "demo_6r"
+        if last == "elite_cs66":
+            case = ex / "cs66"
+            svc.load_examples_bundle(
+                case / "robot_cs66.yaml",
+                case / "scene_cs66.yaml",
+                case / "plan_defaults.yaml",
+                profile_id="elite_cs66",
+            )
+        else:
+            svc.load_examples_bundle(
+                ex / "robot_dh_6r.yaml",
+                ex / "scene_table.yaml",
+                ex / "plan_defaults.yaml",
+                profile_id="demo_6r",
+            )
     except Exception:
         logging.exception("load examples failed")
 

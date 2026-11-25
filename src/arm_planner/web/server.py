@@ -32,6 +32,9 @@ from arm_planner.web.api_models import (
     ProfileBody,
     SceneBody,
     ToolBody,
+    CompareSelectBody,
+    TrajectoryGenerateBody,
+    TrajectoryParamsBody,
 )
 from arm_planner.web.deps import get_service, set_service
 
@@ -59,6 +62,7 @@ OPENAPI_TAGS = [
     {"name": "model", "description": "机械臂模型、工具、FK/IK"},
     {"name": "scene", "description": "场景与障碍物"},
     {"name": "plan", "description": "路径规划、对比、取消、导出"},
+    {"name": "trajectory", "description": "路径→带时间可执行轨迹（梯形速度）"},
     {"name": "runtime", "description": "构型加载与运行时控制"},
 ]
 
@@ -96,7 +100,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "- ReDoc：[`/redoc`](/redoc)\n"
             "- OpenAPI JSON：[`/openapi.json`](/openapi.json)\n\n"
             "典型流程：`/api/runtime/load-profile` → 配置 `/api/model/tool` 与 `/api/scene` → "
-            "`/api/plan/run` → `/api/plan/last/trajectory_fk`。"
+            "`/api/plan/run` → `/api/plan/last/trajectory`（规划成功后自动生成）→ "
+            "`/api/plan/last/trajectory_fk`。"
         ),
         docs_url="/docs",
         redoc_url="/redoc",
@@ -148,6 +153,11 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "model": ["/api/model", "/api/model/fk", "/api/model/ik", "/api/model/tool"],
                 "scene": ["/api/scene"],
                 "plan": ["/api/plan/run", "/api/plan/cancel", "/api/plan/compare"],
+                "trajectory": [
+                    "/api/plan/trajectory",
+                    "/api/plan/last/trajectory",
+                    "/api/plan/trajectory/defaults",
+                ],
                 "runtime": ["/api/runtime/profiles", "/api/runtime/load-profile"],
             },
         }
@@ -222,9 +232,64 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             raise ServiceError("not_found", "尚无规划结果", 404)
         return last.to_dict()
 
-    @app.get("/api/plan/last/trajectory_fk", tags=["plan"], summary="最近路径的 FK 轨迹帧")
+    @app.get("/api/plan/last/trajectory_fk", tags=["plan"], summary="最近路径的 FK 帧（几何路点）")
     def plan_trajectory_fk() -> dict[str, Any]:
         return get_service().trajectory_fk()
+
+    @app.get(
+        "/api/plan/last/timed_trajectory_fk",
+        tags=["trajectory"],
+        summary="最近时间轨迹的 FK 帧（真实运动采样）",
+    )
+    def plan_timed_trajectory_fk() -> dict[str, Any]:
+        return get_service().timed_trajectory_fk()
+
+    @app.get(
+        "/api/plan/last/workspace_viz",
+        tags=["plan"],
+        summary="画布预览：路径路点 + 时间轨迹 FK",
+    )
+    def plan_workspace_viz() -> dict[str, Any]:
+        return get_service().workspace_viz()
+
+    @app.get(
+        "/api/plan/trajectory/defaults",
+        tags=["trajectory"],
+        summary="轨迹生成默认参数",
+    )
+    def trajectory_defaults() -> dict[str, Any]:
+        return get_service().get_trajectory_defaults()
+
+    @app.put(
+        "/api/plan/trajectory/defaults",
+        tags=["trajectory"],
+        summary="更新轨迹生成默认参数",
+    )
+    def put_trajectory_defaults(body: TrajectoryParamsBody) -> dict[str, Any]:
+        return get_service().set_trajectory_defaults(
+            body.model_dump(exclude_none=True)
+        )
+
+    @app.post(
+        "/api/plan/trajectory",
+        tags=["trajectory"],
+        summary="由路径生成带时间轨迹",
+    )
+    def plan_trajectory_generate(body: TrajectoryGenerateBody) -> dict[str, Any]:
+        params = body.params.model_dump(exclude_none=True) if body.params else None
+        traj = get_service().generate_trajectory(
+            params_override=params,
+            path=body.path,
+        )
+        return traj.to_dict(include_samples=body.include_samples)
+
+    @app.get(
+        "/api/plan/last/trajectory",
+        tags=["trajectory"],
+        summary="最近一次时间轨迹",
+    )
+    def plan_last_trajectory(include_samples: bool = True) -> dict[str, Any]:
+        return get_service().get_last_trajectory(include_samples=include_samples)
 
     @app.post("/api/plan/cancel", tags=["plan"], summary="取消正在进行的规划")
     def plan_cancel() -> dict[str, Any]:
@@ -244,6 +309,19 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         if last is None:
             raise ServiceError("not_found", "尚无对比结果", 404)
         return last.to_dict()
+
+    @app.post(
+        "/api/plan/compare/select",
+        tags=["plan"],
+        summary="切换当前查看的对比算法结果",
+    )
+    def compare_select(body: CompareSelectBody) -> dict[str, Any]:
+        result = get_service().select_compare_run(
+            algorithm=body.algorithm,
+            job_id=body.job_id,
+            index=body.index,
+        )
+        return result.to_dict()
 
     @app.post("/api/plan/export/png", tags=["plan"], summary="导出规划 PNG")
     def export_png(body: ExportBody) -> dict[str, Any]:
@@ -323,33 +401,73 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         ]
 
     def _load_profile(profile_id: str) -> dict[str, Any]:
+        from arm_planner.paths import profile_config_dir
+
         ex = examples_dir()
         profiles = {p["id"]: p for p in _profiles()}
         if profile_id not in profiles:
             raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
         meta = profiles[profile_id]
+        svc = get_service()
         if profile_id == "demo_6r":
-            loaded = get_service().load_examples_bundle(
+            loaded = svc.load_examples_bundle(
                 ex / "robot_dh_6r.yaml",
                 ex / "scene_table.yaml",
                 ex / "plan_defaults.yaml",
+                profile_id=profile_id,
             )
         elif profile_id == "elite_cs66":
             case = ex / "cs66"
-            loaded = get_service().load_examples_bundle(
+            loaded = svc.load_examples_bundle(
                 case / "robot_cs66.yaml",
                 case / "scene_cs66.yaml",
                 case / "plan_defaults.yaml",
+                profile_id=profile_id,
             )
         else:
             raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
-        return {"profile": meta, "loaded": loaded}
+        override = profile_config_dir(profile_id) / "scene.yaml"
+        return {
+            "profile": meta,
+            "loaded": loaded,
+            "scene_override": str(override) if override.exists() else None,
+        }
 
     @app.get("/api/runtime/profiles", tags=["runtime"], summary="列出可用构型")
     def list_profiles() -> dict[str, Any]:
+        from arm_planner.paths import read_last_profile_id
+
         items = _profiles()
         default_id = next((p["id"] for p in items if p.get("default")), items[0]["id"])
-        return {"profiles": items, "default": default_id}
+        last_id = read_last_profile_id()
+        ids = {p["id"] for p in items}
+        if last_id not in ids:
+            last_id = None
+        return {
+            "profiles": items,
+            "default": default_id,
+            "last": last_id,
+            "startup": last_id or default_id,
+        }
+
+    @app.post(
+        "/api/scene/reset",
+        tags=["scene"],
+        summary="恢复当前构型的内置场景（清除用户覆盖）",
+    )
+    def scene_reset() -> dict[str, Any]:
+        from arm_planner.paths import profile_config_dir
+
+        svc = get_service()
+        pid = svc.current_profile_id or "demo_6r"
+        override = profile_config_dir(pid) / "scene.yaml"
+        if override.exists():
+            try:
+                override.unlink()
+            except OSError as exc:
+                raise ServiceError("persist_failed", f"无法删除覆盖文件: {exc}", 500) from exc
+        # Reload builtin for this profile
+        return _load_profile(pid)
 
     @app.post("/api/runtime/load-profile", tags=["runtime"], summary="加载构型包")
     def load_profile(body: ProfileBody) -> dict[str, Any]:
@@ -442,13 +560,26 @@ def run_uvicorn(host: str = "127.0.0.1", port: int = 7050, load_examples: bool =
 
     svc = get_service()
     if load_examples:
+        from arm_planner.paths import read_last_profile_id
+
         ex = examples_dir()
         try:
-            svc.load_examples_bundle(
-                ex / "robot_dh_6r.yaml",
-                ex / "scene_table.yaml",
-                ex / "plan_defaults.yaml",
-            )
+            last = read_last_profile_id() or "demo_6r"
+            if last == "elite_cs66":
+                case = ex / "cs66"
+                svc.load_examples_bundle(
+                    case / "robot_cs66.yaml",
+                    case / "scene_cs66.yaml",
+                    case / "plan_defaults.yaml",
+                    profile_id="elite_cs66",
+                )
+            else:
+                svc.load_examples_bundle(
+                    ex / "robot_dh_6r.yaml",
+                    ex / "scene_table.yaml",
+                    ex / "plan_defaults.yaml",
+                    profile_id="demo_6r",
+                )
         except Exception:
             pass
     app = create_app(svc)

@@ -34,6 +34,12 @@ class CompareBody(BaseModel):
     params: Optional[PlanParamsBody] = None
 
 
+class CompareSelectBody(BaseModel):
+    algorithm: Optional[str] = Field(None, description="按算法名切换（同名取最后一次）")
+    job_id: Optional[str] = Field(None, description="按 job_id 精确切换")
+    index: Optional[int] = Field(None, description="按 runs 列表下标切换（从 0 起）")
+
+
 class PathBody(BaseModel):
     path: str = Field(..., description="本地 YAML/配置文件绝对或相对路径")
 
@@ -93,3 +99,38 @@ class ToolBody(BaseModel):
         default_factory=lambda: [0.08, 0.08, 0.12],
         description="aabb 包络尺寸 [sx,sy,sz] m",
     )
+
+
+class TrajectoryParamsBody(BaseModel):
+    v_max: Optional[float | list[float]] = Field(
+        None, description="关节最大速度 rad/s（标量或每关节）"
+    )
+    a_max: Optional[float | list[float]] = Field(
+        None, description="关节最大加速度 rad/s²（标量或每关节）"
+    )
+    j_max: Optional[float] = Field(
+        None, ge=0, description="关节加加速度上限 rad/s³；0=纯梯形，>0 启用 S 曲线近似"
+    )
+    speed_scale: Optional[float] = Field(
+        None, gt=0, description="整体速度比例（0.5=半速，1=额定）"
+    )
+    dt: Optional[float] = Field(None, gt=0, description="采样周期 s")
+    densify_step: Optional[float] = Field(
+        None, gt=0, description="关节空间几何加密步长（L∞，rad）"
+    )
+    continuity: Optional[str] = Field(
+        None, description="coast=连续通过中间点（推荐）；stop=每段停靠"
+    )
+    method: Optional[str] = Field(
+        None, description="trapezoid | scurve（j_max>0 时也会走 scurve）"
+    )
+
+
+class TrajectoryGenerateBody(BaseModel):
+    params: Optional[TrajectoryParamsBody] = Field(
+        None, description="覆盖默认轨迹参数；缺省用服务默认"
+    )
+    path: Optional[list[list[float]]] = Field(
+        None, description="可选：直接传入路点；缺省用最近一次成功规划路径"
+    )
+    include_samples: bool = Field(True, description="响应是否包含完整 samples")

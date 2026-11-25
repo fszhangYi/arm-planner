@@ -7,6 +7,7 @@ from typing import Callable
 import numpy as np
 
 from arm_planner.planners import common as C
+from arm_planner.planners.nn_index import NearestIndex
 from arm_planner.scene.collision import CollisionChecker
 from arm_planner.types import JointState, PathMetrics, PlanParams, PlanResult, TreeNode, TreeSummary
 
@@ -49,43 +50,45 @@ class RRTPlanner:
                 start, goal, seed, robot, params, t0, 0, 1, f"终点无效（{goal_bad}）", warnings
             )
 
-        nodes = [start.copy()]
+        tree = NearestIndex(int(start.size))
         parents = [-1]
+        tree.add(start)
         success = False
         end_idx = -1
         iterations = 0
+        reso = float(params.collision_resolution)
+        step = float(params.step_size)
+        tol = float(params.goal_tolerance)
 
         for iterations in range(1, int(params.max_iterations) + 1):
             if cancel():
                 return self._fail(
-                    start, goal, seed, robot, params, t0, iterations, len(nodes), "cancelled", warnings
+                    start, goal, seed, robot, params, t0, iterations, len(tree), "cancelled", warnings
                 )
             q_rand = C.goal_sampled(goal, q_min, q_max, goal_bias, rng, start=start)
-            near_i = C.nearest(nodes, q_rand)
-            q_new = C.steer(nodes[near_i], q_rand, float(params.step_size))
-            q_new = np.clip(q_new, q_min, q_max)
-            if not C.segment_valid(checker, nodes[near_i], q_new, float(params.collision_resolution)):
+            near_i = tree.nearest(q_rand)
+            q_new = np.clip(C.steer(tree.get(near_i), q_rand, step), q_min, q_max)
+            if not C.segment_valid(checker, tree.get(near_i), q_new, reso):
                 continue
-            nodes.append(q_new)
+            new_i = tree.add(q_new)
             parents.append(near_i)
             # Only succeed when the true goal can be connected (no fake success).
-            if C.within_goal(q_new, goal, float(params.goal_tolerance)):
-                if C.segment_valid(checker, q_new, goal, float(params.collision_resolution)):
-                    nodes.append(goal.copy())
-                    parents.append(len(nodes) - 2)
-                    end_idx = len(nodes) - 1
+            if C.within_goal(q_new, goal, tol):
+                if C.segment_valid(checker, q_new, goal, reso):
+                    end_idx = tree.add(goal)
+                    parents.append(new_i)
                     success = True
                     break
 
         path_np: list[np.ndarray] = []
         message = "goal not reached"
         if success and end_idx >= 0:
-            path_np = C.reconstruct_path(nodes, parents, end_idx)
+            path_np = C.reconstruct_path(tree.as_list(), parents, end_idx)
             message = "ok"
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        tree = None
+        tree_sum = None
         if params.return_tree:
-            tree = self._tree_summary(nodes, parents, int(params.tree_max_nodes))
+            tree_sum = self._tree_summary(tree.as_list(), parents, int(params.tree_max_nodes))
 
         return PlanResult(
             job_id=str(uuid.uuid4()),
@@ -99,13 +102,13 @@ class RRTPlanner:
             metrics=PathMetrics(
                 path_length=C.path_length(path_np),
                 n_waypoints=len(path_np),
-                n_nodes=len(nodes),
+                n_nodes=len(tree),
                 n_iterations=iterations,
                 time_ms=elapsed_ms,
                 success=success,
                 message=message,
             ),
-            tree=tree,
+            tree=tree_sum,
             robot_name=getattr(robot, "name", ""),
             warnings=warnings,
         )
