@@ -259,6 +259,10 @@ class TimedTrajectoryOut(BaseModel):
     densified_waypoints: int
     created_at: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
+    collision_verify: Optional[dict[str, Any]] = Field(
+        None,
+        description="路径→轨迹后的碰撞复核结果（生成时自动；也可 POST .../trajectory/verify）",
+    )
     samples: Optional[list[TrajectorySampleOut]] = Field(
         None, description="include_samples=false 时可能省略"
     )

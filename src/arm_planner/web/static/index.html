@@ -252,7 +252,7 @@
               </select>
             </label>
           </div>
-          <p class="muted" style="margin:6px 0 0">规划成功后自动生成；默认沿路径连续定时（不再在加密点停车）。完整采样见 API。</p>
+          <p class="muted" style="margin:6px 0 0">规划成功后自动生成并<strong>自动碰撞复核</strong>（路径加密/定时采样 ≠ 规划路点）；也可点「复核碰撞」手动再查。完整采样见 API。</p>
         </details>
 
         <details class="adv" id="extraParams" open>
@@ -300,6 +300,9 @@
           </button>
           <button id="btnExport" class="btn ghost" title="导出当前画布为 PNG">
             <img class="icon" src="/icons/export.png" alt="" />导出
+          </button>
+          <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
+            复核碰撞
           </button>
         </div>
         <p id="status" class="muted"></p>

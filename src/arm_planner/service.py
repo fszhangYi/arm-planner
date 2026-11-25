@@ -47,6 +47,7 @@ class PlanningService:
         self.last_result: Optional[PlanResult] = None
         self.last_compare: Optional[CompareResult] = None
         self.last_trajectory: Optional[TimedTrajectory] = None
+        self.last_trajectory_verify: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
         self._lock = threading.RLock()
@@ -304,15 +305,26 @@ class PlanningService:
             with self._lock:
                 self.last_result = result
                 self.last_trajectory = None
-            # Step 3: path → timed trajectory (only when planning succeeded).
+                self.last_trajectory_verify = None
+            # Step 3: path → timed trajectory + auto collision verify.
             if result.success and result.path and len(result.path) >= 2:
                 try:
-                    traj = self.generate_trajectory(result=result)
+                    traj = self.generate_trajectory(result=result, auto_verify=True)
                     with self._lock:
                         self.last_trajectory = traj
                     result.warnings = list(result.warnings or []) + [
                         f"轨迹已生成 duration={traj.duration:.3f}s samples={traj.n_samples}"
                     ]
+                    v = traj.collision_verify or {}
+                    if v.get("ok") is True:
+                        result.warnings.append(
+                            f"轨迹碰撞复核通过（checked={v.get('checked')}）"
+                        )
+                    elif v.get("ok") is False:
+                        n_hit = len(v.get("collisions") or [])
+                        result.warnings.append(
+                            f"轨迹碰撞复核未通过：{n_hit} 处采样碰撞（路径加密/定时后复查）"
+                        )
                 except Exception as exc:  # noqa: BLE001 — keep plan success even if traj fails
                     result.warnings = list(result.warnings or []) + [
                         f"轨迹生成失败: {exc}"
@@ -359,9 +371,10 @@ class PlanningService:
             best = next((r for r in runs if r.algorithm == ranking[0]["algorithm"]), runs[0])
             self.last_result = best
             self.last_trajectory = None
+            self.last_trajectory_verify = None
         if best.success and best.path and len(best.path) >= 2:
             try:
-                self.generate_trajectory(result=best)
+                self.generate_trajectory(result=best, auto_verify=True)
             except Exception:
                 pass
         return result
@@ -398,9 +411,16 @@ class PlanningService:
         with self._lock:
             self.last_result = chosen
             self.last_trajectory = None
+            self.last_trajectory_verify = None
         if chosen.success and chosen.path and len(chosen.path) >= 2:
             try:
-                self.generate_trajectory(result=chosen)
+                self.generate_trajectory(result=chosen, auto_verify=True)
+                traj = self.last_trajectory
+                if traj and traj.collision_verify and traj.collision_verify.get("ok") is False:
+                    n_hit = len(traj.collision_verify.get("collisions") or [])
+                    chosen.warnings = list(chosen.warnings or []) + [
+                        f"轨迹碰撞复核未通过：{n_hit} 处采样碰撞"
+                    ]
             except Exception as exc:  # noqa: BLE001
                 chosen.warnings = list(chosen.warnings or []) + [f"轨迹生成失败: {exc}"]
         return chosen
@@ -539,8 +559,16 @@ class PlanningService:
         result: Optional[PlanResult] = None,
         params_override: Optional[dict[str, Any]] = None,
         path: Optional[list[list[float]]] = None,
+        auto_verify: bool = True,
+        verify_stride: int = 1,
     ) -> TimedTrajectory:
-        """Smooth a geometric path into a timed joint trajectory (trapezoidal)."""
+        """
+        Smooth a geometric path into a timed joint trajectory.
+
+        densify/timing can introduce samples the planner did not check; when
+        auto_verify=True, re-run collision on trajectory samples and attach
+        collision_verify (also stored as last_trajectory_verify).
+        """
         with self._lock:
             plan = result or self.last_result
             traj_defaults = self.traj_defaults
@@ -571,14 +599,40 @@ class PlanningService:
 
         with self._lock:
             self.last_trajectory = traj
+            self.last_trajectory_verify = None
+
+        if auto_verify:
+            verify = self.verify_trajectory_collision(
+                stride=max(1, int(verify_stride)),
+                max_samples=0,
+                use_path=False,
+                store=True,
+                attach_to_traj=True,
+            )
+            verify["auto"] = True
+            n_hit = int(verify.get("collision_count") or len(verify.get("collisions") or []))
+            if verify.get("ok"):
+                note = f"碰撞复核通过 checked={verify.get('checked')}/{verify.get('total')}"
+            else:
+                note = (
+                    f"碰撞复核未通过：{n_hit} 处"
+                    "（densify/定时采样与路径路点不同，可手动再查）"
+                )
+            traj.warnings = list(traj.warnings or []) + [note]
+            if traj.collision_verify is not None:
+                traj.collision_verify["auto"] = True
         return traj
 
     def get_last_trajectory(self, include_samples: bool = True) -> dict[str, Any]:
         with self._lock:
             traj = self.last_trajectory
+            verify = self.last_trajectory_verify
         if traj is None:
             raise ServiceError("not_found", "尚无时间轨迹（请先规划成功或调用生成接口）", 404)
-        return traj.to_dict(include_samples=include_samples)
+        out = traj.to_dict(include_samples=include_samples)
+        if "collision_verify" not in out and verify is not None:
+            out["collision_verify"] = dict(verify)
+        return out
 
     def verify_trajectory_collision(
         self,
@@ -586,10 +640,13 @@ class PlanningService:
         stride: int = 1,
         max_samples: int = 0,
         use_path: bool = False,
+        store: bool = True,
+        attach_to_traj: bool = True,
     ) -> dict[str, Any]:
         """
         Re-check collision on timed trajectory samples (or geometric path).
 
+        Called automatically after path→trajectory; also available as manual API.
         stride: check every N-th sample; max_samples>0 caps total checks.
         """
         with self._lock:
@@ -632,17 +689,29 @@ class PlanningService:
                     item["t"] = float(traj.samples[i].t)
                 collisions.append(item)
 
-        return {
+        # Cap payload size; full count still reflected via checked/ok.
+        max_report = 32
+        report = collisions[:max_report]
+        out = {
             "ok": len(collisions) == 0,
+            "auto": False,
             "source": source,
             "collision_mode": scene.collision_mode,
             "check_self_collision": bool(getattr(scene, "check_self_collision", False)),
             "checked": len(idxs),
             "total": len(qs),
             "stride": stride,
-            "collisions": collisions,
+            "collisions": report,
+            "collision_count": len(collisions),
+            "collisions_truncated": len(collisions) > max_report,
             "trajectory_collision_ok": len(collisions) == 0,
         }
+        if store and source == "trajectory":
+            with self._lock:
+                self.last_trajectory_verify = out
+                if attach_to_traj and self.last_trajectory is not None:
+                    self.last_trajectory.collision_verify = out
+        return out
 
     def _fk_frame(
         self,
@@ -763,6 +832,13 @@ class PlanningService:
                 "method": traj.method,
                 "n_samples": int(traj.n_samples),
             }
+            if traj.collision_verify is not None:
+                traj_meta["collision_verify"] = {
+                    "ok": bool(traj.collision_verify.get("ok")),
+                    "checked": traj.collision_verify.get("checked"),
+                    "collision_count": traj.collision_verify.get("collision_count"),
+                    "auto": bool(traj.collision_verify.get("auto")),
+                }
 
         out: dict[str, Any] = {
             "job_id": plan.job_id,

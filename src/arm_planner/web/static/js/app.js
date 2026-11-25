@@ -1136,6 +1136,32 @@ function _fmtSampleLine(s) {
   );
 }
 
+function _trajVerifyBanner(cv) {
+  if (!cv) return "";
+  const ok = !!cv.ok;
+  const nHit =
+    cv.collision_count != null
+      ? cv.collision_count
+      : (cv.collisions && cv.collisions.length) || 0;
+  const autoTag = cv.auto ? "自动" : "手动";
+  const cls = ok ? "metrics-banner ok" : "metrics-banner fail";
+  const msg = ok
+    ? autoTag + "碰撞复核通过 · 检查 " + (cv.checked != null ? cv.checked : "—") + " 点"
+    : autoTag +
+      "碰撞复核未通过 · " +
+      nHit +
+      " 处碰撞（路径加密/定时采样与规划路点不同）";
+  return (
+    '<div class="' +
+    cls +
+    '"><span class="metrics-badge">' +
+    (ok ? "OK" : "碰撞") +
+    '</span><div class="metrics-banner-body"><div class="metrics-msg">' +
+    msg +
+    "</div></div></div>"
+  );
+}
+
 function renderTrajectoryView(traj) {
   const host = document.getElementById("trajSummary");
   const box = document.getElementById("trajBox");
@@ -1146,7 +1172,8 @@ function renderTrajectoryView(traj) {
     return;
   }
   setTrajTabEnabled(true);
-  let html = '<div class="metrics-grid">';
+  let html = _trajVerifyBanner(traj.collision_verify);
+  html += '<div class="metrics-grid">';
   html += metricCell("方法", traj.method || "—");
   html += metricCell("连续模式", traj.continuity || "coast");
   html += metricCell("时长", fmtMetricNum(traj.duration, 3) + " s");
@@ -1234,13 +1261,56 @@ function showResult(result, extra) {
       if (host && !host.querySelector(".metric-traj")) {
         const wrap = document.createElement("div");
         wrap.className = "metrics-grid metric-traj";
-        wrap.innerHTML =
+        const cv = traj.collision_verify;
+        let cells =
           metricCell("轨迹时长", fmtMetricNum(traj.duration, 3) + " s") +
           metricCell("轨迹采样", fmtMetricNum(traj.n_samples));
+        if (cv) {
+          const nHit =
+            cv.collision_count != null
+              ? cv.collision_count
+              : (cv.collisions && cv.collisions.length) || 0;
+          cells += metricCell(
+            "轨迹碰撞复核",
+            cv.ok ? "通过" : "未通过 (" + nHit + ")"
+          );
+        }
+        wrap.innerHTML = cells;
         host.appendChild(wrap);
+      }
+      if (traj.collision_verify && traj.collision_verify.ok === false) {
+        const st = document.getElementById("status");
+        if (st) {
+          st.textContent =
+            (st.textContent ? st.textContent + " · " : "") +
+            "轨迹碰撞复核未通过（见「轨迹」页）";
+        }
       }
     }
   });
+}
+
+async function verifyTrajectoryManual() {
+  const st = document.getElementById("status");
+  if (st) st.textContent = "轨迹碰撞复核中…";
+  try {
+    const v = await api("/api/plan/last/trajectory/verify", {
+      method: "POST",
+      body: JSON.stringify({ stride: 1, max_samples: 0, use_path: false }),
+    });
+    await refreshTrajectoryView();
+    const nHit =
+      v.collision_count != null
+        ? v.collision_count
+        : (v.collisions && v.collisions.length) || 0;
+    if (st) {
+      st.textContent = v.ok
+        ? "手动碰撞复核通过 · 检查 " + v.checked + " 点"
+        : "手动碰撞复核未通过 · " + nHit + " 处碰撞";
+    }
+  } catch (e) {
+    if (st) st.textContent = e.message || String(e);
+  }
 }
 
 async function runPlan() {
@@ -1430,6 +1500,7 @@ document.getElementById("btnCompare").addEventListener("click", async function (
     setPlanning(false);
   }
 });
+document.getElementById("btnVerifyTraj").addEventListener("click", verifyTrajectoryManual);
 document.getElementById("btnExport").addEventListener("click", async function () {
   try {
     const out = await api("/api/plan/export/png", {

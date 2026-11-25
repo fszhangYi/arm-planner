@@ -297,7 +297,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         tags=["plan"],
         summary="运行路径规划",
         description=(
-            "成功时自动用当前轨迹默认参数生成 TimedTrajectory（见 GET /api/plan/last/trajectory）。"
+            "成功时自动生成 TimedTrajectory 并对轨迹采样做碰撞复核"
+            "（见 GET /api/plan/last/trajectory 的 collision_verify）。"
             "找不到路时仍返回 200 且 success=false。"
         ),
     )
@@ -362,7 +363,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         response_model=TimedTrajectoryOut,
         description=(
             "在关节空间路径上 densify 后做梯形或 S 曲线定时（coast/stop）。"
-            "几何路径不变；可用 path 直接传入路点，或缺省使用最近成功规划。"
+            "几何路径折线不变，但加密采样点与规划路点不同，因此**生成后自动做碰撞复核**"
+            "（结果在 collision_verify）；也可用 POST .../trajectory/verify 手动再查。"
         ),
     )
     def plan_trajectory_generate(body: TrajectoryGenerateBody) -> dict[str, Any]:
@@ -370,6 +372,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         traj = get_service().generate_trajectory(
             params_override=params,
             path=body.path,
+            auto_verify=True,
         )
         return traj.to_dict(include_samples=body.include_samples)
 
@@ -386,10 +389,11 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post(
         "/api/plan/last/trajectory/verify",
         tags=["trajectory"],
-        summary="复查轨迹/路径碰撞",
+        summary="手动复查轨迹/路径碰撞",
         description=(
-            "对时间轨迹采样（或几何路径）按当前 collision_mode / 自碰开关再跑碰撞检测。"
-            "返回 trajectory_collision_ok 与碰撞点列表。"
+            "路径→轨迹生成时已自动复核；本接口可随时手动再跑。"
+            "对时间轨迹采样（或几何路径 use_path=true）按当前 collision_mode / 自碰开关检测。"
+            "返回 ok / trajectory_collision_ok 与碰撞点列表。"
         ),
     )
     def plan_trajectory_verify(body: TrajectoryVerifyBody) -> dict[str, Any]:

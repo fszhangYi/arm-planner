@@ -285,6 +285,8 @@ class TimedTrajectory:
     speed_scale: float = 1.0
     j_max: float = 0.0
     continuity: str = "coast"
+    # Collision recheck after densify/timing (path samples ≠ traj samples).
+    collision_verify: Optional[dict[str, Any]] = None
 
     def to_dict(self, include_samples: bool = True) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -303,6 +305,8 @@ class TimedTrajectory:
             "created_at": self.created_at,
             "warnings": list(self.warnings),
         }
+        if self.collision_verify is not None:
+            out["collision_verify"] = dict(self.collision_verify)
         if include_samples:
             out["samples"] = [s.to_dict() for s in self.samples]
         return out
