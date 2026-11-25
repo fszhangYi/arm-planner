@@ -10,9 +10,9 @@ obstacles:
     size: [0.35, 0.40, 0.08]
     enabled: true
   - id: pillar
-    type: sphere
+    type: aabb
     pose:
       xyz: [0.28, -0.15, 0.35]
       rpy: [0.0, 0.0, 0.0]
-    radius: 0.07
+    size: [0.10, 0.10, 0.40]
     enabled: true

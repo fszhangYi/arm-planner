@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>arm-planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css" />
+  <link rel="stylesheet" href="/css/app.css?v=20261125r" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -23,12 +23,10 @@
           <img id="healthIcon" class="icon" src="/icons/health-warn.png" alt="" />
           <span id="healthText">connecting</span>
         </span>
-        <button id="btnLoadExamples" class="btn">
-          <img class="icon" src="/icons/load.png" alt="" />加载示例
-        </button>
-        <button id="btnLoadCs66" class="btn">
-          <img class="icon" src="/icons/model.png" alt="" />CS66
-        </button>
+        <label class="profile-select">
+          <span>构型</span>
+          <select id="profileSelect" title="选择机械臂构型 / 示例"></select>
+        </label>
         <button id="btnExit" class="btn danger">
           <img class="icon" src="/icons/exit.png" alt="" />安全退出
         </button>
@@ -36,12 +34,94 @@
     </header>
 
     <main class="layout">
-      <section class="panel">
+      <section class="panel side-panel">
         <h2><img class="icon" src="/icons/model.png" alt="" />模型 / 场景</h2>
+
         <div class="subhead"><img class="icon icon-sm" src="/icons/model.png" alt="" />Robot</div>
-        <pre id="modelBox" class="mono">未加载</pre>
-        <div class="subhead"><img class="icon icon-sm" src="/icons/scene.png" alt="" />Scene</div>
-        <pre id="sceneBox" class="mono"></pre>
+        <div id="modelCard" class="info-card">
+          <div class="info-title" id="modelName">未加载</div>
+          <div class="chip-row" id="modelChips"></div>
+          <div class="warn-list" id="modelWarns"></div>
+        </div>
+
+        <div class="subhead">关节限位 <span class="legend"><i class="lg start"></i>起点 <i class="lg goal"></i>终点</span></div>
+        <div id="jointScales" class="scale-list">
+          <div class="obs-empty">加载模型后显示限位刻度</div>
+        </div>
+
+        <div class="subhead">末端工具碰撞（可选）</div>
+        <div class="info-card tool-card">
+          <label class="obs-modal-check">
+            <input id="toolEnabled" type="checkbox" />
+            启用工具碰撞
+          </label>
+          <p class="muted tool-hint">关闭时只检测机械臂连杆；开启后把工具几何挂到法兰坐标系参与规划避障。</p>
+          <div id="toolFields" class="tool-fields" hidden>
+            <label>名称
+              <input id="toolName" class="mono" value="tool" />
+            </label>
+            <label>类型
+              <select id="toolType">
+                <option value="sphere">sphere</option>
+                <option value="aabb">aabb</option>
+              </select>
+            </label>
+            <div class="vec-field" data-vec="toolXyz">
+              <div class="vec-head">
+                <span>法兰相对 xyz (m)</span>
+                <button type="button" class="btn compact" data-copy-vec="toolXyz">复制</button>
+              </div>
+              <div class="vec-inputs">
+                <input id="toolX" class="mono" type="number" step="any" value="0" />
+                <input id="toolY" class="mono" type="number" step="any" value="0" />
+                <input id="toolZ" class="mono" type="number" step="any" value="0.08" />
+              </div>
+            </div>
+            <div class="vec-field" data-vec="toolRpy">
+              <div class="vec-head">
+                <span>法兰相对 rpy (deg)</span>
+                <button type="button" class="btn compact" data-copy-vec="toolRpy">复制</button>
+              </div>
+              <div class="vec-inputs">
+                <input id="toolRx" class="mono" type="number" step="any" value="0" />
+                <input id="toolRy" class="mono" type="number" step="any" value="0" />
+                <input id="toolRz" class="mono" type="number" step="any" value="0" />
+              </div>
+            </div>
+            <label id="toolRadiusLab">radius (m)
+              <input id="toolRadius" type="number" min="0.01" step="0.01" value="0.05" />
+            </label>
+            <div class="vec-field" id="toolSizeLab" data-vec="toolSize" hidden>
+              <div class="vec-head">
+                <span>size (m)</span>
+                <button type="button" class="btn compact" data-copy-vec="toolSize">复制</button>
+              </div>
+              <div class="vec-inputs">
+                <input id="toolSx" class="mono" type="number" step="any" min="0.01" value="0.08" />
+                <input id="toolSy" class="mono" type="number" step="any" min="0.01" value="0.08" />
+                <input id="toolSz" class="mono" type="number" step="any" min="0.01" value="0.12" />
+              </div>
+            </div>
+            <div class="row">
+              <button type="button" id="btnToolApply" class="btn primary compact">应用工具</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="subhead"><img class="icon icon-sm" src="/icons/scene.png" alt="" />场景</div>
+        <div id="sceneCard" class="info-card">
+          <div class="chip-row" id="sceneChips"></div>
+        </div>
+        <div class="subhead">障碍物</div>
+        <div id="obstacleList" class="obs-list"></div>
+
+        <details class="adv">
+          <summary>原始 JSON</summary>
+          <div class="subhead">Model</div>
+          <pre id="modelBox" class="mono">未加载</pre>
+          <div class="subhead">Scene</div>
+          <pre id="sceneBox" class="mono"></pre>
+        </details>
       </section>
 
       <section class="panel">
@@ -49,18 +129,117 @@
         <label>算法
           <select id="algorithm"></select>
         </label>
-        <label>起点 q
-          <input id="start" class="mono" value="0,0,0,0,0,0" />
-        </label>
-        <label>终点 q
-          <input id="goal" class="mono" value="-0.6,0.3,0.2,-0.2,0.4,0.1" />
-        </label>
-        <label>seed
-          <input id="seed" type="number" value="42" />
-        </label>
-        <label>max_iterations
-          <input id="maxIter" type="number" value="5000" />
-        </label>
+        <div class="subhead">起点 Pose（xyz m · rpy deg）</div>
+        <div class="vec-field" data-vec="startXyz">
+          <div class="vec-head">
+            <span>start xyz</span>
+            <button type="button" class="btn compact" data-copy-vec="startXyz">复制</button>
+          </div>
+          <div class="vec-inputs">
+            <input id="startX" class="mono" type="number" step="any" value="0" aria-label="start x" />
+            <input id="startY" class="mono" type="number" step="any" value="0" aria-label="start y" />
+            <input id="startZ" class="mono" type="number" step="any" value="0" aria-label="start z" />
+          </div>
+        </div>
+        <div class="vec-field" data-vec="startRpy">
+          <div class="vec-head">
+            <span>start rpy</span>
+            <button type="button" class="btn compact" data-copy-vec="startRpy">复制</button>
+          </div>
+          <div class="vec-inputs">
+            <input id="startRx" class="mono" type="number" step="any" value="0" aria-label="start roll" />
+            <input id="startRy" class="mono" type="number" step="any" value="0" aria-label="start pitch" />
+            <input id="startRz" class="mono" type="number" step="any" value="0" aria-label="start yaw" />
+          </div>
+        </div>
+        <div class="subhead">终点 Pose（xyz m · rpy deg）</div>
+        <div class="vec-field" data-vec="goalXyz">
+          <div class="vec-head">
+            <span>goal xyz</span>
+            <button type="button" class="btn compact" data-copy-vec="goalXyz">复制</button>
+          </div>
+          <div class="vec-inputs">
+            <input id="goalX" class="mono" type="number" step="any" value="0" aria-label="goal x" />
+            <input id="goalY" class="mono" type="number" step="any" value="0" aria-label="goal y" />
+            <input id="goalZ" class="mono" type="number" step="any" value="0" aria-label="goal z" />
+          </div>
+        </div>
+        <div class="vec-field" data-vec="goalRpy">
+          <div class="vec-head">
+            <span>goal rpy</span>
+            <button type="button" class="btn compact" data-copy-vec="goalRpy">复制</button>
+          </div>
+          <div class="vec-inputs">
+            <input id="goalRx" class="mono" type="number" step="any" value="0" aria-label="goal roll" />
+            <input id="goalRy" class="mono" type="number" step="any" value="0" aria-label="goal pitch" />
+            <input id="goalRz" class="mono" type="number" step="any" value="0" aria-label="goal yaw" />
+          </div>
+        </div>
+        <details class="adv">
+          <summary>关节空间 q（由 Pose IK/FK 同步）</summary>
+          <label>起点 q
+            <input id="start" class="mono" value="0,0,0,0,0,0" />
+          </label>
+          <label>终点 q
+            <input id="goal" class="mono" value="-0.6,0.3,0.2,-0.2,0.4,0.1" />
+          </label>
+        </details>
+
+        <div class="subhead">通用规划参数</div>
+        <div class="param-grid">
+          <label>seed
+            <input id="seed" type="number" value="42" />
+          </label>
+          <label>max_iterations
+            <input id="maxIter" type="number" value="5000" min="100" step="100" />
+          </label>
+          <label>step_size
+            <input id="stepSize" type="number" value="0.15" min="0.01" step="0.01" />
+          </label>
+          <label>goal_tolerance
+            <input id="goalTol" type="number" value="0.12" min="0.01" step="0.01" />
+          </label>
+          <label>collision_resolution
+            <input id="collRes" type="number" value="0.08" min="0.01" step="0.01" />
+          </label>
+          <label>timeout_s
+            <input id="timeoutS" type="number" value="30" min="1" step="1" />
+          </label>
+        </div>
+
+        <details class="adv" id="extraParams" open>
+          <summary>算法专属参数 <span id="extraAlgoHint" class="muted"></span></summary>
+          <div class="param-grid" id="extraParamGrid">
+            <label data-extra="goal_bias">goal_bias
+              <input id="goalBias" type="number" value="0.15" min="0" max="1" step="0.05" />
+            </label>
+            <label data-extra="rewire_radius">rewire_radius
+              <input id="rewireRadius" type="number" value="0.45" min="0.05" step="0.05" />
+            </label>
+            <label data-extra="apf_weight">apf_weight
+              <input id="apfWeight" type="number" value="0.35" min="0" step="0.05" />
+            </label>
+            <label data-extra="k_att">k_att
+              <input id="kAtt" type="number" value="1.0" min="0" step="0.1" />
+            </label>
+            <label data-extra="k_rep">k_rep
+              <input id="kRep" type="number" value="0.4" min="0" step="0.05" />
+            </label>
+            <label data-extra="rho0">rho0
+              <input id="rho0" type="number" value="0.35" min="0.05" step="0.05" />
+            </label>
+            <label data-extra="n_samples">n_samples
+              <input id="nSamples" type="number" value="400" min="50" step="50" />
+            </label>
+            <label data-extra="k_neighbors">k_neighbors
+              <input id="kNeighbors" type="number" value="10" min="2" step="1" />
+            </label>
+            <label data-extra="grid_resolution">grid_resolution
+              <input id="gridRes" type="number" value="0.15" min="0.02" step="0.01" />
+            </label>
+          </div>
+        </details>
+
         <div class="row">
           <button id="btnRun" class="btn primary">
             <img class="icon" src="/icons/run.png" alt="" />运行
@@ -86,7 +265,7 @@
           <button class="tab" data-tab="metrics">
             <img class="icon icon-sm" src="/icons/metrics.png" alt="" />指标
           </button>
-          <button class="tab" data-tab="path">
+          <button class="tab is-disabled" data-tab="path" disabled title="规划未成功，无路径可查看">
             <img class="icon icon-sm" src="/icons/path.png" alt="" />路径
           </button>
           <button class="tab active" data-tab="viz">
@@ -94,20 +273,117 @@
           </button>
         </div>
         <div id="tab-metrics" class="tab-pane">
-          <pre id="metricsBox" class="mono">尚无结果</pre>
+          <div id="metricsView" class="metrics-view">
+            <div class="metrics-empty muted">尚无结果 · 运行规划后在此查看摘要</div>
+          </div>
+          <details class="adv metrics-raw">
+            <summary>原始 JSON</summary>
+            <pre id="metricsBox" class="mono">尚无结果</pre>
+          </details>
         </div>
         <div id="tab-path" class="tab-pane">
           <pre id="pathBox" class="mono"></pre>
         </div>
         <div id="tab-viz" class="tab-pane active">
-          <div id="vizHost" class="viz-host" aria-label="Three.js workspace"></div>
-          <p id="vizHint" class="muted viz-hint">拖拽旋转 · 滚轮缩放</p>
+          <div class="viz-toolbar">
+            <label class="inline">播放
+              <input id="playSpeed" type="range" min="0.25" max="4" step="0.25" value="1" />
+              <span id="playSpeedLabel" class="mono">1.00×</span>
+            </label>
+            <button id="btnPause" class="btn compact" type="button">暂停</button>
+            <label class="inline">绘制
+              <select id="drawMode">
+                <option value="orbit">旋转</option>
+                <option value="sphere">球障碍</option>
+                <option value="aabb">盒障碍</option>
+              </select>
+            </label>
+            <label class="inline">高度 z
+              <input id="drawHeight" type="number" min="0.02" max="1.2" step="0.02" value="0.12" />
+            </label>
+          </div>
+          <div class="viz-stage">
+            <div id="vizHost" class="viz-host" aria-label="Three.js workspace"></div>
+            <div class="viz-legend" aria-label="三维图例">
+              <span><i class="lg start sphere"></i>起点</span>
+              <span><i class="lg goal diamond"></i>终点</span>
+              <span><i class="lg tool"></i>工具</span>
+            </div>
+          </div>
+          <p id="vizHint" class="muted viz-hint">拖拽旋转 · 滚轮缩放 · 可调播放速度</p>
         </div>
       </section>
     </main>
   </div>
-  <script src="/js/api.js?v=20261124c"></script>
-  <script src="/js/viz3d.js?v=20261124c"></script>
-  <script src="/js/app.js?v=20261124c"></script>
+
+  <div id="obsModal" class="modal" hidden>
+    <div class="modal-backdrop" data-obs-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="obsModalTitle">
+      <h3 id="obsModalTitle">编辑障碍物</h3>
+      <input type="hidden" id="obsEditOrigId" />
+      <div class="param-grid">
+        <label>id
+          <input id="obsEditId" class="mono" />
+        </label>
+        <label>类型
+          <select id="obsEditType">
+            <option value="sphere">sphere</option>
+            <option value="aabb">aabb</option>
+          </select>
+        </label>
+      </div>
+      <div class="vec-field" data-vec="obsEditXyz">
+        <div class="vec-head">
+          <span>xyz (m)</span>
+          <button type="button" class="btn compact" data-copy-vec="obsEditXyz">复制</button>
+        </div>
+        <div class="vec-inputs">
+          <input id="obsEditX" class="mono" type="number" step="any" value="0" />
+          <input id="obsEditY" class="mono" type="number" step="any" value="0" />
+          <input id="obsEditZ" class="mono" type="number" step="any" value="0" />
+        </div>
+      </div>
+      <div class="vec-field" data-vec="obsEditRpy">
+        <div class="vec-head">
+          <span>rpy (deg)</span>
+          <button type="button" class="btn compact" data-copy-vec="obsEditRpy">复制</button>
+        </div>
+        <div class="vec-inputs">
+          <input id="obsEditRx" class="mono" type="number" step="any" value="0" />
+          <input id="obsEditRy" class="mono" type="number" step="any" value="0" />
+          <input id="obsEditRz" class="mono" type="number" step="any" value="0" />
+        </div>
+      </div>
+      <label id="obsEditRadiusLab">radius (m)
+        <input id="obsEditRadius" type="number" min="0.01" step="0.01" />
+      </label>
+      <div class="vec-field" id="obsEditSizeLab" data-vec="obsEditSize">
+        <div class="vec-head">
+          <span>size (m)</span>
+          <button type="button" class="btn compact" data-copy-vec="obsEditSize">复制</button>
+        </div>
+        <div class="vec-inputs">
+          <input id="obsEditSx" class="mono" type="number" step="any" min="0.01" value="0.1" />
+          <input id="obsEditSy" class="mono" type="number" step="any" min="0.01" value="0.1" />
+          <input id="obsEditSz" class="mono" type="number" step="any" min="0.01" value="0.1" />
+        </div>
+      </div>
+      <label class="obs-modal-check">
+        <input id="obsEditEnabled" type="checkbox" checked />
+        显示并参与碰撞
+      </label>
+      <p id="obsEditErr" class="modal-err" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn danger" id="obsEditDelete">删除</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn" data-obs-close>取消</button>
+        <button type="button" class="btn primary" id="obsEditConfirm">确认保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/api.js?v=20261125u"></script>
+  <script src="/js/viz3d.js?v=20261125u"></script>
+  <script src="/js/app.js?v=20261125u"></script>
 </body>
 </html>

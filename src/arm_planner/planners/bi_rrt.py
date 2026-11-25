@@ -32,10 +32,21 @@ class BiRRTPlanner:
         q_max = np.asarray(robot.q_max, dtype=float)  # type: ignore[attr-defined]
         bias = float(params.extra.get("goal_bias", 0.1))
 
-        if not checker.is_state_valid(start) or not checker.is_state_valid(goal):
+        start_bad = checker.invalid_reason(start) if hasattr(checker, "invalid_reason") else (
+            None if checker.is_state_valid(start) else "limits/collision"
+        )
+        goal_bad = checker.invalid_reason(goal) if hasattr(checker, "invalid_reason") else (
+            None if checker.is_state_valid(goal) else "limits/collision"
+        )
+        if start_bad or goal_bad:
+            parts = []
+            if start_bad:
+                parts.append(f"起点无效（{start_bad}）")
+            if goal_bad:
+                parts.append(f"终点无效（{goal_bad}）")
             return make_result(
                 algorithm=self.name, params=params, robot=robot, start=start, goal=goal,
-                seed=seed, t0=t0, success=False, message="start/goal invalid",
+                seed=seed, t0=t0, success=False, message="；".join(parts),
                 path=[], n_nodes=0, n_iterations=0,
             )
 
@@ -63,9 +74,12 @@ class BiRRTPlanner:
                     seed=seed, t0=t0, success=False, message="cancelled",
                     path=[], n_nodes=len(a_nodes) + len(b_nodes), n_iterations=iterations,
                 )
-            q_rand = C.sample_uniform(q_min, q_max, rng)
             if rng.random() < bias:
                 q_rand = b_nodes[C.nearest(b_nodes, a_nodes[-1])].copy()
+            else:
+                q_rand = C.goal_sampled(
+                    goal, q_min, q_max, bias=0.0, rng=rng, start=start
+                )
             ia = extend(a_nodes, a_par, q_rand)
             if ia is None:
                 a_nodes, b_nodes = b_nodes, a_nodes

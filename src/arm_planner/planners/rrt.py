@@ -34,13 +34,19 @@ class RRTPlanner:
         q_max = np.asarray(robot.q_max, dtype=float)  # type: ignore[attr-defined]
 
         warnings: list[str] = []
-        if not checker.is_state_valid(start):
+        start_bad = checker.invalid_reason(start) if hasattr(checker, "invalid_reason") else (
+            None if checker.is_state_valid(start) else "limits/collision"
+        )
+        goal_bad = checker.invalid_reason(goal) if hasattr(checker, "invalid_reason") else (
+            None if checker.is_state_valid(goal) else "limits/collision"
+        )
+        if start_bad:
             return self._fail(
-                start, goal, seed, robot, params, t0, 0, 1, "start state invalid (limits/collision)", warnings
+                start, goal, seed, robot, params, t0, 0, 1, f"起点无效（{start_bad}）", warnings
             )
-        if not checker.is_state_valid(goal):
+        if goal_bad:
             return self._fail(
-                start, goal, seed, robot, params, t0, 0, 1, "goal state invalid (limits/collision)", warnings
+                start, goal, seed, robot, params, t0, 0, 1, f"终点无效（{goal_bad}）", warnings
             )
 
         nodes = [start.copy()]
@@ -54,7 +60,7 @@ class RRTPlanner:
                 return self._fail(
                     start, goal, seed, robot, params, t0, iterations, len(nodes), "cancelled", warnings
                 )
-            q_rand = C.goal_sampled(goal, q_min, q_max, goal_bias, rng)
+            q_rand = C.goal_sampled(goal, q_min, q_max, goal_bias, rng, start=start)
             near_i = C.nearest(nodes, q_rand)
             q_new = C.steer(nodes[near_i], q_rand, float(params.step_size))
             q_new = np.clip(q_new, q_min, q_max)
@@ -62,16 +68,14 @@ class RRTPlanner:
                 continue
             nodes.append(q_new)
             parents.append(near_i)
+            # Only succeed when the true goal can be connected (no fake success).
             if C.within_goal(q_new, goal, float(params.goal_tolerance)):
-                # try connect goal
                 if C.segment_valid(checker, q_new, goal, float(params.collision_resolution)):
                     nodes.append(goal.copy())
                     parents.append(len(nodes) - 2)
                     end_idx = len(nodes) - 1
-                else:
-                    end_idx = len(nodes) - 1
-                success = True
-                break
+                    success = True
+                    break
 
         path_np: list[np.ndarray] = []
         message = "goal not reached"

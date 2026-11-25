@@ -69,6 +69,28 @@ class SceneState:
 
 
 @dataclass
+class ToolCollision:
+    """Optional end-effector / tool collision geometry in flange (EE) frame."""
+
+    enabled: bool = False
+    type: ObstacleType = "sphere"
+    pose: Pose = field(default_factory=lambda: Pose(xyz=[0.0, 0.0, 0.08], rpy=[0.0, 0.0, 0.0]))
+    radius: Optional[float] = 0.05
+    size: Optional[list[float]] = None
+    name: str = "tool"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": bool(self.enabled),
+            "type": self.type,
+            "pose": self.pose.to_dict(),
+            "radius": self.radius,
+            "size": list(self.size) if self.size is not None else None,
+            "name": self.name,
+        }
+
+
+@dataclass
 class RobotSummary:
     name: str
     dof: int
@@ -78,6 +100,7 @@ class RobotSummary:
     source: RobotSource
     has_collision_geometry: bool
     warnings: list[str] = field(default_factory=list)
+    tool: Optional[dict[str, Any]] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -85,7 +108,7 @@ class RobotSummary:
 
 @dataclass
 class PlanParams:
-    algorithm: str = "rrt"
+    algorithm: str = "bi_rrt"
     space: Space = "joint"
     seed: Optional[int] = 42
     max_iterations: int = 5000

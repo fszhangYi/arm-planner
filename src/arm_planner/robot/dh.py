@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import yaml
 
-from arm_planner.types import RobotSummary
+from arm_planner.types import Pose, RobotSummary, ToolCollision
 
 
 def _rotx(alpha: float) -> np.ndarray:
@@ -60,6 +60,7 @@ class DHRobot:
     warnings: list[str] = field(default_factory=list)
     source: str = "dh"
     convention: str = "standard"  # standard | mdh (Elite CS MDH)
+    tool: ToolCollision = field(default_factory=ToolCollision)
 
     @property
     def dof(self) -> int:
@@ -75,6 +76,7 @@ class DHRobot:
             source="dh" if self.convention == "standard" else "dh",
             has_collision_geometry=False,
             warnings=list(self.warnings),
+            tool=self.tool.to_dict(),
         )
 
     def in_limits(self, q: np.ndarray) -> bool:
@@ -118,7 +120,66 @@ class DHRobot:
     def endeffector(self, q: np.ndarray) -> np.ndarray:
         return self.fk(q)[-1]
 
+    def set_tool(self, data: dict[str, Any] | None) -> ToolCollision:
+        self.tool = tool_from_dict(data)
+        return self.tool
+
+    def _tool_T(self, q: np.ndarray) -> np.ndarray | None:
+        if not self.tool.enabled:
+            return None
+        from arm_planner.robot.pose_math import T_from_pose
+
+        T_ee = self.endeffector(q)
+        return T_ee @ T_from_pose(self.tool.pose.xyz, self.tool.pose.rpy)
+
+    def tool_obb(
+        self, q: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        """World-frame oriented box for tool: (center, axes 3x3, half-extents)."""
+        T_tool = self._tool_T(q)
+        if T_tool is None:
+            return None
+        center = T_tool[:3, 3].copy()
+        axes = T_tool[:3, :3].copy()
+        if self.tool.size is not None:
+            half = 0.5 * np.abs(np.asarray(self.tool.size, dtype=float).reshape(3))
+        else:
+            rad = float(self.tool.radius if self.tool.radius is not None else 0.05)
+            half = np.array([rad, rad, rad], dtype=float)
+        half = np.maximum(half, 1e-4)
+        return center, axes, half
+
+    def tool_spheres(self, q: np.ndarray) -> list[tuple[np.ndarray, float]]:
+        """Legacy sphere samples (viz fallback only). Prefer ``tool_obb`` for collision."""
+        obb = self.tool_obb(q)
+        if obb is None:
+            return []
+        center, _axes, half = obb
+        # Circumscribed sphere — only for coarse fallback display, not primary collision.
+        rad = float(np.linalg.norm(half))
+        return [(center.copy(), max(rad, 1e-4))]
+
+    def tool_viz(self, q: np.ndarray) -> dict[str, Any] | None:
+        """Translucent OBB proxy matching the collision envelope (incl. fingertips)."""
+        obb = self.tool_obb(q)
+        if obb is None:
+            return None
+        center, axes, half = obb
+        size = (2.0 * half).tolist()
+        return {
+            "enabled": True,
+            "shape": "box",
+            "xyz": [float(v) for v in center.tolist()],
+            "size": [float(v) for v in size],
+            "R": [[float(axes[i, j]) for j in range(3)] for i in range(3)],
+            "radius": float(np.linalg.norm(half)),
+            "height": float(size[2]),
+            "p0": None,
+            "p1": None,
+        }
+
     def approx_link_spheres(self, q: np.ndarray) -> list[tuple[np.ndarray, float]]:
+        """Legacy mid-link spheres (compat). Collision uses capsules via CollisionChecker."""
         frames = self.fk(q)
         spheres: list[tuple[np.ndarray, float]] = []
         r = float(self.link_radius_approx)
@@ -129,6 +190,26 @@ class DHRobot:
             spheres.append((mid, r))
             spheres.append((p1, r * 0.8))
         return spheres
+
+
+def tool_from_dict(data: dict[str, Any] | None) -> ToolCollision:
+    if not data:
+        return ToolCollision(enabled=False)
+    pose_data = data.get("pose") or {}
+    xyz = [float(x) for x in (pose_data.get("xyz") or [0.0, 0.0, 0.08])]
+    rpy = [float(x) for x in (pose_data.get("rpy") or [0.0, 0.0, 0.0])]
+    typ = str(data.get("type") or "sphere")
+    if typ not in {"sphere", "aabb", "mesh"}:
+        typ = "sphere"
+    size = data.get("size")
+    return ToolCollision(
+        enabled=bool(data.get("enabled", False)),
+        type=typ,  # type: ignore[arg-type]
+        pose=Pose(xyz=xyz, rpy=rpy),
+        radius=float(data["radius"]) if data.get("radius") is not None else 0.05,
+        size=[float(x) for x in size] if size is not None else [0.08, 0.08, 0.08],
+        name=str(data.get("name") or "tool"),
+    )
 
 
 def _precheck(data: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -210,4 +291,5 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         warnings=warnings,
         source=source,
         convention=convention,
+        tool=tool_from_dict(data.get("tool")),
     )

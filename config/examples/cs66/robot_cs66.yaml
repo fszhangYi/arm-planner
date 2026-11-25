@@ -20,3 +20,15 @@ fk_check_tolerance_m: 0.005
 teach_pose1_xyz_m: [0.409165, 0.10309, 0.627906]
 teach_pose1_joint_deg: [174.316, -105.899, 106.028, -158.769, 267.136, 0.344]
 teach_pose8_joint_deg: [173.84, -114.826, 114.373, -86.466, 272.31, 0.349]
+# Optional tool collision in flange/EE frame (link6).
+# Full gripper mesh AABB (kwr75 + base + finger bases + fingertips, prismatic=0).
+# Collision uses oriented box (aabb), not a fat sphere.
+tool:
+  enabled: false
+  name: cs66_efg_c65
+  type: aabb
+  pose:
+    xyz: [0.0157, -0.0080, 0.1838]
+    rpy: [0.0, 0.0, 0.0]
+  radius: 0.2034
+  size: [0.1215, 0.1060, 0.3735]

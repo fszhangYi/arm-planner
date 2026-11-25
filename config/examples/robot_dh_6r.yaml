@@ -16,3 +16,13 @@ mesh_unit: m
 urdf_path: null
 stl_paths: []
 fk_check_tolerance_m: 0.002
+# Optional tool collision (flange/EE frame). Disabled by default.
+tool:
+  enabled: false
+  name: demo_gripper
+  type: sphere
+  pose:
+    xyz: [0.0, 0.0, 0.06]
+    rpy: [0.0, 0.0, 0.0]
+  radius: 0.045
+  size: [0.08, 0.06, 0.10]

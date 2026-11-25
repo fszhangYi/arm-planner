@@ -1,13 +1,13 @@
 space: joint
 seed: 42
-max_iterations: 5000
-goal_tolerance: 0.12
-step_size: 0.15
+max_iterations: 8000
+goal_tolerance: 0.10
+step_size: 0.18
 collision_resolution: 0.08
 timeout_s: 30
 return_tree: false
 tree_max_nodes: 2000
 strict_params: false
-default_algorithm: rrt
+default_algorithm: bi_rrt
 extra:
-  goal_bias: 0.15
+  goal_bias: 0.25

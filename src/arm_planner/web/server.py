@@ -51,6 +51,10 @@ class PathBody(BaseModel):
     path: str
 
 
+class ProfileBody(BaseModel):
+    id: str
+
+
 class SceneBody(BaseModel):
     frame: str = "world"
     collision_mode: str = "sphere_approx"
@@ -69,6 +73,12 @@ class ExportBody(BaseModel):
 
 class PreviewBody(BaseModel):
     q: list[float]
+
+
+class PoseBody(BaseModel):
+    xyz: list[float]
+    rpy: list[float]
+    seed_q: Optional[list[float]] = None
 
 
 def _error_response(exc: ServiceError) -> JSONResponse:
@@ -199,6 +209,14 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def model_preview_fk(body: PreviewBody) -> dict[str, Any]:
         return get_service().preview_fk(body.q)
 
+    @app.post("/api/model/fk")
+    def model_fk(body: PreviewBody) -> dict[str, Any]:
+        return get_service().fk_pose(body.q)
+
+    @app.post("/api/model/ik")
+    def model_ik(body: PoseBody) -> dict[str, Any]:
+        return get_service().ik_pose(body.xyz, body.rpy, body.seed_q)
+
     @app.get("/api/runtime/models-status")
     def models_status() -> dict[str, Any]:
         from arm_planner.paths_models import sensors_arm_models_dir
@@ -249,6 +267,14 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             raise ServiceError("not_found", "未加载机械臂模型", 404)
         return robot.summary().to_dict()
 
+    @app.get("/api/model/tool")
+    def get_tool() -> dict[str, Any]:
+        return get_service().get_tool()
+
+    @app.put("/api/model/tool")
+    def put_tool(body: dict[str, Any]) -> dict[str, Any]:
+        return get_service().set_tool(body)
+
     @app.post("/api/model/load")
     def model_load(body: PathBody) -> dict[str, Any]:
         return get_service().load_robot(body.path)
@@ -265,24 +291,71 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def scene_load(body: PathBody) -> dict[str, Any]:
         return get_service().load_scene(body.path)
 
+    def _profiles() -> list[dict[str, Any]]:
+        """Available robot/scene configurations (default first)."""
+        return [
+            {
+                "id": "demo_6r",
+                "label": "示例 6R",
+                "description": "DH 六轴示教示例（默认）",
+                "default": True,
+                "start_q": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                "goal_q": [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1],
+            },
+            {
+                "id": "elite_cs66",
+                "label": "Elite CS66",
+                "description": "精英 CS66 MDH 构型",
+                "default": False,
+                "start_q": [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060],
+                "goal_q": [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061],
+            },
+        ]
+
+    def _load_profile(profile_id: str) -> dict[str, Any]:
+        ex = examples_dir()
+        profiles = {p["id"]: p for p in _profiles()}
+        if profile_id not in profiles:
+            raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
+        meta = profiles[profile_id]
+        if profile_id == "demo_6r":
+            loaded = get_service().load_examples_bundle(
+                ex / "robot_dh_6r.yaml",
+                ex / "scene_table.yaml",
+                ex / "plan_defaults.yaml",
+            )
+        elif profile_id == "elite_cs66":
+            case = ex / "cs66"
+            loaded = get_service().load_examples_bundle(
+                case / "robot_cs66.yaml",
+                case / "scene_cs66.yaml",
+                case / "plan_defaults.yaml",
+            )
+        else:
+            raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
+        return {
+            "profile": meta,
+            "loaded": loaded,
+        }
+
+    @app.get("/api/runtime/profiles")
+    def list_profiles() -> dict[str, Any]:
+        items = _profiles()
+        default_id = next((p["id"] for p in items if p.get("default")), items[0]["id"])
+        return {"profiles": items, "default": default_id}
+
+    @app.post("/api/runtime/load-profile")
+    def load_profile(body: ProfileBody) -> dict[str, Any]:
+        return _load_profile(body.id)
+
     @app.post("/api/runtime/load-examples")
     def load_examples() -> dict[str, Any]:
-        ex = examples_dir()
-        return get_service().load_examples_bundle(
-            ex / "robot_dh_6r.yaml",
-            ex / "scene_table.yaml",
-            ex / "plan_defaults.yaml",
-        )
+        return _load_profile("demo_6r")
 
     @app.post("/api/runtime/load-cs66")
     def load_cs66() -> dict[str, Any]:
-        """Load Elite CS66 MDH case imported from sensors-arm."""
-        case = examples_dir() / "cs66"
-        return get_service().load_examples_bundle(
-            case / "robot_cs66.yaml",
-            case / "scene_cs66.yaml",
-            case / "plan_defaults.yaml",
-        )
+        """Deprecated alias: use /api/runtime/load-profile with elite_cs66."""
+        return _load_profile("elite_cs66")
 
     @app.post("/api/runtime/apply-config")
     def apply_config(body: PathBody) -> dict[str, Any]:

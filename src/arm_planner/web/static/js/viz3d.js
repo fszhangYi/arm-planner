@@ -1,5 +1,5 @@
 /* global THREE, URDFLoader */
-/** Workspace viewer: CS66 URDF mesh (sensors-arm) + cylinder fallback. */
+/** Workspace viewer: CS66 URDF mesh + playback + obstacle draw/visibility. */
 (function (global) {
   "use strict";
 
@@ -11,6 +11,9 @@
   let stickGroup;
   let obstacleGroup;
   let pathGroup;
+  let poseGroup;
+  let draftGroup;
+  let toolGroup;
   let urdfRobot = null;
   let hostEl = null;
   let frames = [];
@@ -20,13 +23,90 @@
   let pendingUrdf = null;
   let loadToken = 0;
 
+  let playbackSpeed = 1;
+  let playbackPaused = false;
+  let drawMode = "orbit"; // orbit | sphere | aabb
+  let drawHeight = 0.12;
+  let cameraFitted = false;
+  let userLockedView = false;
+  let obstacleList = [];
+  let onObstaclesChange = null;
+  let onObstaclePick = null;
+  let drawing = false;
+  let drawStart = null; // robot xyz
+  let pickDown = null;
+  let raycaster = null;
+  let pointer = null;
+
   function robotToThree(x, y, z) {
-    // Same mapping as sensors-arm viz
     return new THREE.Vector3(x, z, -y);
+  }
+
+  function threeToRobot(v) {
+    return [v.x, -v.z, v.y];
   }
 
   function setHint(text) {
     if (hintEl) hintEl.textContent = text;
+  }
+
+  function makeAxisLabel(text, colorHex, scale) {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.font = "bold 42px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = "rgba(8,12,20,0.85)";
+    ctx.strokeText(text, 32, 34);
+    ctx.fillStyle = colorHex;
+    ctx.fillText(text, 32, 34);
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    const spr = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      })
+    );
+    const s = scale == null ? 0.08 : scale;
+    spr.scale.set(s, s, 1);
+    return spr;
+  }
+
+  /** RGB axes + X/Y/Z labels in robot frame (matches UI xyz). */
+  function makeLabeledAxes(length, labelScale) {
+    const g = new THREE.Group();
+    const len = length == null ? 0.35 : length;
+    const axis = function (from, to, color) {
+      const geom = new THREE.BufferGeometry().setFromPoints([from, to]);
+      return new THREE.Line(
+        geom,
+        new THREE.LineBasicMaterial({ color: color, linewidth: 2 })
+      );
+    };
+    const o = new THREE.Vector3(0, 0, 0);
+    const xTip = robotToThree(len, 0, 0);
+    const yTip = robotToThree(0, len, 0);
+    const zTip = robotToThree(0, 0, len);
+    g.add(axis(o, xTip, 0xff4444));
+    g.add(axis(o, yTip, 0x44dd66));
+    g.add(axis(o, zTip, 0x4488ff));
+    const lx = makeAxisLabel("X", "#ff6b6b", labelScale);
+    lx.position.copy(xTip).multiplyScalar(1.12);
+    const ly = makeAxisLabel("Y", "#6ee7a8", labelScale);
+    ly.position.copy(yTip).multiplyScalar(1.12);
+    const lz = makeAxisLabel("Z", "#7dd3fc", labelScale);
+    lz.position.copy(zTip).multiplyScalar(1.12);
+    g.add(lx);
+    g.add(ly);
+    g.add(lz);
+    return g;
   }
 
   function init(container, hint) {
@@ -56,20 +136,35 @@
     grid.material.transparent = true;
     grid.material.opacity = 0.35;
     scene.add(grid);
-    scene.add(new THREE.AxesHelper(0.35));
+    scene.add(makeLabeledAxes(0.35, 0.09));
 
     root = new THREE.Group();
     scene.add(root);
     stickGroup = new THREE.Group();
     obstacleGroup = new THREE.Group();
     pathGroup = new THREE.Group();
+    poseGroup = new THREE.Group();
+    draftGroup = new THREE.Group();
+    toolGroup = new THREE.Group();
     root.add(obstacleGroup);
     root.add(pathGroup);
     root.add(stickGroup);
+    root.add(poseGroup);
+    root.add(draftGroup);
+    root.add(toolGroup);
 
     controls = new THREE.OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.target.set(0.25, 0.35, 0.0);
+    // Once the user orbits/zooms, never auto-reset the view.
+    controls.addEventListener("start", function () {
+      userLockedView = true;
+      cameraFitted = true;
+    });
+
+    raycaster = new THREE.Raycaster();
+    pointer = new THREE.Vector2();
+    bindDrawEvents(renderer.domElement);
 
     window.addEventListener("resize", resize);
     animate(0);
@@ -139,35 +234,259 @@
     });
   }
 
-  function drawObstacles(obstacles) {
+  function makeObstacleMesh(obs, draft) {
+    const xyz = obs.xyz || [0, 0, 0];
+    const pos = robotToThree(xyz[0], xyz[1], xyz[2]);
+    let mesh;
+    const opacity = draft ? 0.25 : obs.enabled === false ? 0.12 : 0.4;
+    if (obs.type === "sphere") {
+      mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(Math.max(obs.radius || 0.05, 0.01), 18, 14),
+        new THREE.MeshStandardMaterial({
+          color: draft ? 0x93c5fd : 0x3dd6c6,
+          transparent: true,
+          opacity: opacity,
+          depthWrite: false,
+        })
+      );
+    } else {
+      const size = obs.size || [0.1, 0.1, 0.1];
+      mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(
+          Math.max(size[0], 0.01),
+          Math.max(size[2], 0.01),
+          Math.max(size[1], 0.01)
+        ),
+        new THREE.MeshStandardMaterial({
+          color: draft ? 0x93c5fd : 0xf0b429,
+          transparent: true,
+          opacity: opacity,
+          depthWrite: false,
+        })
+      );
+    }
+    mesh.position.copy(pos);
+    mesh.userData.obstacleId = obs.id || null;
+    mesh.visible = draft ? true : obs.enabled !== false;
+    return mesh;
+  }
+
+  function redrawObstacles() {
     clearGroup(obstacleGroup);
-    (obstacles || []).forEach(function (obs) {
-      const xyz = obs.xyz || [0, 0, 0];
-      const pos = robotToThree(xyz[0], xyz[1], xyz[2]);
-      let mesh;
-      if (obs.type === "sphere") {
-        mesh = new THREE.Mesh(
-          new THREE.SphereGeometry(obs.radius || 0.05, 18, 14),
-          new THREE.MeshStandardMaterial({
-            color: 0x3dd6c6,
-            transparent: true,
-            opacity: 0.35,
-          })
-        );
-      } else {
-        const size = obs.size || [0.1, 0.1, 0.1];
-        mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(size[0], size[2], size[1]),
-          new THREE.MeshStandardMaterial({
-            color: 0xf0b429,
-            transparent: true,
-            opacity: 0.4,
-          })
-        );
-      }
-      mesh.position.copy(pos);
-      obstacleGroup.add(mesh);
+    obstacleList.forEach(function (obs) {
+      obstacleGroup.add(makeObstacleMesh(obs, false));
     });
+  }
+
+  function setObstacles(obstacles, emit) {
+    obstacleList = (obstacles || []).map(function (o) {
+      return {
+        id: o.id,
+        type: o.type || "aabb",
+        xyz: o.xyz || (o.pose && o.pose.xyz) || [0, 0, 0],
+        rpy: o.rpy || (o.pose && o.pose.rpy) || [0, 0, 0],
+        radius: o.radius,
+        size: o.size,
+        enabled: o.enabled !== false,
+      };
+    });
+    redrawObstacles();
+    if (emit !== false && typeof onObstaclesChange === "function") {
+      onObstaclesChange(getObstacles());
+    }
+  }
+
+  function getObstacles() {
+    return obstacleList.map(function (o) {
+      return {
+        id: o.id,
+        type: o.type,
+        xyz: o.xyz.slice(),
+        rpy: (o.rpy || [0, 0, 0]).slice(),
+        radius: o.radius,
+        size: o.size ? o.size.slice() : null,
+        enabled: o.enabled !== false,
+      };
+    });
+  }
+
+  function setObstacleEnabled(id, enabled) {
+    const hit = obstacleList.find(function (o) {
+      return o.id === id;
+    });
+    if (!hit) return;
+    hit.enabled = !!enabled;
+    redrawObstacles();
+    if (typeof onObstaclesChange === "function") onObstaclesChange(getObstacles());
+  }
+
+  function removeObstacle(id) {
+    const before = obstacleList.length;
+    obstacleList = obstacleList.filter(function (o) {
+      return o.id !== id;
+    });
+    if (obstacleList.length === before) return false;
+    redrawObstacles();
+    if (typeof onObstaclesChange === "function") onObstaclesChange(getObstacles());
+    setHint("已删除障碍物 " + id + " 并写回场景");
+    return true;
+  }
+
+  function clearObstacles() {
+    if (!obstacleList.length) return false;
+    obstacleList = [];
+    redrawObstacles();
+    if (typeof onObstaclesChange === "function") onObstaclesChange(getObstacles());
+    setHint("已清空障碍物并写回场景");
+    return true;
+  }
+
+  function getObstacle(id) {
+    const hit = obstacleList.find(function (o) {
+      return o.id === id;
+    });
+    return hit ? getObstacles().find(function (o) { return o.id === id; }) : null;
+  }
+
+  function updateObstacle(origId, patch) {
+    const idx = obstacleList.findIndex(function (o) {
+      return o.id === origId;
+    });
+    if (idx < 0) return { ok: false, error: "障碍物不存在" };
+    const nextId = String((patch && patch.id) || origId).trim();
+    if (!nextId) return { ok: false, error: "id 不能为空" };
+    if (nextId !== origId) {
+      const clash = obstacleList.some(function (o, i) {
+        return i !== idx && o.id === nextId;
+      });
+      if (clash) return { ok: false, error: "id 已存在: " + nextId };
+    }
+    const type = (patch && patch.type) || obstacleList[idx].type || "aabb";
+    const xyz = (patch && patch.xyz) || obstacleList[idx].xyz;
+    const rpy = (patch && patch.rpy) || obstacleList[idx].rpy || [0, 0, 0];
+    if (!xyz || xyz.length < 3 || xyz.some(function (v) { return !isFinite(v); })) {
+      return { ok: false, error: "xyz 无效" };
+    }
+    const updated = {
+      id: nextId,
+      type: type === "sphere" ? "sphere" : "aabb",
+      xyz: [Number(xyz[0]), Number(xyz[1]), Number(xyz[2])],
+      rpy: [Number(rpy[0]) || 0, Number(rpy[1]) || 0, Number(rpy[2]) || 0],
+      radius: null,
+      size: null,
+      enabled: patch && patch.enabled != null ? !!patch.enabled : obstacleList[idx].enabled !== false,
+    };
+    if (updated.type === "sphere") {
+      const r = Number(patch && patch.radius != null ? patch.radius : obstacleList[idx].radius);
+      if (!isFinite(r) || r <= 0) return { ok: false, error: "radius 必须 > 0" };
+      updated.radius = r;
+    } else {
+      const size = (patch && patch.size) || obstacleList[idx].size || [0.1, 0.1, 0.1];
+      if (!size || size.length < 3 || size.some(function (v) { return !isFinite(v) || Number(v) <= 0; })) {
+        return { ok: false, error: "size 无效" };
+      }
+      updated.size = [Number(size[0]), Number(size[1]), Number(size[2])];
+    }
+    obstacleList[idx] = updated;
+    redrawObstacles();
+    if (typeof onObstaclesChange === "function") onObstaclesChange(getObstacles());
+    setHint("已更新障碍物 " + updated.id + " 并写回场景");
+    return { ok: true, obstacle: updated };
+  }
+
+  function pickObstacleAt(clientX, clientY) {
+    if (!renderer || !camera || !obstacleGroup) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(obstacleGroup.children, true);
+    if (!hits.length) return null;
+    let obj = hits[0].object;
+    while (obj && !(obj.userData && obj.userData.obstacleId) && obj.parent) {
+      obj = obj.parent;
+    }
+    return obj && obj.userData ? obj.userData.obstacleId : null;
+  }
+
+  function toolMaterial() {
+    return new THREE.MeshStandardMaterial({
+      color: 0xe879f9,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      metalness: 0.08,
+      roughness: 0.45,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  function addToolEdges(mesh) {
+    if (!mesh || !mesh.geometry) return;
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(mesh.geometry, 25),
+      new THREE.LineBasicMaterial({ color: 0xf5d0fe, transparent: true, opacity: 0.9 })
+    );
+    mesh.add(edges);
+  }
+
+  function drawToolViz(viz, spheresFallback) {
+    if (!toolGroup) return;
+    clearGroup(toolGroup);
+    const mat = toolMaterial();
+    // Oriented box matching tool collision envelope (covers fingertips).
+    if (viz && viz.shape === "box" && viz.xyz && viz.size && viz.R) {
+      const sx = Math.max(Number(viz.size[0]) || 0.05, 0.01);
+      const sy = Math.max(Number(viz.size[1]) || 0.05, 0.01);
+      const sz = Math.max(Number(viz.size[2]) || 0.05, 0.01);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+      const R = viz.R;
+      const xyz = viz.xyz;
+      // p_three = M_robot_to_three * (center + R * p_local)
+      const Mrt = new THREE.Matrix4().set(
+        1, 0, 0, 0,
+        0, 0, 1, 0,
+        0, -1, 0, 0,
+        0, 0, 0, 1
+      );
+      const Rm = new THREE.Matrix4().set(
+        R[0][0], R[0][1], R[0][2], 0,
+        R[1][0], R[1][1], R[1][2], 0,
+        R[2][0], R[2][1], R[2][2], 0,
+        0, 0, 0, 1
+      );
+      const Tm = new THREE.Matrix4().makeTranslation(xyz[0], xyz[1], xyz[2]);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(Mrt).multiply(Tm).multiply(Rm);
+      addToolEdges(mesh);
+      toolGroup.add(mesh);
+      return;
+    }
+    if (viz && viz.p0 && viz.p1) {
+      const a = robotToThree(viz.p0[0], viz.p0[1], viz.p0[2]);
+      const b = robotToThree(viz.p1[0], viz.p1[1], viz.p1[2]);
+      const mesh = cylinderBetween(a, b, Math.max(viz.radius || 0.04, 0.008), 0xe879f9);
+      if (mesh) {
+        mesh.material = mat;
+        addToolEdges(mesh);
+        toolGroup.add(mesh);
+      }
+      return;
+    }
+    const s0 = (spheresFallback && spheresFallback[0]) || null;
+    if (s0 && s0.xyz) {
+      const c = robotToThree(s0.xyz[0], s0.xyz[1], s0.xyz[2]);
+      const h = Math.max((s0.radius || 0.05) * 1.6, 0.06);
+      const up = new THREE.Vector3(0, 1, 0);
+      const a = c.clone().addScaledVector(up, -0.5 * h);
+      const b = c.clone().addScaledVector(up, 0.5 * h);
+      const mesh = cylinderBetween(a, b, Math.max((s0.radius || 0.04) * 0.45, 0.008), 0xe879f9);
+      if (mesh) {
+        mesh.material = mat;
+        addToolEdges(mesh);
+        toolGroup.add(mesh);
+      }
+    }
   }
 
   function drawPath(frameList) {
@@ -185,12 +504,21 @@
   }
 
   function fitCamera(links) {
-    if (!links || !links.length) return;
     const box = new THREE.Box3();
-    links.forEach(function (p) {
+    let has = false;
+    (links || []).forEach(function (p) {
       box.expandByPoint(robotToThree(p[0], p[1], p[2]));
+      has = true;
     });
-    if (urdfRobot) box.expandByObject(urdfRobot);
+    if (urdfRobot) {
+      box.expandByObject(urdfRobot);
+      has = true;
+    }
+    if (toolGroup && toolGroup.children.length) {
+      box.expandByObject(toolGroup);
+      has = true;
+    }
+    if (!has || box.isEmpty()) return;
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -202,6 +530,17 @@
     camera.far = Math.max(50, radius * 20);
     camera.updateProjectionMatrix();
     controls.update();
+    cameraFitted = true;
+  }
+
+  function resetViewLock() {
+    userLockedView = false;
+    cameraFitted = false;
+  }
+
+  /** Kept for API compat; does not move camera once the user owns the view. */
+  function ensureToolInView() {
+    return;
   }
 
   function paintUrdfJoints(q) {
@@ -249,7 +588,7 @@
       function (robot) {
         if (token !== loadToken) return;
         clearUrdf();
-        robot.rotation.x = -Math.PI / 2; // Z-up → Y-up (sensors-arm)
+        robot.rotation.x = -Math.PI / 2;
         robot.traverse(function (obj) {
           if (obj.isMesh) {
             obj.castShadow = false;
@@ -268,7 +607,7 @@
         setHint("已加载网格 " + pathOnly + " · 拖拽旋转 / 滚轮缩放");
         if (frames.length) {
           paintUrdfJoints(frames[0].q);
-          fitCamera(frames[0].links);
+          if (!userLockedView && !cameraFitted) fitCamera(frames[0].links);
         }
       },
       undefined,
@@ -280,13 +619,264 @@
     );
   }
 
-  function showTrajectory(data) {
+  function makePoseMarker(pose, color, kind) {
+    // kind: "start" → solid sphere; "goal" → octahedron (diamond). No canvas text.
+    const g = new THREE.Group();
+    const xyz = (pose && pose.xyz) || [0, 0, 0];
+    const rpy = (pose && pose.rpy) || [0, 0, 0];
+    const pos = robotToThree(xyz[0], xyz[1], xyz[2]);
+    g.position.copy(pos);
+
+    const e = new THREE.Euler(rpy[0], rpy[1], rpy[2], "XYZ");
+    const qRobot = new THREE.Quaternion().setFromEuler(e);
+    const qMap = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    g.quaternion.copy(qMap).multiply(qRobot);
+
+    // Pose-local AxesHelper (RGB=XYZ in marker frame) + letter labels.
+    const axisLen = 0.12;
+    g.add(new THREE.AxesHelper(axisLen));
+    const labX = makeAxisLabel("X", "#ff6b6b", 0.045);
+    labX.position.set(axisLen * 1.15, 0, 0);
+    const labY = makeAxisLabel("Y", "#6ee7a8", 0.045);
+    labY.position.set(0, axisLen * 1.15, 0);
+    const labZ = makeAxisLabel("Z", "#7dd3fc", 0.045);
+    labZ.position.set(0, 0, axisLen * 1.15);
+    g.add(labX);
+    g.add(labY);
+    g.add(labZ);
+    const mat = new THREE.MeshStandardMaterial({
+      color: color,
+      emissive: color,
+      emissiveIntensity: 0.28,
+      metalness: 0.1,
+      roughness: 0.35,
+    });
+    let body;
+    if (kind === "goal") {
+      body = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), mat);
+    } else {
+      body = new THREE.Mesh(new THREE.SphereGeometry(0.028, 18, 14), mat);
+    }
+    g.add(body);
+    // Thin ring in local XY for extra distinction (goal only).
+    if (kind === "goal") {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.048, 0.004, 8, 28),
+        new THREE.MeshStandardMaterial({
+          color: color,
+          emissive: color,
+          emissiveIntensity: 0.15,
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+    }
+    return g;
+  }
+
+  function setEndpointPoses(startPose, goalPose) {
+    if (!poseGroup) return;
+    clearGroup(poseGroup);
+    if (startPose && startPose.xyz) {
+      poseGroup.add(makePoseMarker(startPose, 0x4ade80, "start"));
+    }
+    if (goalPose && goalPose.xyz) {
+      poseGroup.add(makePoseMarker(goalPose, 0x60a5fa, "goal"));
+    }
+  }
+
+  function hitDrawPlane(clientX, clientY) {
+    if (!renderer || !camera) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -drawHeight);
+    const hit = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(plane, hit)) return null;
+    return threeToRobot(hit);
+  }
+
+  function clearDraft() {
+    clearGroup(draftGroup);
+  }
+
+  function showDraft(obs) {
+    clearDraft();
+    if (!obs) return;
+    draftGroup.add(makeObstacleMesh(obs, true));
+  }
+
+  function uniqueObstacleId(prefix) {
+    const base = prefix || "obs";
+    let n = 1;
+    const ids = {};
+    obstacleList.forEach(function (o) {
+      ids[o.id] = true;
+    });
+    while (ids[base + "_" + n]) n += 1;
+    return base + "_" + n;
+  }
+
+  function commitObstacle(obs) {
+    obstacleList.push(obs);
+    redrawObstacles();
+    clearDraft();
+    if (typeof onObstaclesChange === "function") onObstaclesChange(getObstacles());
+    setHint("已添加障碍物 " + obs.id + " · 可在弹窗中改参数");
+    if (typeof onObstaclePick === "function") onObstaclePick(obs.id);
+  }
+
+  function bindDrawEvents(el) {
+    el.addEventListener("pointerdown", function (ev) {
+      if (ev.button !== 0) return;
+      if (drawMode === "orbit") {
+        pickDown = { x: ev.clientX, y: ev.clientY };
+        return;
+      }
+      const xyz = hitDrawPlane(ev.clientX, ev.clientY);
+      if (!xyz) return;
+      drawing = true;
+      drawStart = xyz;
+      controls.enabled = false;
+      el.setPointerCapture(ev.pointerId);
+      showDraft({
+        id: "draft",
+        type: drawMode,
+        xyz: xyz,
+        enabled: true,
+        radius: 0.04,
+        size: [0.08, 0.08, 0.08],
+      });
+      ev.preventDefault();
+    });
+    el.addEventListener("pointermove", function (ev) {
+      if (!drawing || !drawStart) return;
+      const xyz = hitDrawPlane(ev.clientX, ev.clientY);
+      if (!xyz) return;
+      const dx = xyz[0] - drawStart[0];
+      const dy = xyz[1] - drawStart[1];
+      if (drawMode === "sphere") {
+        const r = Math.max(0.03, Math.sqrt(dx * dx + dy * dy));
+        showDraft({
+          id: "draft",
+          type: "sphere",
+          xyz: drawStart.slice(),
+          radius: r,
+          enabled: true,
+        });
+      } else {
+        const sx = Math.max(0.06, Math.abs(dx) * 2);
+        const sy = Math.max(0.06, Math.abs(dy) * 2);
+        const sz = Math.max(0.06, drawHeight);
+        showDraft({
+          id: "draft",
+          type: "aabb",
+          xyz: [
+            drawStart[0] + dx * 0.5,
+            drawStart[1] + dy * 0.5,
+            drawHeight * 0.5,
+          ],
+          size: [sx, sy, sz],
+          enabled: true,
+        });
+      }
+      ev.preventDefault();
+    });
+    el.addEventListener("pointerup", function (ev) {
+      if (drawMode === "orbit" && pickDown) {
+        const dx = ev.clientX - pickDown.x;
+        const dy = ev.clientY - pickDown.y;
+        pickDown = null;
+        if (dx * dx + dy * dy < 36 && typeof onObstaclePick === "function") {
+          const id = pickObstacleAt(ev.clientX, ev.clientY);
+          if (id) onObstaclePick(id);
+        }
+        return;
+      }
+      if (!drawing) return;
+      drawing = false;
+      controls.enabled = drawMode === "orbit";
+      try {
+        el.releasePointerCapture(ev.pointerId);
+      } catch (_) {}
+      clearDraft();
+      if (!drawStart) return;
+      const xyz = hitDrawPlane(ev.clientX, ev.clientY) || drawStart;
+      const dx = xyz[0] - drawStart[0];
+      const dy = xyz[1] - drawStart[1];
+      if (drawMode === "sphere") {
+        const r = Math.max(0.03, Math.sqrt(dx * dx + dy * dy) || 0.05);
+        commitObstacle({
+          id: uniqueObstacleId("sphere"),
+          type: "sphere",
+          xyz: [drawStart[0], drawStart[1], drawHeight],
+          rpy: [0, 0, 0],
+          radius: r,
+          size: null,
+          enabled: true,
+        });
+      } else if (drawMode === "aabb") {
+        const sx = Math.max(0.06, Math.abs(dx) * 2 || 0.1);
+        const sy = Math.max(0.06, Math.abs(dy) * 2 || 0.1);
+        const sz = Math.max(0.06, drawHeight);
+        commitObstacle({
+          id: uniqueObstacleId("box"),
+          type: "aabb",
+          xyz: [
+            drawStart[0] + dx * 0.5,
+            drawStart[1] + dy * 0.5,
+            sz * 0.5,
+          ],
+          rpy: [0, 0, 0],
+          radius: null,
+          size: [sx, sy, sz],
+          enabled: true,
+        });
+      }
+      drawStart = null;
+      ev.preventDefault();
+    });
+  }
+
+  function setDrawMode(mode) {
+    drawMode = mode || "orbit";
+    drawing = false;
+    drawStart = null;
+    clearDraft();
+    if (controls) controls.enabled = drawMode === "orbit";
+    if (drawMode === "orbit") {
+      setHint("拖拽旋转 · 滚轮缩放 · 可调播放速度");
+    } else if (drawMode === "sphere") {
+      setHint("球障碍：在高度平面上按下并拖出半径后松手");
+    } else {
+      setHint("盒障碍：在高度平面上拖出底面尺寸后松手");
+    }
+  }
+
+  function setDrawHeight(h) {
+    drawHeight = Math.max(0.01, Number(h) || 0.12);
+  }
+
+  function setPlaybackSpeed(speed) {
+    playbackSpeed = Math.max(0.1, Math.min(8, Number(speed) || 1));
+  }
+
+  function setPaused(paused) {
+    playbackPaused = !!paused;
+  }
+
+  function showTrajectory(data, opts) {
+    opts = opts || {};
     frames = (data && data.frames) || [];
     frameIndex = 0;
-    drawObstacles(data && data.obstacles);
+    if (data && data.obstacles) setObstacles(data.obstacles, false);
     drawPath(frames);
     if (frames.length) {
       drawStick(frames[0].links);
+      drawToolViz(frames[0].tool_viz, frames[0].tool_spheres);
       if (data.urdf) loadUrdf(data.urdf);
       else {
         stickGroup.visible = true;
@@ -299,18 +889,51 @@
       } else {
         stickGroup.visible = true;
       }
-      fitCamera(frames[0].links);
+      // Keep orbit/zoom unless explicitly asked to fit, or first paint.
+      const forceFit = !!opts.fitCamera;
+      const keep =
+        !forceFit &&
+        (opts.keepCamera === true || userLockedView || cameraFitted);
+      if (!keep) fitCamera(frames[0].links);
+      if (frames[0].tool_viz && frames[0].tool_viz.enabled) {
+        const tv = frames[0].tool_viz;
+        if (tv.shape === "box" && tv.size) {
+          setHint(
+            "工具盒包络 · " +
+              Number(tv.size[0]).toFixed(3) +
+              "×" +
+              Number(tv.size[1]).toFixed(3) +
+              "×" +
+              Number(tv.size[2]).toFixed(3) +
+              " m"
+          );
+        } else {
+          const r = tv.radius != null ? Number(tv.radius).toFixed(3) : "-";
+          const h = tv.height != null ? Number(tv.height).toFixed(3) : "-";
+          setHint("工具包络已更新 · Ø=" + r + " × h=" + h + " m");
+        }
+      }
+    } else {
+      drawToolViz(null, []);
     }
+    if (data && (data.start_pose || data.goal_pose)) {
+      setEndpointPoses(data.start_pose, data.goal_pose);
+    }
+  }
+
+  function frameIntervalMs() {
+    return 70 / playbackSpeed;
   }
 
   function animate(t) {
     requestAnimationFrame(animate);
-    if (frames.length > 1 && t - lastTick > 70) {
+    if (!playbackPaused && frames.length > 1 && t - lastTick > frameIntervalMs()) {
       lastTick = t;
       frameIndex = (frameIndex + 1) % frames.length;
       const fr = frames[frameIndex];
       if (urdfRobot) paintUrdfJoints(fr.q);
       else drawStick(fr.links);
+      drawToolViz(fr.tool_viz, fr.tool_spheres);
     }
     if (controls) controls.update();
     if (renderer && scene && camera) renderer.render(scene, camera);
@@ -320,6 +943,30 @@
     init: init,
     resize: resize,
     showTrajectory: showTrajectory,
+    setEndpointPoses: setEndpointPoses,
     loadUrdf: loadUrdf,
+    setPlaybackSpeed: setPlaybackSpeed,
+    setPaused: setPaused,
+    setDrawMode: setDrawMode,
+    setDrawHeight: setDrawHeight,
+    setObstacles: setObstacles,
+    getObstacles: getObstacles,
+    setObstacleEnabled: setObstacleEnabled,
+    removeObstacle: removeObstacle,
+    clearObstacles: clearObstacles,
+    getObstacle: getObstacle,
+    updateObstacle: updateObstacle,
+    ensureToolInView: ensureToolInView,
+    resetViewLock: resetViewLock,
+    fitCameraToCurrent: function () {
+      const fr = frames[frameIndex] || frames[0];
+      fitCamera(fr && fr.links);
+    },
+    onObstaclesChange: function (fn) {
+      onObstaclesChange = fn;
+    },
+    onObstaclePick: function (fn) {
+      onObstaclePick = fn;
+    },
   };
 })(window);
