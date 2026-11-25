@@ -298,12 +298,38 @@ input, select {
   padding: 8px 10px; font: 13px var(--mono);
 }
 .row { display: flex; gap: 8px; margin-top: 8px; }
+.plan-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.plan-actions .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .btn {
-  border: 1px solid var(--border); background: transparent; color: var(--text);
-  border-radius: 999px; padding: 7px 14px; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 14px;
+  cursor: pointer;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .btn:hover { border-color: var(--accent); }
 .btn.primary { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+.btn.ghost {
+  padding: 7px 12px;
+  color: var(--muted);
+  border-color: rgba(58, 77, 102, 0.55);
+}
+.btn.ghost:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
 .btn.danger { border-color: var(--danger); color: var(--danger); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .pill {

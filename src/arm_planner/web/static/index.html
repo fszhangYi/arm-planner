@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>arm-planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261126f" />
+  <link rel="stylesheet" href="/css/app.css?v=20261126g" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -288,20 +288,18 @@
           </div>
         </details>
 
-        <div class="row">
+        <div class="row plan-actions">
           <button id="btnRun" class="btn primary">
             <img class="icon" src="/icons/run.png" alt="" />运行
           </button>
           <button id="btnCancel" class="btn" disabled>
             <img class="icon" src="/icons/cancel.png" alt="" />取消
           </button>
-        </div>
-        <div class="row">
-          <button id="btnCompare" class="btn">
-            <img class="icon" src="/icons/compare.png" alt="" />对比 rrt/apf_rrt/bi_rrt
+          <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
+            <img class="icon" src="/icons/compare.png" alt="" />对比
           </button>
-          <button id="btnExport" class="btn">
-            <img class="icon" src="/icons/export.png" alt="" />导出 PNG
+          <button id="btnExport" class="btn ghost" title="导出当前画布为 PNG">
+            <img class="icon" src="/icons/export.png" alt="" />导出
           </button>
         </div>
         <p id="status" class="muted"></p>
