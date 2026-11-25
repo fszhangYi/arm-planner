@@ -21,7 +21,9 @@ from arm_planner.auth import (
 from arm_planner.paths import config_dir, examples_dir
 from arm_planner.service import PlanningService, ServiceError
 from arm_planner.web.api_models import (
+    ApiCatalogOut,
     CompareBody,
+    CompareSelectBody,
     ExportBody,
     LoginBody,
     PathBody,
@@ -31,10 +33,12 @@ from arm_planner.web.api_models import (
     PreviewBody,
     ProfileBody,
     SceneBody,
+    SceneWriteOut,
+    TimedTrajectoryOut,
     ToolBody,
-    CompareSelectBody,
     TrajectoryGenerateBody,
     TrajectoryParamsBody,
+    WorkspaceVizOut,
 )
 from arm_planner.web.deps import get_service, set_service
 
@@ -60,11 +64,34 @@ OPENAPI_TAGS = [
     {"name": "system", "description": "健康检查与服务目录"},
     {"name": "auth", "description": "登录会话（可关闭）"},
     {"name": "model", "description": "机械臂模型、工具、FK/IK"},
-    {"name": "scene", "description": "场景与障碍物"},
-    {"name": "plan", "description": "路径规划、对比、取消、导出"},
-    {"name": "trajectory", "description": "路径→带时间可执行轨迹（梯形速度）"},
+    {"name": "scene", "description": "场景与障碍物（支持用户覆盖持久化）"},
+    {"name": "plan", "description": "路径规划、多算法对比/切换、取消、导出、画布 FK"},
+    {
+        "name": "trajectory",
+        "description": "路径→带时间可执行轨迹（梯形 / S 曲线；coast/stop）；沿关节折线定时，不改几何",
+    },
     {"name": "runtime", "description": "构型加载与运行时控制"},
 ]
+
+API_DESCRIPTION = (
+    "机械臂路径规划服务：同一进程同时提供 **GUI**（`/`）与 **HTTP API**（`/api/*`）。\n\n"
+    "- Swagger UI：[`/docs`](/docs)\n"
+    "- ReDoc：[`/redoc`](/redoc)\n"
+    "- OpenAPI JSON：[`/openapi.json`](/openapi.json)\n"
+    "- 服务目录：[`GET /api`](/api)\n\n"
+    "## 典型调用链\n\n"
+    "1. `POST /api/runtime/load-profile`（`demo_6r` | `elite_cs66`）\n"
+    "2. （可选）`PUT /api/model/tool`、`PUT /api/scene`（场景默认持久化到用户目录）\n"
+    "3. `POST /api/plan/run` → 成功时**自动**生成时间轨迹\n"
+    "4. `GET /api/plan/last` / `GET /api/plan/last/trajectory`\n"
+    "5. 画布：`GET /api/plan/last/workspace_viz` "
+    "（或分别取 `trajectory_fk` / `timed_trajectory_fk`）\n"
+    "6. （可选）`POST /api/plan/trajectory` 用新参数重生成；"
+    "`POST /api/plan/compare` + `POST /api/plan/compare/select` 切换结果\n\n"
+    "## 说明\n\n"
+    "- 规划碰撞分辨率由 `collision_resolution` 控制；轨迹只在已规划关节折线上定时。\n"
+    "- `PUT /api/scene?persist=false` 可跳过写盘。\n"
+)
 
 
 def _error_response(exc: ServiceError) -> JSONResponse:
@@ -94,15 +121,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     app = FastAPI(
         title="arm-planner API",
         version=__version__,
-        description=(
-            "机械臂路径规划服务：同一进程同时提供 **GUI**（`/`）与 **HTTP API**（`/api/*`）。\n\n"
-            "- Swagger UI：[`/docs`](/docs)\n"
-            "- ReDoc：[`/redoc`](/redoc)\n"
-            "- OpenAPI JSON：[`/openapi.json`](/openapi.json)\n\n"
-            "典型流程：`/api/runtime/load-profile` → 配置 `/api/model/tool` 与 `/api/scene` → "
-            "`/api/plan/run` → `/api/plan/last/trajectory`（规划成功后自动生成）→ "
-            "`/api/plan/last/trajectory_fk`。"
-        ),
+        description=API_DESCRIPTION,
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
@@ -139,7 +158,12 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         return await call_next(request)
 
     # ---- system ----
-    @app.get("/api", tags=["system"], summary="API 服务目录")
+    @app.get(
+        "/api",
+        tags=["system"],
+        summary="API 服务目录",
+        response_model=ApiCatalogOut,
+    )
     def api_index() -> dict[str, Any]:
         return {
             "ok": True,
@@ -150,16 +174,62 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "redoc": "/redoc",
             "openapi": "/openapi.json",
             "groups": {
-                "model": ["/api/model", "/api/model/fk", "/api/model/ik", "/api/model/tool"],
-                "scene": ["/api/scene"],
-                "plan": ["/api/plan/run", "/api/plan/cancel", "/api/plan/compare"],
-                "trajectory": [
-                    "/api/plan/trajectory",
-                    "/api/plan/last/trajectory",
-                    "/api/plan/trajectory/defaults",
+                "system": ["/api", "/api/health"],
+                "auth": [
+                    "/api/auth/status",
+                    "/api/auth/me",
+                    "/api/auth/login",
+                    "/api/auth/logout",
                 ],
-                "runtime": ["/api/runtime/profiles", "/api/runtime/load-profile"],
+                "model": [
+                    "/api/model",
+                    "/api/model/load",
+                    "/api/model/fk",
+                    "/api/model/ik",
+                    "/api/model/preview_fk",
+                    "/api/model/tool",
+                ],
+                "scene": [
+                    "GET|PUT /api/scene",
+                    "POST /api/scene/load",
+                    "POST /api/scene/reset",
+                ],
+                "plan": [
+                    "/api/plan/algorithms",
+                    "/api/plan/defaults",
+                    "/api/plan/run",
+                    "/api/plan/last",
+                    "/api/plan/last/trajectory_fk",
+                    "/api/plan/last/workspace_viz",
+                    "/api/plan/cancel",
+                    "/api/plan/compare",
+                    "/api/plan/compare/last",
+                    "/api/plan/compare/select",
+                    "/api/plan/export/png",
+                ],
+                "trajectory": [
+                    "GET|PUT /api/plan/trajectory/defaults",
+                    "POST /api/plan/trajectory",
+                    "GET /api/plan/last/trajectory",
+                    "GET /api/plan/last/timed_trajectory_fk",
+                ],
+                "runtime": [
+                    "/api/runtime/profiles",
+                    "/api/runtime/load-profile",
+                    "/api/runtime/load-examples",
+                    "/api/runtime/load-cs66",
+                    "/api/runtime/models-status",
+                    "/api/runtime/apply-config",
+                    "/api/shutdown",
+                ],
             },
+            "typical_flow": [
+                "POST /api/runtime/load-profile",
+                "PUT /api/scene (optional)",
+                "POST /api/plan/run",
+                "GET /api/plan/last/trajectory",
+                "GET /api/plan/last/workspace_viz",
+            ],
         }
 
     @app.get("/api/health", tags=["system"], summary="健康检查")
@@ -220,7 +290,15 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         svc.defaults = svc.defaults.merged(_params_dict(body))
         return svc.defaults.to_dict()
 
-    @app.post("/api/plan/run", tags=["plan"], summary="运行路径规划")
+    @app.post(
+        "/api/plan/run",
+        tags=["plan"],
+        summary="运行路径规划",
+        description=(
+            "成功时自动用当前轨迹默认参数生成 TimedTrajectory（见 GET /api/plan/last/trajectory）。"
+            "找不到路时仍返回 200 且 success=false。"
+        ),
+    )
     def plan_run(body: PlanRunBody) -> dict[str, Any]:
         result = get_service().run_plan(body.start, body.goal, _params_dict(body.params))
         return result.to_dict()
@@ -240,6 +318,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/last/timed_trajectory_fk",
         tags=["trajectory"],
         summary="最近时间轨迹的 FK 帧（真实运动采样）",
+        description="对 TimedTrajectory.samples 做 FK，供三维真实运动预览。",
     )
     def plan_timed_trajectory_fk() -> dict[str, Any]:
         return get_service().timed_trajectory_fk()
@@ -248,6 +327,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/last/workspace_viz",
         tags=["plan"],
         summary="画布预览：路径路点 + 时间轨迹 FK",
+        response_model=WorkspaceVizOut,
+        description="合并几何路径 FK 与时间轨迹 FK，供 GUI Three.js 一次拉取。",
     )
     def plan_workspace_viz() -> dict[str, Any]:
         return get_service().workspace_viz()
@@ -256,6 +337,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/trajectory/defaults",
         tags=["trajectory"],
         summary="轨迹生成默认参数",
+        response_model=TrajectoryParamsBody,
     )
     def trajectory_defaults() -> dict[str, Any]:
         return get_service().get_trajectory_defaults()
@@ -264,6 +346,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/trajectory/defaults",
         tags=["trajectory"],
         summary="更新轨迹生成默认参数",
+        response_model=TrajectoryParamsBody,
     )
     def put_trajectory_defaults(body: TrajectoryParamsBody) -> dict[str, Any]:
         return get_service().set_trajectory_defaults(
@@ -274,6 +357,11 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/trajectory",
         tags=["trajectory"],
         summary="由路径生成带时间轨迹",
+        response_model=TimedTrajectoryOut,
+        description=(
+            "在关节空间路径上 densify 后做梯形或 S 曲线定时（coast/stop）。"
+            "几何路径不变；可用 path 直接传入路点，或缺省使用最近成功规划。"
+        ),
     )
     def plan_trajectory_generate(body: TrajectoryGenerateBody) -> dict[str, Any]:
         params = body.params.model_dump(exclude_none=True) if body.params else None
@@ -287,6 +375,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/last/trajectory",
         tags=["trajectory"],
         summary="最近一次时间轨迹",
+        response_model=TimedTrajectoryOut,
+        description="查询参数 include_samples=false 时可省略大体积 samples。",
     )
     def plan_last_trajectory(include_samples: bool = True) -> dict[str, Any]:
         return get_service().get_last_trajectory(include_samples=include_samples)
@@ -314,6 +404,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/plan/compare/select",
         tags=["plan"],
         summary="切换当前查看的对比算法结果",
+        description=(
+            "将选定 run 设为 last_result，并按当前轨迹默认参数重新生成时间轨迹。"
+            "algorithm / job_id / index 三选一。"
+        ),
     )
     def compare_select(body: CompareSelectBody) -> dict[str, Any]:
         result = get_service().select_compare_run(
@@ -371,9 +465,19 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def get_scene() -> dict[str, Any]:
         return get_service().scene.to_dict()
 
-    @app.put("/api/scene", tags=["scene"], summary="整表写回场景")
-    def put_scene(body: SceneBody) -> dict[str, Any]:
-        return get_service().set_scene(body.model_dump())
+    @app.put(
+        "/api/scene",
+        tags=["scene"],
+        summary="整表写回场景",
+        response_model=SceneWriteOut,
+        description=(
+            "写回 frame / collision_mode / obstacles[]。"
+            "默认 persist=true，写入当前构型的用户覆盖 scene.yaml；"
+            "persist=false 仅改内存。"
+        ),
+    )
+    def put_scene(body: SceneBody, persist: bool = True) -> dict[str, Any]:
+        return get_service().set_scene(body.model_dump(), persist=persist)
 
     @app.post("/api/scene/load", tags=["scene"], summary="从 YAML 加载场景")
     def scene_load(body: PathBody) -> dict[str, Any]:

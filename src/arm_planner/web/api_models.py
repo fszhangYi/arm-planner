@@ -1,4 +1,4 @@
-"""Pydantic request bodies for the public HTTP API (OpenAPI / Swagger)."""
+"""Pydantic request/response models for the public HTTP API (OpenAPI / Swagger)."""
 from __future__ import annotations
 
 from typing import Any, Optional
@@ -6,38 +6,95 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 
+# ---------------------------------------------------------------------------
+# Plan
+# ---------------------------------------------------------------------------
+
+
 class PlanParamsBody(BaseModel):
-    algorithm: Optional[str] = Field(None, description="规划算法，如 bi_rrt / rrt / rrt_star")
+    algorithm: Optional[str] = Field(
+        None, description="规划算法，如 bi_rrt / rrt / rrt_star / apf_rrt"
+    )
     space: Optional[str] = Field(None, description="规划空间，当前仅 joint")
     seed: Optional[int] = Field(None, description="随机种子")
     max_iterations: Optional[int] = Field(None, ge=1)
-    goal_tolerance: Optional[float] = Field(None, gt=0)
-    step_size: Optional[float] = Field(None, gt=0)
-    collision_resolution: Optional[float] = Field(None, gt=0)
+    goal_tolerance: Optional[float] = Field(None, gt=0, description="关节空间目标容差 (rad)")
+    step_size: Optional[float] = Field(None, gt=0, description="RRT 扩展步长 (rad)")
+    collision_resolution: Optional[float] = Field(
+        None,
+        gt=0,
+        description="关节空间线段碰撞采样步长 (rad)；请勿为提速而故意放大",
+    )
     timeout_s: Optional[float] = Field(None, gt=0)
     return_tree: Optional[bool] = None
     tree_max_nodes: Optional[int] = None
     strict_params: Optional[bool] = None
-    extra: Optional[dict[str, Any]] = Field(None, description="算法专属参数，如 goal_bias")
+    extra: Optional[dict[str, Any]] = Field(
+        None,
+        description="算法专属参数，如 goal_bias / rewire_radius / shortcut_rounds",
+        examples=[{"goal_bias": 0.25}],
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "algorithm": "bi_rrt",
+                    "seed": 42,
+                    "max_iterations": 8000,
+                    "step_size": 0.18,
+                    "collision_resolution": 0.08,
+                    "timeout_s": 30,
+                    "extra": {"goal_bias": 0.25},
+                }
+            ]
+        }
+    }
 
 
 class PlanRunBody(BaseModel):
     start: list[float] = Field(..., description="起点关节角 (rad)，长度=DOF")
     goal: list[float] = Field(..., description="终点关节角 (rad)，长度=DOF")
-    params: Optional[PlanParamsBody] = Field(None, description="覆盖默认规划参数")
+    params: Optional[PlanParamsBody] = Field(
+        None,
+        description="覆盖默认规划参数；成功后服务会自动按轨迹默认参数生成 TimedTrajectory",
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "start": [0, 0, 0, 0, 0, 0],
+                    "goal": [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1],
+                    "params": {"algorithm": "bi_rrt", "seed": 42},
+                }
+            ]
+        }
+    }
 
 
 class CompareBody(BaseModel):
-    algorithms: list[str] = Field(..., description="要对比的算法名列表")
+    algorithms: list[str] = Field(
+        ...,
+        description="要对比的算法名列表",
+        examples=[["rrt", "bi_rrt", "apf_rrt"]],
+    )
     start: list[float]
     goal: list[float]
-    params: Optional[PlanParamsBody] = None
+    params: Optional[PlanParamsBody] = Field(
+        None, description="共享参数（不含 algorithm；各 run 使用 algorithms[i]）"
+    )
 
 
 class CompareSelectBody(BaseModel):
     algorithm: Optional[str] = Field(None, description="按算法名切换（同名取最后一次）")
     job_id: Optional[str] = Field(None, description="按 job_id 精确切换")
-    index: Optional[int] = Field(None, description="按 runs 列表下标切换（从 0 起）")
+    index: Optional[int] = Field(None, ge=0, description="按 runs 列表下标切换（从 0 起）")
+
+
+# ---------------------------------------------------------------------------
+# Paths / runtime / scene / model
+# ---------------------------------------------------------------------------
 
 
 class PathBody(BaseModel):
@@ -51,9 +108,11 @@ class ProfileBody(BaseModel):
 class ObstacleBody(BaseModel):
     id: str
     type: str = Field("aabb", description="aabb | sphere | mesh")
-    pose: dict[str, Any] = Field(default_factory=lambda: {"xyz": [0, 0, 0], "rpy": [0, 0, 0]})
-    size: Optional[list[float]] = None
-    radius: Optional[float] = None
+    pose: dict[str, Any] = Field(
+        default_factory=lambda: {"xyz": [0, 0, 0], "rpy": [0, 0, 0]}
+    )
+    size: Optional[list[float]] = Field(None, description="aabb 尺寸 [sx,sy,sz] m")
+    radius: Optional[float] = Field(None, description="sphere 半径 m")
     enabled: bool = True
 
 
@@ -72,7 +131,7 @@ class ExportBody(BaseModel):
     job_id: Optional[str] = Field(None, description="可选，须与最近一次规划 job_id 一致")
     views: list[str] = Field(
         default_factory=lambda: ["workspace", "joints", "tree"],
-        description="导出视图",
+        description="导出视图：workspace | joints | tree",
     )
 
 
@@ -82,7 +141,9 @@ class PreviewBody(BaseModel):
 
 class PoseBody(BaseModel):
     xyz: list[float] = Field(..., min_length=3, max_length=3, description="末端位置 m")
-    rpy: list[float] = Field(..., min_length=3, max_length=3, description="末端姿态 rad，RPY")
+    rpy: list[float] = Field(
+        ..., min_length=3, max_length=3, description="末端姿态 rad，RPY"
+    )
     seed_q: Optional[list[float]] = Field(None, description="IK 初值关节角")
 
 
@@ -99,6 +160,11 @@ class ToolBody(BaseModel):
         default_factory=lambda: [0.08, 0.08, 0.12],
         description="aabb 包络尺寸 [sx,sy,sz] m",
     )
+
+
+# ---------------------------------------------------------------------------
+# Trajectory (path → timed)
+# ---------------------------------------------------------------------------
 
 
 class TrajectoryParamsBody(BaseModel):
@@ -125,12 +191,103 @@ class TrajectoryParamsBody(BaseModel):
         None, description="trapezoid | scurve（j_max>0 时也会走 scurve）"
     )
 
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "v_max": 1.0,
+                    "a_max": 2.0,
+                    "j_max": 15,
+                    "speed_scale": 1.0,
+                    "dt": 0.02,
+                    "densify_step": 0.12,
+                    "continuity": "coast",
+                    "method": "scurve",
+                }
+            ]
+        }
+    }
+
 
 class TrajectoryGenerateBody(BaseModel):
     params: Optional[TrajectoryParamsBody] = Field(
         None, description="覆盖默认轨迹参数；缺省用服务默认"
     )
     path: Optional[list[list[float]]] = Field(
-        None, description="可选：直接传入路点；缺省用最近一次成功规划路径"
+        None, description="可选：直接传入关节路点；缺省用最近一次成功规划路径"
     )
     include_samples: bool = Field(True, description="响应是否包含完整 samples")
+
+
+class TrajectorySampleOut(BaseModel):
+    t: float = Field(..., description="时间 s")
+    q: list[float] = Field(..., description="关节角 rad")
+    qd: list[float] = Field(..., description="关节速度 rad/s")
+    qdd: list[float] = Field(..., description="关节加速度 rad/s²")
+
+
+class TimedTrajectoryOut(BaseModel):
+    """路径→时间参数化后的可执行轨迹（关节空间折线上定时，不改变几何路径）。"""
+
+    job_id: str
+    method: str = Field(..., description="trapezoid-coast | scurve-coast | trapezoid-stop …")
+    dt: float
+    duration: float = Field(..., description="总时长 s")
+    n_samples: int
+    v_max: list[float]
+    a_max: list[float]
+    j_max: float = 0.0
+    speed_scale: float = 1.0
+    continuity: str = "coast"
+    path_waypoints: int
+    densified_waypoints: int
+    created_at: Optional[str] = None
+    warnings: list[str] = Field(default_factory=list)
+    samples: Optional[list[TrajectorySampleOut]] = Field(
+        None, description="include_samples=false 时可能省略"
+    )
+
+
+class WorkspaceVizOut(BaseModel):
+    """画布预览：几何路径 FK + 时间轨迹 FK（若有）。"""
+
+    job_id: Optional[str] = None
+    algorithm: Optional[str] = None
+    success: Optional[bool] = None
+    path_frames: list[Any] = Field(default_factory=list, description="规划路点 FK")
+    traj_frames: list[Any] = Field(default_factory=list, description="时间轨迹采样 FK")
+    frames: list[Any] = Field(
+        default_factory=list,
+        description="兼容字段：优先 timed，否则 path",
+    )
+    trajectory: Optional[dict[str, Any]] = Field(
+        None, description="时间轨迹摘要 duration/dt/method/n_samples"
+    )
+    obstacles: list[Any] = Field(default_factory=list)
+    tool: Optional[dict[str, Any]] = None
+    tree: Optional[dict[str, Any]] = None
+
+    model_config = {"extra": "allow"}
+
+
+class SceneWriteOut(BaseModel):
+    frame: str = "world"
+    collision_mode: str = "sphere_approx"
+    obstacles: list[Any] = Field(default_factory=list)
+    persisted_to: Optional[str] = Field(
+        None, description="若 persist=true，用户场景覆盖文件路径"
+    )
+
+    model_config = {"extra": "allow"}
+
+
+class ApiCatalogOut(BaseModel):
+    ok: bool = True
+    name: str = "arm-planner"
+    version: str
+    gui: str = "/"
+    docs: str = "/docs"
+    redoc: str = "/redoc"
+    openapi: str = "/openapi.json"
+    groups: dict[str, list[str]]
+    typical_flow: list[str] = Field(default_factory=list)
