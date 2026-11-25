@@ -118,8 +118,24 @@ class ObstacleBody(BaseModel):
 
 class SceneBody(BaseModel):
     frame: str = "world"
-    collision_mode: str = Field("sphere_approx", description="碰撞模式标记")
+    collision_mode: str = Field(
+        "sphere_approx",
+        description="sphere_approx | aabb | mesh（mesh 优先 FCL 真三角，否则凸包 GJK）",
+    )
+    check_self_collision: bool = Field(
+        False, description="aabb/mesh 模式下检查非相邻连杆自碰"
+    )
     obstacles: list[ObstacleBody] = Field(default_factory=list)
+
+
+class TrajectoryVerifyBody(BaseModel):
+    stride: int = Field(1, ge=1, description="每隔 N 个采样点复查一次")
+    max_samples: int = Field(
+        0, ge=0, description="最多复查点数；0=不限制（仍受 stride 影响）"
+    )
+    use_path: bool = Field(
+        False, description="true=复查几何路径路点；false=复查时间轨迹采样"
+    )
 
 
 class LoginBody(BaseModel):
@@ -273,6 +289,7 @@ class WorkspaceVizOut(BaseModel):
 class SceneWriteOut(BaseModel):
     frame: str = "world"
     collision_mode: str = "sphere_approx"
+    check_self_collision: bool = False
     obstacles: list[Any] = Field(default_factory=list)
     persisted_to: Optional[str] = Field(
         None, description="若 persist=true，用户场景覆盖文件路径"

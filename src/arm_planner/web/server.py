@@ -38,6 +38,7 @@ from arm_planner.web.api_models import (
     ToolBody,
     TrajectoryGenerateBody,
     TrajectoryParamsBody,
+    TrajectoryVerifyBody,
     WorkspaceVizOut,
 )
 from arm_planner.web.deps import get_service, set_service
@@ -211,6 +212,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "GET|PUT /api/plan/trajectory/defaults",
                     "POST /api/plan/trajectory",
                     "GET /api/plan/last/trajectory",
+                    "POST /api/plan/last/trajectory/verify",
                     "GET /api/plan/last/timed_trajectory_fk",
                 ],
                 "runtime": [
@@ -380,6 +382,22 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     )
     def plan_last_trajectory(include_samples: bool = True) -> dict[str, Any]:
         return get_service().get_last_trajectory(include_samples=include_samples)
+
+    @app.post(
+        "/api/plan/last/trajectory/verify",
+        tags=["trajectory"],
+        summary="复查轨迹/路径碰撞",
+        description=(
+            "对时间轨迹采样（或几何路径）按当前 collision_mode / 自碰开关再跑碰撞检测。"
+            "返回 trajectory_collision_ok 与碰撞点列表。"
+        ),
+    )
+    def plan_trajectory_verify(body: TrajectoryVerifyBody) -> dict[str, Any]:
+        return get_service().verify_trajectory_collision(
+            stride=body.stride,
+            max_samples=body.max_samples,
+            use_path=body.use_path,
+        )
 
     @app.post("/api/plan/cancel", tags=["plan"], summary="取消正在进行的规划")
     def plan_cancel() -> dict[str, Any]:

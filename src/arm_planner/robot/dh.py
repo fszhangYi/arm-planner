@@ -61,10 +61,19 @@ class DHRobot:
     source: str = "dh"
     convention: str = "standard"  # standard | mdh (Elite CS MDH)
     tool: ToolCollision = field(default_factory=ToolCollision)
+    # Optional URDF-derived collision meshes (link-frame AABBs from real STL).
+    collision_pack: Any = None
+    mesh_unit: str = "m"
+    urdf_path: str | None = None
 
     @property
     def dof(self) -> int:
         return len(self.joint_names)
+
+    @property
+    def has_collision_geometry(self) -> bool:
+        pack = self.collision_pack
+        return pack is not None and getattr(pack, "n_meshes", 0) > 0
 
     def summary(self) -> RobotSummary:
         return RobotSummary(
@@ -74,10 +83,62 @@ class DHRobot:
             q_min=self.q_min.tolist(),
             q_max=self.q_max.tolist(),
             source="dh" if self.convention == "standard" else "dh",
-            has_collision_geometry=False,
+            has_collision_geometry=self.has_collision_geometry,
             warnings=list(self.warnings),
             tool=self.tool.to_dict(),
         )
+
+    def attach_urdf_collision(
+        self,
+        urdf_path: str | Path | None = None,
+        *,
+        mesh_unit: str | None = None,
+        include_gripper: bool = False,
+    ) -> bool:
+        """Load collision STL from URDF into ``collision_pack``. Returns True on success."""
+        from arm_planner.robot.urdf_collision import (
+            default_arm_chain_names,
+            guess_cs66_urdf,
+            parse_urdf_collision_meshes,
+        )
+
+        path = Path(urdf_path) if urdf_path else None
+        if path is None or not path.is_file():
+            path = guess_cs66_urdf() if "cs66" in self.name.lower() or "elite" in self.name.lower() else None
+        if path is None or not path.is_file():
+            self.warnings.append("urdf collision: no URDF path available")
+            return False
+        unit = mesh_unit or self.mesh_unit or "m"
+        chain = default_arm_chain_names(self.dof)
+        allow = set(chain)
+        if include_gripper:
+            allow |= {
+                "ft_kwr75_link",
+                "gripper_base_link",
+                "left_finger_link",
+                "right_finger_link",
+            }
+        try:
+            pack = parse_urdf_collision_meshes(
+                path,
+                mesh_unit=unit,
+                chain_link_names=chain,
+                link_allowlist=allow if not include_gripper else None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.warnings.append(f"urdf collision load failed: {exc}")
+            return False
+        self.collision_pack = pack
+        self.urdf_path = str(path)
+        self.warnings = [w for w in self.warnings if "no mesh collision" not in w]
+        self.warnings.extend(pack.warnings)
+        if pack.n_meshes <= 0:
+            self.warnings.append("urdf collision: zero meshes loaded")
+            return False
+        self.warnings.append(
+            f"urdf collision ready: {pack.n_meshes} meshes / chain={pack.chain_link_names}"
+        )
+        return True
 
     def in_limits(self, q: np.ndarray) -> bool:
         q = np.asarray(q, dtype=float).reshape(-1)
@@ -281,7 +342,7 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         convention = "mdh"
     else:
         rows = list(data["dh"])
-    return DHRobot(
+    robot = DHRobot(
         name=str(data.get("name") or path.stem),
         joint_names=list(data["joint_names"]),
         q_min=np.asarray(data["q_min"], dtype=float),
@@ -292,4 +353,15 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         source=source,
         convention=convention,
         tool=tool_from_dict(data.get("tool")),
+        mesh_unit=str(data.get("mesh_unit") or "m"),
+        urdf_path=str(data["urdf_path"]) if data.get("urdf_path") else None,
     )
+    # Auto-attach CS66 / explicit URDF collision meshes when available.
+    auto = bool(data.get("auto_load_collision_mesh", True))
+    if auto and (
+        robot.urdf_path
+        or "cs66" in robot.name.lower()
+        or "elite" in robot.name.lower()
+    ):
+        robot.attach_urdf_collision(robot.urdf_path, mesh_unit=robot.mesh_unit)
+    return robot

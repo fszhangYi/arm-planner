@@ -59,11 +59,13 @@ class SceneState:
     frame: str = "world"
     obstacles: list[Obstacle] = field(default_factory=list)
     collision_mode: CollisionMode = "sphere_approx"
+    check_self_collision: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "frame": self.frame,
             "collision_mode": self.collision_mode,
+            "check_self_collision": bool(self.check_self_collision),
             "obstacles": [o.to_dict() for o in self.obstacles],
         }
 

@@ -1,5 +1,8 @@
 frame: world
-collision_mode: sphere_approx
+# aabb: URDF/STL link AABBs as world OBBs
+# mesh: FCL true triangles (fallback: convex GJK); sphere_approx: legacy capsules
+collision_mode: mesh
+check_self_collision: true
 obstacles:
   # table-ish block under forward workspace (avoid home teach cloud)
   - id: table

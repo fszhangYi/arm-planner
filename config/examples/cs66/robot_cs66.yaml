@@ -13,7 +13,9 @@ mdh:
   d_m: [0.162458, 0.0, 0.0, 0.147834, 0.0958973, 0.094623]
 link_radius_approx: 0.06
 mesh_unit: m
+# null → auto-resolve via sensors-arm models dir (cs66/cs66.urdf)
 urdf_path: null
+auto_load_collision_mesh: true
 notes: Imported from sensors-arm cs66_kin profile elite_cs66
 fk_check_tolerance_m: 0.005
 # teach pose1 flange xyz (m) for smoke check

@@ -34,6 +34,7 @@ def scene_from_dict(data: dict[str, Any]) -> SceneState:
         frame=str(data.get("frame") or "world"),
         obstacles=obstacles,
         collision_mode=data.get("collision_mode") or "sphere_approx",
+        check_self_collision=bool(data.get("check_self_collision", False)),
     )
 
 

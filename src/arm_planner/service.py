@@ -580,6 +580,70 @@ class PlanningService:
             raise ServiceError("not_found", "尚无时间轨迹（请先规划成功或调用生成接口）", 404)
         return traj.to_dict(include_samples=include_samples)
 
+    def verify_trajectory_collision(
+        self,
+        *,
+        stride: int = 1,
+        max_samples: int = 0,
+        use_path: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Re-check collision on timed trajectory samples (or geometric path).
+
+        stride: check every N-th sample; max_samples>0 caps total checks.
+        """
+        with self._lock:
+            robot = self.robot
+            scene = self.scene
+            traj = self.last_trajectory
+            plan = self.last_result
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+
+        qs: list[list[float]] = []
+        source = "trajectory"
+        if use_path or traj is None:
+            if plan is None or not plan.path:
+                raise ServiceError("not_found", "尚无路径/轨迹可复查", 404)
+            qs = [list(wp.q) for wp in plan.path]
+            source = "path"
+        else:
+            qs = [list(s.q) for s in traj.samples]
+            source = "trajectory"
+
+        if not qs:
+            raise ServiceError("validation_error", "无可复查采样", 400)
+
+        stride = max(1, int(stride))
+        idxs = list(range(0, len(qs), stride))
+        if max_samples and max_samples > 0 and len(idxs) > max_samples:
+            # uniform downsample of index list
+            pick = np.linspace(0, len(idxs) - 1, int(max_samples)).astype(int)
+            idxs = [idxs[i] for i in pick]
+
+        checker = CollisionChecker(robot, scene)
+        collisions: list[dict[str, Any]] = []
+        for i in idxs:
+            q = qs[i]
+            reason = checker.invalid_reason(np.asarray(q, dtype=float))
+            if reason is not None:
+                item: dict[str, Any] = {"index": int(i), "q": q, "reason": reason}
+                if source == "trajectory" and traj is not None and i < len(traj.samples):
+                    item["t"] = float(traj.samples[i].t)
+                collisions.append(item)
+
+        return {
+            "ok": len(collisions) == 0,
+            "source": source,
+            "collision_mode": scene.collision_mode,
+            "check_self_collision": bool(getattr(scene, "check_self_collision", False)),
+            "checked": len(idxs),
+            "total": len(qs),
+            "stride": stride,
+            "collisions": collisions,
+            "trajectory_collision_ok": len(collisions) == 0,
+        }
+
     def _fk_frame(
         self,
         robot: Any,
