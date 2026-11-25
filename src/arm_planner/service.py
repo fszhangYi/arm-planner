@@ -50,9 +50,14 @@ class PlanningService:
         self.last_trajectory_verify: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
+        # Planning compute backend: python (default) | native (C++ extension)
+        from arm_planner.native_bridge import resolve_backend
+
+        self.planner_backend: str = resolve_backend()
         self._lock = threading.RLock()
         self.cancel_flag = threading.Event()
         self.planning = False
+        self._native_session: Any = None
 
     def set_current_profile(self, profile_id: str | None) -> None:
         with self._lock:
@@ -191,6 +196,42 @@ class PlanningService:
 
     def request_cancel(self) -> None:
         self.cancel_flag.set()
+        sess = getattr(self, "_native_session", None)
+        if sess is not None:
+            try:
+                sess.request_cancel()
+            except Exception:
+                pass
+
+    def get_planner_backend(self) -> dict[str, Any]:
+        from arm_planner.native_bridge import native_available, native_import_error
+
+        return {
+            "backend": self.planner_backend,
+            "native_available": native_available(),
+            "native_error": native_import_error(),
+            "options": ["python", "native"],
+            "notes": (
+                "native=C++ DLL/pyd（L0 胶囊碰撞 + Bi-RRT，释放 GIL）；"
+                "mesh/自碰仅 python 路径完整支持，native 在非 sphere_approx 时回退 python。"
+            ),
+        }
+
+    def set_planner_backend(self, backend: str) -> dict[str, Any]:
+        from arm_planner.native_bridge import native_available, resolve_backend
+
+        raw = str(backend or "python").strip().lower()
+        if raw in {"native", "dll", "cpp", "c++"}:
+            if not native_available():
+                raise ServiceError(
+                    "native_unavailable",
+                    "native 扩展未编译或导入失败，请先运行 scripts/build_native.ps1",
+                    400,
+                )
+            self.planner_backend = "native"
+        else:
+            self.planner_backend = resolve_backend("python")
+        return self.get_planner_backend()
 
     def run_plan(
         self,
@@ -225,6 +266,101 @@ class PlanningService:
                     f"start/goal 维度必须为 {robot.dof}",
                     400,
                 )
+
+            from arm_planner.native_bridge import NativePlannerSession, resolve_backend
+
+            req_backend = None
+            if isinstance(params.extra, dict):
+                req_backend = params.extra.get("backend") or params.extra.get("planner_backend")
+            backend = resolve_backend(req_backend or self.planner_backend)
+            use_native = (
+                backend == "native"
+                and str(params.algorithm) == "bi_rrt"
+                and str(getattr(scene, "collision_mode", "sphere_approx")) == "sphere_approx"
+            )
+            if backend == "native" and not use_native:
+                # Fall back but keep a warning on the eventual result path.
+                backend_note = (
+                    f"requested native but using python "
+                    f"(algo={params.algorithm}, collision_mode={scene.collision_mode})"
+                )
+            else:
+                backend_note = None
+
+            if use_native:
+                seed = int(params.seed if params.seed is not None else 0)
+                t0 = time.perf_counter()
+                sess = NativePlannerSession(robot, scene)
+                with self._lock:
+                    self._native_session = sess
+                try:
+                    raw = sess.plan_bi_rrt(
+                        start_a,
+                        goal_a,
+                        {
+                            "seed": seed,
+                            "max_iterations": int(params.max_iterations),
+                            "goal_tolerance": float(params.goal_tolerance),
+                            "step_size": float(params.step_size),
+                            "collision_resolution": float(params.collision_resolution),
+                            "timeout_s": float(params.timeout_s or 0),
+                            "goal_bias": float(params.extra.get("goal_bias", 0.25)),
+                        },
+                    )
+                finally:
+                    with self._lock:
+                        self._native_session = None
+                path_arr = [np.asarray(p, dtype=float) for p in (raw.get("path") or [])]
+                result = make_result(
+                    algorithm=params.algorithm,
+                    params=params,
+                    robot=robot,
+                    start=start_a,
+                    goal=goal_a,
+                    seed=seed,
+                    t0=t0,
+                    success=bool(raw.get("success")),
+                    message=str(raw.get("message") or ""),
+                    path=path_arr,
+                    n_nodes=int(raw.get("n_nodes") or 0),
+                    n_iterations=int(raw.get("n_iterations") or 0),
+                    warnings=[
+                        "planner_backend=native (C++ L0 + Bi-RRT, GIL released)",
+                        f"native_time_ms={float(raw.get('time_ms') or 0):.1f}",
+                    ],
+                )
+                # Prefer C++ measured time when available (excludes Python wrap).
+                if raw.get("time_ms") is not None:
+                    result.metrics.time_ms = float(raw["time_ms"])
+                # Continue to trajectory generation below via shared epilogue — jump by
+                # reusing the same post-plan block: assign and fall through carefully.
+                with self._lock:
+                    self.last_result = result
+                    self.last_trajectory = None
+                    self.last_trajectory_verify = None
+                if result.success and result.path and len(result.path) >= 2:
+                    try:
+                        traj = self.generate_trajectory(result=result, auto_verify=True)
+                        with self._lock:
+                            self.last_trajectory = traj
+                        result.warnings = list(result.warnings or []) + [
+                            f"轨迹已生成 duration={traj.duration:.3f}s samples={traj.n_samples}"
+                        ]
+                        v = traj.collision_verify or {}
+                        if v.get("ok") is True:
+                            result.warnings.append(
+                                f"轨迹碰撞复核通过（checked={v.get('checked')}）"
+                            )
+                        elif v.get("ok") is False:
+                            n_hit = len(v.get("collisions") or [])
+                            result.warnings.append(
+                                f"轨迹碰撞复核未通过：{n_hit} 处采样碰撞（路径加密/定时后复查）"
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        result.warnings = list(result.warnings or []) + [
+                            f"轨迹生成失败: {exc}"
+                        ]
+                return result
 
             checker = CollisionChecker(robot, scene)
             seed = int(params.seed if params.seed is not None else 0)
@@ -302,6 +438,11 @@ class PlanningService:
                         result.warnings = list(result.warnings or []) + [
                             f"路径短路 {len(raw)} → {len(short)} 路点"
                         ]
+            result.warnings = list(result.warnings or []) + [
+                "planner_backend=python",
+            ]
+            if backend_note:
+                result.warnings.append(backend_note)
             with self._lock:
                 self.last_result = result
                 self.last_trajectory = None

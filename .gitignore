@@ -31,6 +31,14 @@ results/
 release/
 *.spec.bak
 
+# Native C++ extension build outputs (rebuild via scripts/build_native.ps1)
+*.pyd
+*.pyd.*
+native/build/
+native/*.exp
+native/*.lib
+native/*.obj
+
 # Env secrets (keep example configs tracked)
 .env
 .env.*

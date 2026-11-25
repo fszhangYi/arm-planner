@@ -696,6 +696,8 @@ function collectPlanParams() {
   keys.forEach(function (k) {
     extra[k] = extraAll[k];
   });
+  const be = document.getElementById("plannerBackend");
+  if (be && be.value) extra.backend = be.value;
   return {
     algorithm: algo,
     space: "joint",
@@ -764,6 +766,35 @@ async function loadAlgorithms() {
   });
   sel.addEventListener("change", updateExtraVisibility);
   updateExtraVisibility();
+}
+
+async function loadPlannerBackend() {
+  const sel = document.getElementById("plannerBackend");
+  if (!sel) return;
+  try {
+    const info = await api("/api/runtime/planner-backend");
+    if (info.backend) sel.value = info.backend;
+    if (!info.native_available) {
+      const opt = sel.querySelector('option[value="native"]');
+      if (opt) {
+        opt.disabled = true;
+        opt.textContent = "native（未编译）";
+      }
+    }
+  } catch (_) {
+    /* keep default */
+  }
+  sel.addEventListener("change", async function () {
+    try {
+      await api("/api/runtime/planner-backend", {
+        method: "PUT",
+        body: JSON.stringify({ backend: sel.value }),
+      });
+    } catch (e) {
+      document.getElementById("status").textContent = e.message || String(e);
+      sel.value = "python";
+    }
+  });
 }
 
 async function syncPoseFromQ(which) {
@@ -1693,6 +1724,7 @@ if (playSourceEl) {
   });
   await refreshHealth();
   await loadAlgorithms();
+  await loadPlannerBackend();
   let startupProfile = "demo_6r";
   try {
     startupProfile = await initProfiles();

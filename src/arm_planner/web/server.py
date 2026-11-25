@@ -221,6 +221,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/runtime/load-examples",
                     "/api/runtime/load-cs66",
                     "/api/runtime/models-status",
+                    "GET|PUT /api/runtime/planner-backend",
                     "/api/runtime/apply-config",
                     "/api/shutdown",
                 ],
@@ -606,6 +607,23 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post("/api/runtime/load-cs66", tags=["runtime"], summary="加载 CS66（兼容）")
     def load_cs66() -> dict[str, Any]:
         return _load_profile("elite_cs66")
+
+    @app.get(
+        "/api/runtime/planner-backend",
+        tags=["runtime"],
+        summary="查询规划后端（python / native）",
+    )
+    def get_planner_backend() -> dict[str, Any]:
+        return get_service().get_planner_backend()
+
+    @app.put(
+        "/api/runtime/planner-backend",
+        tags=["runtime"],
+        summary="切换规划后端",
+        description="python=当前纯 Python 实现；native=C++ 扩展（需已编译 arm_planner_native.pyd）。",
+    )
+    def put_planner_backend(body: dict[str, Any]) -> dict[str, Any]:
+        return get_service().set_planner_backend(str(body.get("backend") or "python"))
 
     @app.get("/api/runtime/models-status", tags=["runtime"], summary="外部模型资源状态")
     def models_status() -> dict[str, Any]:

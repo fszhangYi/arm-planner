@@ -241,8 +241,80 @@ with gil 已由 binding 释放:
 
 ---
 
-## 13. 修订记录
+## 13. 实现过程记录（已落地）
+
+### 13.1 阶段 A — 脚手架 + GIL + L0 碰撞
+
+| 步骤 | 内容 | 结果 |
+|------|------|------|
+| A0 | 工具链：VS 2022 BuildTools 14.44 + pip `pybind11`/`cmake` | 可用；本机无系统 PATH 的 cmake/`cl`，经 `vcvars64.bat` 构建 |
+| A1 | `native/`：CMakeLists + `setup_native.py` + `scripts/build_native.ps1` | 产出 `arm_planner_native.cp314-win_amd64.pyd` |
+| A2 | `sleep_nogil` / `parallel_sleep_demo` | **4 线程 × 200 ms 睡眠 → 墙钟 205 ms**（≈并行，证明释放 GIL） |
+| A3 | C++ MDH/标准 DH FK + L0 胶囊（宽相 + 段–AABB 三分化）+ 中点序 `is_segment_valid` + 工具 OBB | 与 Python 对照 |
+| A4 | 随机 400 构型 `is_state_valid` | **mismatch=0/400**；python 195.1 ms vs native **4.0 ms（≈48.7×）** |
+
+### 13.2 阶段 B — Bi-RRT + 双后端切换
+
+| 步骤 | 内容 | 结果 |
+|------|------|------|
+| B1 | C++ `NearestIndex` + Bi-RRT（树交换 / bridge，对齐 Python 结构） | `plan_bi_rrt` 内 `gil_scoped_release` |
+| B2 | `native_bridge.py` + `PlanningService` 路由 | `extra.backend` / `ARM_PLANNER_BACKEND` / `GET\|PUT /api/runtime/planner-backend` |
+| B3 | GUI「规划后端」下拉 | python / native；未编译时禁用 native |
+| B4 | 范围门禁 | 仅 `bi_rrt` + `collision_mode=sphere_approx` 走 native；否则回退 python 并 warning |
+| B5 | 硬对 Bi-RRT 种子 7/11/13 | 见 §13.3 |
+
+**未做（阶段 C）**：mesh/FCL/自碰下沉、compare 多线程并行、win-win 打包带走 `.pyd` 的自动化。
+
+### 13.3 测速对比（CS66，L0 `sphere_approx`，本机 2026-11-26）
+
+复现：
+
+```text
+powershell -ExecutionPolicy Bypass -File scripts/build_native.ps1
+$env:PYTHONPATH='src'; python scripts/_bench_python_vs_native.py
+```
+
+| 指标 | python | native (C++ .pyd) | 比值 |
+|------|--------|-------------------|------|
+| 状态碰撞 400× | 195.1 ms | **4.0 ms** | **≈48.7×** |
+| 状态判定一致 | — | **0 mismatch** | — |
+| Bi-RRT 硬对均值 | **2213 ms**（ok 3/3，iters≈169） | **36 ms**（ok 3/3，iters≈742） | **≈61×** |
+| `PlanningService` 同题 | 2409 ms | **31.5 ms** | **≈76×** |
+| GIL 并行睡眠 4×200ms | — | 墙钟 **205 ms** | 近线性 |
+
+说明：
+
+- 对比强制 **L0**，与 native 能力对齐；mesh/自碰仍走 python。  
+- Bi-RRT **iters 不必相同**（RNG / 采样细节与 NumPy 非 bit 一致），验收以成功率 + 路径碰撞语义 + 墙钟为准。  
+- native 路径规划循环全程无 Python 回调，故可释放 GIL；后续多种子线程并行可在此基础上加。
+
+### 13.4 如何选择两条路线
+
+| 路线 | 怎么开 | 适用 |
+|------|--------|------|
+| **python（当前完整实现）** | GUI「规划后端」= python；或 `PUT /api/runtime/planner-backend {"backend":"python"}`；默认 | mesh / 自碰 / 全算法；可复现与文档语义完整 |
+| **native（C++ DLL/pyd）** | 先 `scripts/build_native.ps1`；后端选 native；场景建议 `collision_mode: sphere_approx` | Bi-RRT 硬绕障要速度；可多线程扩展 |
+
+环境变量：`ARM_PLANNER_BACKEND=native|python`。  
+单次规划也可在 `params.extra.backend` 覆盖。
+
+### 13.5 新增/修改文件
+
+| 路径 | 作用 |
+|------|------|
+| `native/include|src/*` | C++ FK / collision / Bi-RRT / pybind 模块 |
+| `native/setup_native.py` / `CMakeLists.txt` | 构建 |
+| `scripts/build_native.ps1` | VS vcvars 一键编 |
+| `scripts/_bench_python_vs_native.py` | 正确性 + 测速 |
+| `src/arm_planner/native_bridge.py` | 加载与会话 |
+| `src/arm_planner/arm_planner_native*.pyd` | 构建产物（可本地生成，勿强依赖仓库内二进制） |
+| `service.py` / `web/server.py` / GUI | 双后端切换 |
+
+---
+
+## 14. 修订记录
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
 | v0.1 | 2026-11-26 | 首版：基于本仓库加速实验与 GIL 结论，评估 C++ DLL/pybind 可行性与分期 |
+| v0.2 | 2026-11-26 | 落地阶段 A/B：构建、GIL 证明、L0 一致、Bi-RRT 双后端与测速（§13） |

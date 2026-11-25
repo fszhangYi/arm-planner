@@ -132,6 +132,12 @@
 
       <section class="panel">
         <h2><img class="icon" src="/icons/plan.png" alt="" />规划</h2>
+        <label>规划后端
+          <select id="plannerBackend" title="python=当前实现；native=C++ DLL/pyd（L0+Bi-RRT）">
+            <option value="python" selected>python（原生 Python）</option>
+            <option value="native">native（C++ DLL）</option>
+          </select>
+        </label>
         <label>算法
           <select id="algorithm"></select>
         </label>
