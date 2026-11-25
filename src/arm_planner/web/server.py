@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
 from arm_planner import __version__
 from arm_planner.adapters.matplotlib_export import export_plan_pngs
@@ -20,12 +20,32 @@ from arm_planner.auth import (
 )
 from arm_planner.paths import config_dir, examples_dir
 from arm_planner.service import PlanningService, ServiceError
+from arm_planner.web.api_models import (
+    CompareBody,
+    ExportBody,
+    LoginBody,
+    PathBody,
+    PlanParamsBody,
+    PlanRunBody,
+    PoseBody,
+    PreviewBody,
+    ProfileBody,
+    SceneBody,
+    ToolBody,
+)
 from arm_planner.web.deps import get_service, set_service
 
-PUBLIC_PREFIXES = (
+PUBLIC_EXACT = {
+    "/api",
     "/api/health",
-    "/api/auth/",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
     "/login",
+    "/favicon.ico",
+}
+PUBLIC_PREFIXES = (
+    "/api/auth/",
     "/css/",
     "/js/",
     "/icons/",
@@ -33,52 +53,14 @@ PUBLIC_PREFIXES = (
     "/models/",
 )
 
-
-class PlanRunBody(BaseModel):
-    start: list[float]
-    goal: list[float]
-    params: Optional[dict[str, Any]] = None
-
-
-class CompareBody(BaseModel):
-    algorithms: list[str]
-    start: list[float]
-    goal: list[float]
-    params: Optional[dict[str, Any]] = None
-
-
-class PathBody(BaseModel):
-    path: str
-
-
-class ProfileBody(BaseModel):
-    id: str
-
-
-class SceneBody(BaseModel):
-    frame: str = "world"
-    collision_mode: str = "sphere_approx"
-    obstacles: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class LoginBody(BaseModel):
-    username: str
-    password: str
-
-
-class ExportBody(BaseModel):
-    job_id: Optional[str] = None
-    views: list[str] = Field(default_factory=lambda: ["workspace", "joints", "tree"])
-
-
-class PreviewBody(BaseModel):
-    q: list[float]
-
-
-class PoseBody(BaseModel):
-    xyz: list[float]
-    rpy: list[float]
-    seed_q: Optional[list[float]] = None
+OPENAPI_TAGS = [
+    {"name": "system", "description": "健康检查与服务目录"},
+    {"name": "auth", "description": "登录会话（可关闭）"},
+    {"name": "model", "description": "机械臂模型、工具、FK/IK"},
+    {"name": "scene", "description": "场景与障碍物"},
+    {"name": "plan", "description": "路径规划、对比、取消、导出"},
+    {"name": "runtime", "description": "构型加载与运行时控制"},
+]
 
 
 def _error_response(exc: ServiceError) -> JSONResponse:
@@ -95,10 +77,32 @@ def _error_response(exc: ServiceError) -> JSONResponse:
     )
 
 
+def _params_dict(body: Optional[PlanParamsBody]) -> Optional[dict[str, Any]]:
+    if body is None:
+        return None
+    return body.model_dump(exclude_none=True)
+
+
 def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     if service is not None:
         set_service(service)
-    app = FastAPI(title="arm-planner", version=__version__)
+
+    app = FastAPI(
+        title="arm-planner API",
+        version=__version__,
+        description=(
+            "机械臂路径规划服务：同一进程同时提供 **GUI**（`/`）与 **HTTP API**（`/api/*`）。\n\n"
+            "- Swagger UI：[`/docs`](/docs)\n"
+            "- ReDoc：[`/redoc`](/redoc)\n"
+            "- OpenAPI JSON：[`/openapi.json`](/openapi.json)\n\n"
+            "典型流程：`/api/runtime/load-profile` → 配置 `/api/model/tool` 与 `/api/scene` → "
+            "`/api/plan/run` → `/api/plan/last/trajectory_fk`。"
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        openapi_tags=OPENAPI_TAGS,
+    )
     static_dir = Path(__file__).resolve().parent / "static"
 
     @app.exception_handler(ServiceError)
@@ -111,7 +115,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         path = request.url.path
         if not cfg.enabled:
             return await call_next(request)
-        if path == "/" or path.startswith(PUBLIC_PREFIXES) or path == "/favicon.ico":
+        if path == "/" or path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIXES):
             return await call_next(request)
         if path.startswith("/api/"):
             token = request.cookies.get(cfg.cookie_name)
@@ -129,16 +133,36 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 )
         return await call_next(request)
 
-    @app.get("/api/health")
+    # ---- system ----
+    @app.get("/api", tags=["system"], summary="API 服务目录")
+    def api_index() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "name": "arm-planner",
+            "version": __version__,
+            "gui": "/",
+            "docs": "/docs",
+            "redoc": "/redoc",
+            "openapi": "/openapi.json",
+            "groups": {
+                "model": ["/api/model", "/api/model/fk", "/api/model/ik", "/api/model/tool"],
+                "scene": ["/api/scene"],
+                "plan": ["/api/plan/run", "/api/plan/cancel", "/api/plan/compare"],
+                "runtime": ["/api/runtime/profiles", "/api/runtime/load-profile"],
+            },
+        }
+
+    @app.get("/api/health", tags=["system"], summary="健康检查")
     def health() -> dict[str, Any]:
         return get_service().health()
 
-    @app.get("/api/auth/status")
+    # ---- auth ----
+    @app.get("/api/auth/status", tags=["auth"])
     def auth_status() -> dict[str, Any]:
         cfg = load_auth_config()
         return {"auth_enabled": cfg.enabled}
 
-    @app.get("/api/auth/me")
+    @app.get("/api/auth/me", tags=["auth"])
     def auth_me(request: Request) -> dict[str, Any]:
         cfg = load_auth_config()
         sess = get_session(request.cookies.get(cfg.cookie_name), cfg)
@@ -148,7 +172,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             return {"authenticated": False}
         return {"authenticated": True, "username": sess.get("username")}
 
-    @app.post("/api/auth/login")
+    @app.post("/api/auth/login", tags=["auth"])
     def auth_login(body: LoginBody) -> JSONResponse:
         cfg = load_auth_config()
         if not cfg.enabled:
@@ -163,7 +187,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         resp.set_cookie(cfg.cookie_name, token, httponly=True, samesite="lax", path="/")
         return resp
 
-    @app.post("/api/auth/logout")
+    @app.post("/api/auth/logout", tags=["auth"])
     def auth_logout(request: Request) -> JSONResponse:
         cfg = load_auth_config()
         destroy_session(request.cookies.get(cfg.cookie_name))
@@ -171,81 +195,57 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         resp.delete_cookie(cfg.cookie_name, path="/")
         return resp
 
-    @app.get("/login")
-    def login_page() -> FileResponse:
-        return FileResponse(static_dir / "login.html")
-
-    @app.get("/api/plan/algorithms")
+    # ---- plan ----
+    @app.get("/api/plan/algorithms", tags=["plan"], summary="可用规划算法")
     def algorithms() -> dict[str, Any]:
         return {"algorithms": get_service().algorithms()}
 
-    @app.get("/api/plan/defaults")
+    @app.get("/api/plan/defaults", tags=["plan"], summary="当前规划默认参数")
     def plan_defaults() -> dict[str, Any]:
         return get_service().defaults.to_dict()
 
-    @app.put("/api/plan/defaults")
-    def put_plan_defaults(body: dict[str, Any]) -> dict[str, Any]:
+    @app.put("/api/plan/defaults", tags=["plan"], summary="更新规划默认参数")
+    def put_plan_defaults(body: PlanParamsBody) -> dict[str, Any]:
         svc = get_service()
-        svc.defaults = svc.defaults.merged(body)
+        svc.defaults = svc.defaults.merged(_params_dict(body))
         return svc.defaults.to_dict()
 
-    @app.post("/api/plan/run")
+    @app.post("/api/plan/run", tags=["plan"], summary="运行路径规划")
     def plan_run(body: PlanRunBody) -> dict[str, Any]:
-        result = get_service().run_plan(body.start, body.goal, body.params)
+        result = get_service().run_plan(body.start, body.goal, _params_dict(body.params))
         return result.to_dict()
 
-    @app.get("/api/plan/last")
+    @app.get("/api/plan/last", tags=["plan"], summary="最近一次规划结果")
     def plan_last() -> dict[str, Any]:
         last = get_service().last_result
         if last is None:
             raise ServiceError("not_found", "尚无规划结果", 404)
         return last.to_dict()
 
-    @app.get("/api/plan/last/trajectory_fk")
+    @app.get("/api/plan/last/trajectory_fk", tags=["plan"], summary="最近路径的 FK 轨迹帧")
     def plan_trajectory_fk() -> dict[str, Any]:
         return get_service().trajectory_fk()
 
-    @app.post("/api/model/preview_fk")
-    def model_preview_fk(body: PreviewBody) -> dict[str, Any]:
-        return get_service().preview_fk(body.q)
+    @app.post("/api/plan/cancel", tags=["plan"], summary="取消正在进行的规划")
+    def plan_cancel() -> dict[str, Any]:
+        get_service().request_cancel()
+        return {"ok": True}
 
-    @app.post("/api/model/fk")
-    def model_fk(body: PreviewBody) -> dict[str, Any]:
-        return get_service().fk_pose(body.q)
+    @app.post("/api/plan/compare", tags=["plan"], summary="多算法对比")
+    def plan_compare(body: CompareBody) -> dict[str, Any]:
+        result = get_service().run_compare(
+            body.algorithms, body.start, body.goal, _params_dict(body.params)
+        )
+        return result.to_dict()
 
-    @app.post("/api/model/ik")
-    def model_ik(body: PoseBody) -> dict[str, Any]:
-        return get_service().ik_pose(body.xyz, body.rpy, body.seed_q)
-
-    @app.get("/api/runtime/models-status")
-    def models_status() -> dict[str, Any]:
-        from arm_planner.paths_models import sensors_arm_models_dir
-
-        root = sensors_arm_models_dir()
-        return {
-            "mounted": root is not None,
-            "path": str(root) if root else None,
-            "cs66_urdf": "/models/cs66/cs66.urdf" if root else None,
-        }
-
-    @app.get("/api/plan/compare/last")
+    @app.get("/api/plan/compare/last", tags=["plan"], summary="最近一次对比结果")
     def compare_last() -> dict[str, Any]:
         last = get_service().last_compare
         if last is None:
             raise ServiceError("not_found", "尚无对比结果", 404)
         return last.to_dict()
 
-    @app.post("/api/plan/cancel")
-    def plan_cancel() -> dict[str, Any]:
-        get_service().request_cancel()
-        return {"ok": True}
-
-    @app.post("/api/plan/compare")
-    def plan_compare(body: CompareBody) -> dict[str, Any]:
-        result = get_service().run_compare(body.algorithms, body.start, body.goal, body.params)
-        return result.to_dict()
-
-    @app.post("/api/plan/export/png")
+    @app.post("/api/plan/export/png", tags=["plan"], summary="导出规划 PNG")
     def export_png(body: ExportBody) -> dict[str, Any]:
         svc = get_service()
         result = svc.last_result
@@ -253,46 +253,56 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             raise ServiceError("not_found", "尚无规划结果", 404)
         if body.job_id and body.job_id != result.job_id:
             raise ServiceError("not_found", "job_id 不匹配最近结果", 404)
-        # ensure tree for tree view
-        if "tree" in body.views and result.tree is None:
-            # re-run not automatic; export sketch without tree edges
-            pass
         files = export_plan_pngs(result, views=body.views)
         return {"ok": True, "files": files}
 
-    @app.get("/api/model")
+    # ---- model ----
+    @app.get("/api/model", tags=["model"], summary="当前机械臂摘要")
     def get_model() -> dict[str, Any]:
         robot = get_service().robot
         if robot is None:
             raise ServiceError("not_found", "未加载机械臂模型", 404)
         return robot.summary().to_dict()
 
-    @app.get("/api/model/tool")
-    def get_tool() -> dict[str, Any]:
-        return get_service().get_tool()
-
-    @app.put("/api/model/tool")
-    def put_tool(body: dict[str, Any]) -> dict[str, Any]:
-        return get_service().set_tool(body)
-
-    @app.post("/api/model/load")
+    @app.post("/api/model/load", tags=["model"], summary="从 YAML 加载机械臂")
     def model_load(body: PathBody) -> dict[str, Any]:
         return get_service().load_robot(body.path)
 
-    @app.get("/api/scene")
+    @app.post("/api/model/preview_fk", tags=["model"], summary="预览 FK（含工具可视化）")
+    def model_preview_fk(body: PreviewBody) -> dict[str, Any]:
+        return get_service().preview_fk(body.q)
+
+    @app.post("/api/model/fk", tags=["model"], summary="正运动学 FK")
+    def model_fk(body: PreviewBody) -> dict[str, Any]:
+        return get_service().fk_pose(body.q)
+
+    @app.post("/api/model/ik", tags=["model"], summary="逆运动学 IK")
+    def model_ik(body: PoseBody) -> dict[str, Any]:
+        return get_service().ik_pose(body.xyz, body.rpy, body.seed_q)
+
+    @app.get("/api/model/tool", tags=["model"], summary="读取末端工具碰撞配置")
+    def get_tool() -> dict[str, Any]:
+        return get_service().get_tool()
+
+    @app.put("/api/model/tool", tags=["model"], summary="设置末端工具碰撞配置")
+    def put_tool(body: ToolBody) -> dict[str, Any]:
+        return get_service().set_tool(body.model_dump())
+
+    # ---- scene ----
+    @app.get("/api/scene", tags=["scene"], summary="当前场景")
     def get_scene() -> dict[str, Any]:
         return get_service().scene.to_dict()
 
-    @app.put("/api/scene")
+    @app.put("/api/scene", tags=["scene"], summary="整表写回场景")
     def put_scene(body: SceneBody) -> dict[str, Any]:
         return get_service().set_scene(body.model_dump())
 
-    @app.post("/api/scene/load")
+    @app.post("/api/scene/load", tags=["scene"], summary="从 YAML 加载场景")
     def scene_load(body: PathBody) -> dict[str, Any]:
         return get_service().load_scene(body.path)
 
+    # ---- runtime ----
     def _profiles() -> list[dict[str, Any]]:
-        """Available robot/scene configurations (default first)."""
         return [
             {
                 "id": "demo_6r",
@@ -333,31 +343,38 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             )
         else:
             raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
-        return {
-            "profile": meta,
-            "loaded": loaded,
-        }
+        return {"profile": meta, "loaded": loaded}
 
-    @app.get("/api/runtime/profiles")
+    @app.get("/api/runtime/profiles", tags=["runtime"], summary="列出可用构型")
     def list_profiles() -> dict[str, Any]:
         items = _profiles()
         default_id = next((p["id"] for p in items if p.get("default")), items[0]["id"])
         return {"profiles": items, "default": default_id}
 
-    @app.post("/api/runtime/load-profile")
+    @app.post("/api/runtime/load-profile", tags=["runtime"], summary="加载构型包")
     def load_profile(body: ProfileBody) -> dict[str, Any]:
         return _load_profile(body.id)
 
-    @app.post("/api/runtime/load-examples")
+    @app.post("/api/runtime/load-examples", tags=["runtime"], summary="加载示例 6R（兼容）")
     def load_examples() -> dict[str, Any]:
         return _load_profile("demo_6r")
 
-    @app.post("/api/runtime/load-cs66")
+    @app.post("/api/runtime/load-cs66", tags=["runtime"], summary="加载 CS66（兼容）")
     def load_cs66() -> dict[str, Any]:
-        """Deprecated alias: use /api/runtime/load-profile with elite_cs66."""
         return _load_profile("elite_cs66")
 
-    @app.post("/api/runtime/apply-config")
+    @app.get("/api/runtime/models-status", tags=["runtime"], summary="外部模型资源状态")
+    def models_status() -> dict[str, Any]:
+        from arm_planner.paths_models import sensors_arm_models_dir
+
+        root = sensors_arm_models_dir()
+        return {
+            "mounted": root is not None,
+            "path": str(root) if root else None,
+            "cs66_urdf": "/models/cs66/cs66.urdf" if root else None,
+        }
+
+    @app.post("/api/runtime/apply-config", tags=["runtime"], summary="热切换配置并重启")
     def apply_config(body: PathBody) -> dict[str, Any]:
         from arm_planner.runtime.reexec import schedule_reexec
 
@@ -366,11 +383,27 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         except ValueError as exc:
             raise ServiceError("config_invalid", str(exc), 400) from exc
 
-    @app.post("/api/shutdown")
+    @app.post("/api/shutdown", tags=["runtime"], summary="安全关闭服务")
     def shutdown() -> dict[str, Any]:
         from arm_planner.runtime.shutdown import request_shutdown
 
         return request_shutdown()
+
+    # ---- GUI pages (same process as API) ----
+    @app.get("/login", include_in_schema=False)
+    def login_page() -> FileResponse:
+        return FileResponse(static_dir / "login.html")
+
+    @app.get("/", include_in_schema=False)
+    def gui_index() -> FileResponse:
+        return FileResponse(static_dir / "index.html")
+
+    # Static assets only — do NOT mount at "/" or Swagger (/docs) gets swallowed.
+    if static_dir.is_dir():
+        for name in ("css", "js", "icons", "vendor"):
+            folder = static_dir / name
+            if folder.is_dir():
+                app.mount(f"/{name}", StaticFiles(directory=str(folder)), name=name)
 
     from arm_planner.paths_models import sensors_arm_models_dir
 
@@ -378,9 +411,22 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     if models_root is not None:
         app.mount("/models", StaticFiles(directory=str(models_root)), name="models")
 
-    if static_dir.is_dir():
-        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
+    def custom_openapi() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+            tags=OPENAPI_TAGS,
+        )
+        schema["info"]["x-gui"] = "/"
+        schema["info"]["x-docs"] = "/docs"
+        app.openapi_schema = schema
+        return app.openapi_schema
 
+    app.openapi = custom_openapi  # type: ignore[method-assign]
     return app
 
 
@@ -406,4 +452,6 @@ def run_uvicorn(host: str = "127.0.0.1", port: int = 7050, load_examples: bool =
         except Exception:
             pass
     app = create_app(svc)
+    print(f"[arm-planner] GUI     http://{host}:{port}/")
+    print(f"[arm-planner] Swagger http://{host}:{port}/docs")
     uvicorn.run(app, host=host, port=port, log_level="info")

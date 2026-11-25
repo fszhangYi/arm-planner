@@ -63,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
         elif not args.no_examples:
             ex = examples_dir()
             svc.load_examples_bundle(ex / "robot_dh_6r.yaml", ex / "scene_table.yaml", ex / "plan_defaults.yaml")
-        print(f"[arm-planner] web http://{args.host}:{args.port}/")
+        print(f"[arm-planner] GUI     http://{args.host}:{args.port}/")
+        print(f"[arm-planner] Swagger http://{args.host}:{args.port}/docs")
+        print(f"[arm-planner] API     http://{args.host}:{args.port}/api")
         app = create_app(svc)
         from arm_planner.runtime.shutdown import bind, install_signal_handlers
 

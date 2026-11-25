@@ -84,6 +84,9 @@ def run_desktop(host: str = "127.0.0.1", port: int = 7050, use_ui: bool = True) 
     open_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     health_url = f"http://{open_host}:{port}/api/health"
     page_url = f"http://{open_host}:{port}/"
+    print(f"[arm-planner] GUI     {page_url}")
+    print(f"[arm-planner] Swagger http://{open_host}:{port}/docs")
+    print(f"[arm-planner] API     http://{open_host}:{port}/api")
     try:
         _wait_health(health_url)
     except Exception as exc:
