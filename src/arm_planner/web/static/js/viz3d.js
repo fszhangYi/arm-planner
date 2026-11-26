@@ -10,6 +10,8 @@
   let root;
   let stickGroup;
   let obstacleGroup;
+  let collisionHitGroup;
+  let highlightObstacleId = null;
   let pathGroup;
   let trajLineGroup;
   let poseGroup;
@@ -151,12 +153,14 @@
     scene.add(root);
     stickGroup = new THREE.Group();
     obstacleGroup = new THREE.Group();
+    collisionHitGroup = new THREE.Group();
     pathGroup = new THREE.Group();
     trajLineGroup = new THREE.Group();
     poseGroup = new THREE.Group();
     draftGroup = new THREE.Group();
     toolGroup = new THREE.Group();
     root.add(obstacleGroup);
+    root.add(collisionHitGroup);
     root.add(pathGroup);
     root.add(trajLineGroup);
     root.add(stickGroup);
@@ -249,15 +253,32 @@
     const xyz = obs.xyz || [0, 0, 0];
     const pos = robotToThree(xyz[0], xyz[1], xyz[2]);
     let mesh;
-    const opacity = draft ? 0.25 : obs.enabled === false ? 0.12 : 0.4;
+    const isHit =
+      highlightObstacleId && obs.id && String(obs.id) === String(highlightObstacleId);
+    const opacity = draft
+      ? 0.25
+      : obs.enabled === false
+        ? 0.12
+        : isHit
+          ? 0.72
+          : 0.4;
+    const color = draft
+      ? 0x93c5fd
+      : isHit
+        ? 0xf87171
+        : obs.type === "sphere"
+          ? 0x3dd6c6
+          : 0xf0b429;
     if (obs.type === "sphere") {
       mesh = new THREE.Mesh(
         new THREE.SphereGeometry(Math.max(obs.radius || 0.05, 0.01), 18, 14),
         new THREE.MeshStandardMaterial({
-          color: draft ? 0x93c5fd : 0x3dd6c6,
+          color: color,
           transparent: true,
           opacity: opacity,
           depthWrite: false,
+          emissive: isHit ? 0x7f1d1d : 0x000000,
+          emissiveIntensity: isHit ? 0.45 : 0,
         })
       );
     } else {
@@ -269,16 +290,25 @@
           Math.max(size[1], 0.01)
         ),
         new THREE.MeshStandardMaterial({
-          color: draft ? 0x93c5fd : 0xf0b429,
+          color: color,
           transparent: true,
           opacity: opacity,
           depthWrite: false,
+          emissive: isHit ? 0x7f1d1d : 0x000000,
+          emissiveIntensity: isHit ? 0.45 : 0,
         })
       );
     }
     mesh.position.copy(pos);
     mesh.userData.obstacleId = obs.id || null;
     mesh.visible = draft ? true : obs.enabled !== false;
+    if (isHit) {
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(mesh.geometry),
+        new THREE.LineBasicMaterial({ color: 0xfecaca })
+      );
+      mesh.add(edges);
+    }
     return mesh;
   }
 
@@ -287,6 +317,78 @@
     obstacleList.forEach(function (obs) {
       obstacleGroup.add(makeObstacleMesh(obs, false));
     });
+  }
+
+  function clearCollisionHit() {
+    highlightObstacleId = null;
+    if (collisionHitGroup) clearGroup(collisionHitGroup);
+    redrawObstacles();
+    const hint = document.getElementById("vizCollisionHint");
+    if (hint) {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  }
+
+  function showCollisionHit(info) {
+    if (!collisionHitGroup) return;
+    clearGroup(collisionHitGroup);
+    const hit = info || {};
+    highlightObstacleId = hit.obstacleId || null;
+    redrawObstacles();
+
+    // Pose already applied by caller via applyFrame / preview; mark EE and optional segment.
+    const ee = hit.ee;
+    if (ee && ee.length >= 3) {
+      const p = robotToThree(ee[0], ee[1], ee[2]);
+      const marker = new THREE.Mesh(
+        new THREE.SphereGeometry(0.028, 16, 12),
+        new THREE.MeshStandardMaterial({
+          color: 0xf87171,
+          emissive: 0xb91c1c,
+          emissiveIntensity: 0.5,
+        })
+      );
+      marker.position.copy(p);
+      collisionHitGroup.add(marker);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.04, 0.055, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xfecaca,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.9,
+        })
+      );
+      ring.position.copy(p);
+      ring.lookAt(camera.position);
+      collisionHitGroup.add(ring);
+    }
+    if (hit.eeA && hit.eeB) {
+      const a = robotToThree(hit.eeA[0], hit.eeA[1], hit.eeA[2]);
+      const b = robotToThree(hit.eeB[0], hit.eeB[1], hit.eeB[2]);
+      collisionHitGroup.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([a, b]),
+          new THREE.LineBasicMaterial({ color: 0xf87171 })
+        )
+      );
+    }
+
+    const hint = document.getElementById("vizCollisionHint");
+    if (hint) {
+      const lines = [];
+      if (hit.label) lines.push(hit.label);
+      if (hit.reason) lines.push(hit.reason);
+      if (hit.obstacleId) lines.push("高亮障碍：" + hit.obstacleId);
+      if (hit.hitType === "tool") lines.push("紫色长方体=工具碰撞包络（非连杆网格）");
+      if (hit.hitType === "self") lines.push("自碰：检查连杆相对位置");
+      hint.textContent = lines.filter(Boolean).join("\n");
+      hint.hidden = !lines.length;
+    }
+    if (ee && ee.length >= 3) {
+      fitCamera([[ee[0], ee[1], ee[2]]]);
+    }
   }
 
   function setObstacles(obstacles, emit) {
@@ -1080,6 +1182,9 @@
     resize: resize,
     showTrajectory: showTrajectory,
     showWorkspace: showWorkspace,
+    showCollisionHit: showCollisionHit,
+    clearCollisionHit: clearCollisionHit,
+    applyFrame: applyFrame,
     setPlayMode: setPlayMode,
     setRouteVisibility: setRouteVisibility,
     setEndpointPoses: setEndpointPoses,

@@ -352,6 +352,23 @@ input, select {
   cursor: not-allowed;
   pointer-events: none;
 }
+.tab-badge {
+  display: inline-block;
+  margin-left: 6px;
+  min-width: 1.25em;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #b91c1c;
+  color: #fee2e2;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+.tab.has-collision {
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #fecaca;
+}
 .tab-pane { display: none; }
 .tab-pane.active { display: block; }
 /* Right column: active pane fills remaining height (see .panel.grow > .tab-pane.active). */
@@ -766,6 +783,83 @@ a.btn {
   padding-left: 18px;
   color: #fbbf24;
   font-size: 12px;
+}
+.collision-list {
+  margin: 10px 0 12px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 10px;
+  background: rgba(248, 113, 113, 0.05);
+  overflow: hidden;
+}
+.collision-list .subhead {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #fecaca;
+  border-bottom: 1px solid rgba(248, 113, 113, 0.25);
+}
+.collision-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid rgba(248, 113, 113, 0.15);
+  background: transparent;
+  color: var(--text);
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.collision-item:last-child { border-bottom: 0; }
+.collision-item:hover,
+.collision-item.is-active {
+  background: rgba(248, 113, 113, 0.14);
+}
+.collision-item .ci-title {
+  font-weight: 650;
+  color: #fecaca;
+}
+.collision-item .ci-reason {
+  margin-top: 2px;
+  color: var(--muted);
+  word-break: break-word;
+}
+.viz-collision-panel {
+  margin: 0 0 10px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  border-radius: 10px;
+  background: rgba(127, 29, 29, 0.28);
+  overflow: hidden;
+}
+.viz-collision-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(248, 113, 113, 0.28);
+  color: #fecaca;
+  font-size: 13px;
+}
+.viz-collision-panel .collision-list,
+.viz-collision-list {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-height: 160px;
+  overflow: auto;
+}
+.viz-collision-hint {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.55);
+  color: #fee2e2;
+  font-size: 12px;
+  white-space: pre-wrap;
+  line-height: 1.45;
 }
 .metrics-table {
   width: 100%;

@@ -258,7 +258,7 @@
               </select>
             </label>
           </div>
-          <p class="muted" style="margin:6px 0 0">规划成功后自动生成并<strong>自动碰撞复核</strong>（路径加密/定时采样 ≠ 规划路点）；也可点「复核碰撞」手动再查。完整采样见 API。</p>
+          <p class="muted" style="margin:6px 0 0">规划成功后自动生成时间轨迹，并对<strong>播放用 timed 采样及其邻接段</strong>做碰撞复核（折线几何不变，但采样点集合与规划边检不同）。「复核碰撞」可手动再查。</p>
         </details>
 
         <details class="adv" id="extraParams" open>
@@ -325,6 +325,7 @@
           </button>
           <button class="tab is-disabled" data-tab="traj" disabled title="尚无时间轨迹">
             <img class="icon icon-sm" src="/icons/path.png" alt="" />轨迹
+            <span id="trajCollisionBadge" class="tab-badge" hidden></span>
           </button>
           <button class="tab active" data-tab="viz">
             <img class="icon icon-sm" src="/icons/viz.png" alt="" />三维
@@ -349,6 +350,14 @@
           <pre id="trajBox" class="mono"></pre>
         </div>
         <div id="tab-viz" class="tab-pane active">
+          <div id="vizCollisionPanel" class="viz-collision-panel" hidden>
+            <div class="viz-collision-panel-head">
+              <strong>碰撞列表</strong>
+              <span class="muted">点一项 → 三维定位原因</span>
+            </div>
+            <div id="vizCollisionList" class="collision-list viz-collision-list"></div>
+          </div>
+          <div id="vizCollisionHint" class="viz-collision-hint" hidden></div>
           <div class="viz-toolbar">
             <div class="viz-toolbar-row">
               <label class="inline">
@@ -472,8 +481,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261126f"></script>
-  <script src="/js/viz3d.js?v=20261126f"></script>
-  <script src="/js/app.js?v=20261126f"></script>
+  <script src="/js/api.js?v=20261126g"></script>
+  <script src="/js/viz3d.js?v=20261126g"></script>
+  <script src="/js/app.js?v=20261126g"></script>
 </body>
 </html>

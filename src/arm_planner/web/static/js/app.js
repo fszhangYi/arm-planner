@@ -1174,14 +1174,28 @@ function _trajVerifyBanner(cv) {
     cv.collision_count != null
       ? cv.collision_count
       : (cv.collisions && cv.collisions.length) || 0;
-  const autoTag = cv.auto ? "自动" : "手动";
+  const who = cv.triggered_by === "auto" || cv.auto ? "自动" : "手动";
+  const src = cv.source || "timed";
+  const pts = cv.points_checked != null ? cv.points_checked : cv.checked;
+  const segs = cv.segments_checked != null ? cv.segments_checked : 0;
   const cls = ok ? "metrics-banner ok" : "metrics-banner fail";
   const msg = ok
-    ? autoTag + "碰撞复核通过 · 检查 " + (cv.checked != null ? cv.checked : "—") + " 点"
-    : autoTag +
-      "碰撞复核未通过 · " +
+    ? who +
+      "复核通过 · source=" +
+      src +
+      " · 点 " +
+      pts +
+      " / 段 " +
+      segs
+    : who +
+      "复核未通过 · source=" +
+      src +
+      " · " +
       nHit +
-      " 处碰撞（路径加密/定时采样与规划路点不同）";
+      " 处 · 点下方列表可在三维查看";
+  const why = cv.why
+    ? '<div class="metrics-sub muted">' + cv.why + "</div>"
+    : "";
   return (
     '<div class="' +
     cls +
@@ -1189,8 +1203,145 @@ function _trajVerifyBanner(cv) {
     (ok ? "OK" : "碰撞") +
     '</span><div class="metrics-banner-body"><div class="metrics-msg">' +
     msg +
-    "</div></div></div>"
+    "</div>" +
+    why +
+    "</div></div>"
   );
+}
+
+function _collisionItemsHtml(cv) {
+  const hits = (cv && cv.collisions) || [];
+  if (!hits.length) return "";
+  let html = "";
+  hits.forEach(function (c, i) {
+    const title = c.label || (c.kind === "segment" ? "段#" + c.index : "点#" + c.index);
+    const reason = c.reason || "";
+    html +=
+      '<button type="button" class="collision-item" data-ci="' +
+      i +
+      '"><div class="ci-title">' +
+      (i + 1) +
+      ". " +
+      title +
+      '</div><div class="ci-reason">' +
+      reason +
+      "</div></button>";
+  });
+  if (cv.collisions_truncated) {
+    html +=
+      '<div class="ci-reason" style="padding:8px 12px">仅列出前 ' +
+      hits.length +
+      " 处，完整见 API collision_verify</div>";
+  }
+  return html;
+}
+
+function _collisionListHtml(cv) {
+  const items = _collisionItemsHtml(cv);
+  if (!items) return "";
+  return (
+    '<div class="collision-list"><div class="subhead">碰撞位置（点击 → 三维查看原因）</div>' +
+    items +
+    "</div>"
+  );
+}
+
+function setTrajCollisionBadge(n) {
+  const badge = document.getElementById("trajCollisionBadge");
+  const btn = document.querySelector('.tab[data-tab="traj"]');
+  const count = Number(n) || 0;
+  if (badge) {
+    badge.hidden = count <= 0;
+    badge.textContent = count > 0 ? String(count) : "";
+  }
+  if (btn) btn.classList.toggle("has-collision", count > 0);
+}
+
+function syncVizCollisionPanel(cv) {
+  const panel = document.getElementById("vizCollisionPanel");
+  const list = document.getElementById("vizCollisionList");
+  if (!panel || !list) return;
+  const hits = (cv && cv.collisions) || [];
+  if (!hits.length || (cv && cv.ok)) {
+    panel.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  list.innerHTML = _collisionItemsHtml(cv);
+  panel.hidden = false;
+  bindCollisionListClicks(cv, list);
+}
+
+async function focusCollisionHit(hit) {
+  if (!hit) return;
+  const st = document.getElementById("status");
+  try {
+    if (ArmViz.setPaused) ArmViz.setPaused(true);
+    const pauseBtn = document.getElementById("btnPause");
+    if (pauseBtn) pauseBtn.textContent = "继续";
+    const vizTab = document.querySelector('.tab[data-tab="viz"]');
+    if (vizTab) vizTab.click();
+
+    const qShow =
+      hit.kind === "segment" && hit.q_hit && hit.q_hit.length
+        ? hit.q_hit
+        : hit.q;
+    const preview = await api("/api/model/preview_fk", {
+      method: "POST",
+      body: JSON.stringify({ q: qShow }),
+    });
+    const fr = (preview.frames && preview.frames[0]) || null;
+    if (fr && ArmViz.applyFrame) ArmViz.applyFrame(fr);
+    if (preview.obstacles && ArmViz.setObstacles) {
+      ArmViz.setObstacles(preview.obstacles, false);
+    }
+
+    let eeA = null;
+    let eeB = null;
+    if (hit.kind === "segment" && hit.q && hit.q_b) {
+      const pa = await api("/api/model/preview_fk", {
+        method: "POST",
+        body: JSON.stringify({ q: hit.q }),
+      });
+      const pb = await api("/api/model/preview_fk", {
+        method: "POST",
+        body: JSON.stringify({ q: hit.q_b }),
+      });
+      eeA = pa.frames && pa.frames[0] && pa.frames[0].ee;
+      eeB = pb.frames && pb.frames[0] && pb.frames[0].ee;
+    }
+
+    if (ArmViz.showCollisionHit) {
+      ArmViz.showCollisionHit({
+        label: hit.label,
+        reason: hit.reason,
+        obstacleId: hit.obstacle_id,
+        hitType: hit.hit_type,
+        ee: fr && fr.ee,
+        eeA: eeA,
+        eeB: eeB,
+      });
+    }
+    if (st) st.textContent = "三维：查看碰撞 — " + (hit.label || hit.reason || "");
+  } catch (e) {
+    if (st) st.textContent = e.message || String(e);
+  }
+}
+
+function bindCollisionListClicks(cv, root) {
+  const host = root || document.getElementById("trajSummary");
+  if (!host) return;
+  host.querySelectorAll(".collision-item").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll(".collision-item").forEach(function (b) {
+        b.classList.remove("is-active");
+      });
+      btn.classList.add("is-active");
+      const i = Number(btn.getAttribute("data-ci"));
+      const hit = cv.collisions && cv.collisions[i];
+      focusCollisionHit(hit);
+    });
+  });
 }
 
 function renderTrajectoryView(traj) {
@@ -1200,10 +1351,23 @@ function renderTrajectoryView(traj) {
     host.innerHTML = '<div class="metrics-empty muted">尚无时间轨迹</div>';
     box.textContent = "";
     setTrajTabEnabled(false);
+    setTrajCollisionBadge(0);
+    syncVizCollisionPanel(null);
+    if (ArmViz.clearCollisionHit) ArmViz.clearCollisionHit();
     return;
   }
   setTrajTabEnabled(true);
-  let html = _trajVerifyBanner(traj.collision_verify);
+  const cv = traj.collision_verify;
+  const nHit =
+    cv && !cv.ok
+      ? cv.collision_count != null
+        ? cv.collision_count
+        : ((cv.collisions && cv.collisions.length) || 0)
+      : 0;
+  setTrajCollisionBadge(nHit);
+  syncVizCollisionPanel(cv && !cv.ok ? cv : null);
+  let html = _trajVerifyBanner(cv);
+  html += _collisionListHtml(cv);
   html += '<div class="metrics-grid">';
   html += metricCell("方法", traj.method || "—");
   html += metricCell("连续模式", traj.continuity || "coast");
@@ -1220,6 +1384,7 @@ function renderTrajectoryView(traj) {
     html += "</ul></div>";
   }
   host.innerHTML = html;
+  if (cv && cv.collisions && cv.collisions.length) bindCollisionListClicks(cv, host);
 
   // Compact preview: only start / a few evenly spaced / end (full dump via API).
   const samples = traj.samples || [];
@@ -1311,11 +1476,21 @@ function showResult(result, extra) {
       }
       if (traj.collision_verify && traj.collision_verify.ok === false) {
         const st = document.getElementById("status");
+        const nHit =
+          traj.collision_verify.collision_count != null
+            ? traj.collision_verify.collision_count
+            : ((traj.collision_verify.collisions &&
+                traj.collision_verify.collisions.length) ||
+              0);
         if (st) {
           st.textContent =
             (st.textContent ? st.textContent + " · " : "") +
-            "轨迹碰撞复核未通过（见「轨迹」页）";
+            "轨迹碰撞复核未通过 · " +
+            nHit +
+            " 处（「三维」页上方列表可点选；「轨迹」页也有）";
         }
+        const vizTab = document.querySelector('.tab[data-tab="viz"]');
+        if (vizTab) vizTab.click();
       }
     }
   });
@@ -1323,11 +1498,16 @@ function showResult(result, extra) {
 
 async function verifyTrajectoryManual() {
   const st = document.getElementById("status");
-  if (st) st.textContent = "轨迹碰撞复核中…";
+  if (st) st.textContent = "轨迹碰撞复核中（timed 采样 + 邻接段）…";
   try {
     const v = await api("/api/plan/last/trajectory/verify", {
       method: "POST",
-      body: JSON.stringify({ stride: 1, max_samples: 0, use_path: false }),
+      body: JSON.stringify({
+        source: "timed",
+        check_segments: true,
+        stride: 1,
+        max_samples: 0,
+      }),
     });
     await refreshTrajectoryView();
     const nHit =
@@ -1336,8 +1516,17 @@ async function verifyTrajectoryManual() {
         : (v.collisions && v.collisions.length) || 0;
     if (st) {
       st.textContent = v.ok
-        ? "手动碰撞复核通过 · 检查 " + v.checked + " 点"
-        : "手动碰撞复核未通过 · " + nHit + " 处碰撞";
+        ? "手动复核通过 · 点 " +
+          v.points_checked +
+          " / 段 " +
+          v.segments_checked
+        : "手动复核未通过 · " +
+          nHit +
+          " 处（「三维」页上方列表可点选）";
+    }
+    if (!v.ok) {
+      const vizTab = document.querySelector('.tab[data-tab="viz"]');
+      if (vizTab) vizTab.click();
     }
   } catch (e) {
     if (st) st.textContent = e.message || String(e);

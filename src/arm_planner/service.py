@@ -349,12 +349,13 @@ class PlanningService:
                         v = traj.collision_verify or {}
                         if v.get("ok") is True:
                             result.warnings.append(
-                                f"轨迹碰撞复核通过（checked={v.get('checked')}）"
+                                "轨迹碰撞复核通过"
+                                f"（timed 点 {v.get('points_checked')} + 段 {v.get('segments_checked')}）"
                             )
                         elif v.get("ok") is False:
-                            n_hit = len(v.get("collisions") or [])
+                            n_hit = int(v.get("collision_count") or 0)
                             result.warnings.append(
-                                f"轨迹碰撞复核未通过：{n_hit} 处采样碰撞（路径加密/定时后复查）"
+                                f"轨迹碰撞复核未通过：{n_hit} 处（播放采样/邻接段）"
                             )
                     except Exception as exc:  # noqa: BLE001
                         result.warnings = list(result.warnings or []) + [
@@ -459,12 +460,13 @@ class PlanningService:
                     v = traj.collision_verify or {}
                     if v.get("ok") is True:
                         result.warnings.append(
-                            f"轨迹碰撞复核通过（checked={v.get('checked')}）"
+                            "轨迹碰撞复核通过"
+                            f"（timed 点 {v.get('points_checked')} + 段 {v.get('segments_checked')}）"
                         )
                     elif v.get("ok") is False:
-                        n_hit = len(v.get("collisions") or [])
+                        n_hit = int(v.get("collision_count") or 0)
                         result.warnings.append(
-                            f"轨迹碰撞复核未通过：{n_hit} 处采样碰撞（路径加密/定时后复查）"
+                            f"轨迹碰撞复核未通过：{n_hit} 处（播放采样/邻接段）"
                         )
                 except Exception as exc:  # noqa: BLE001 — keep plan success even if traj fails
                     result.warnings = list(result.warnings or []) + [
@@ -558,9 +560,9 @@ class PlanningService:
                 self.generate_trajectory(result=chosen, auto_verify=True)
                 traj = self.last_trajectory
                 if traj and traj.collision_verify and traj.collision_verify.get("ok") is False:
-                    n_hit = len(traj.collision_verify.get("collisions") or [])
+                    n_hit = int(traj.collision_verify.get("collision_count") or 0)
                     chosen.warnings = list(chosen.warnings or []) + [
-                        f"轨迹碰撞复核未通过：{n_hit} 处采样碰撞"
+                        f"轨迹碰撞复核未通过：{n_hit} 处（播放采样/邻接段）"
                     ]
             except Exception as exc:  # noqa: BLE001
                 chosen.warnings = list(chosen.warnings or []) + [f"轨迹生成失败: {exc}"]
@@ -704,11 +706,8 @@ class PlanningService:
         verify_stride: int = 1,
     ) -> TimedTrajectory:
         """
-        Smooth a geometric path into a timed joint trajectory.
-
-        densify/timing can introduce samples the planner did not check; when
-        auto_verify=True, re-run collision on trajectory samples and attach
-        collision_verify (also stored as last_trajectory_verify).
+        Path → timed trajectory on the same joint polyline, then optionally
+        collision-verify the timed samples (what the canvas plays).
         """
         with self._lock:
             plan = result or self.last_result
@@ -743,25 +742,33 @@ class PlanningService:
             self.last_trajectory_verify = None
 
         if auto_verify:
+            # Default: verify what playback uses (timed samples + edges between them).
             verify = self.verify_trajectory_collision(
+                source="timed",
+                check_segments=True,
                 stride=max(1, int(verify_stride)),
                 max_samples=0,
-                use_path=False,
                 store=True,
                 attach_to_traj=True,
+                triggered_by="auto",
             )
-            verify["auto"] = True
-            n_hit = int(verify.get("collision_count") or len(verify.get("collisions") or []))
+            n_hit = int(verify.get("collision_count") or 0)
             if verify.get("ok"):
-                note = f"碰撞复核通过 checked={verify.get('checked')}/{verify.get('total')}"
+                note = (
+                    f"轨迹碰撞复核通过：timed 采样 {verify.get('points_checked')} 点"
+                    f" + 邻接段 {verify.get('segments_checked')} 条"
+                )
             else:
                 note = (
-                    f"碰撞复核未通过：{n_hit} 处"
-                    "（densify/定时采样与路径路点不同，可手动再查）"
+                    f"轨迹碰撞复核未通过：{n_hit} 处"
+                    f"（检的是播放采样/邻接段，不是规划稀疏路点本身）"
                 )
-            traj.warnings = list(traj.warnings or []) + [note]
-            if traj.collision_verify is not None:
-                traj.collision_verify["auto"] = True
+            # Keep a single collision note; drop older auto notes if regenerating.
+            traj.warnings = [
+                w
+                for w in (traj.warnings or [])
+                if not str(w).startswith("轨迹碰撞复核")
+            ] + [note]
         return traj
 
     def get_last_trajectory(self, include_samples: bool = True) -> dict[str, Any]:
@@ -778,36 +785,77 @@ class PlanningService:
     def verify_trajectory_collision(
         self,
         *,
+        source: str = "timed",
+        check_segments: bool = True,
         stride: int = 1,
         max_samples: int = 0,
         use_path: bool = False,
         store: bool = True,
         attach_to_traj: bool = True,
+        triggered_by: str = "manual",
     ) -> dict[str, Any]:
         """
-        Re-check collision on timed trajectory samples (or geometric path).
+        Collision-check a clear layer of the path→trajectory pipeline.
 
-        Called automatically after path→trajectory; also available as manual API.
-        stride: check every N-th sample; max_samples>0 caps total checks.
+        Layers (same joint polyline, different sample sets):
+          path      — sparse planner waypoints (edges already checked at plan time)
+          densified — densify_path(path, densify_step) geometric points
+          timed     — TimedTrajectory.samples used for playback (default)
+
+        Default auto/manual: source=timed, check_segments=True so we validate
+        playback samples and the short edges between consecutive samples.
         """
+        from arm_planner.trajectory.generate import densify_path
+
         with self._lock:
             robot = self.robot
             scene = self.scene
             traj = self.last_trajectory
             plan = self.last_result
+            traj_defaults = self.traj_defaults
+            plan_defaults = self.defaults
         if robot is None:
             raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
 
+        src = str(source or "timed").strip().lower()
+        if use_path and src in {"timed", "trajectory", ""}:
+            src = "path"
+        if src in {"trajectory", "samples", "timed_samples"}:
+            src = "timed"
+        if src not in {"timed", "densified", "path"}:
+            raise ServiceError(
+                "validation_error",
+                "source 须为 timed | densified | path",
+                400,
+            )
+
         qs: list[list[float]] = []
-        source = "trajectory"
-        if use_path or traj is None:
+        times: list[Optional[float]] = []
+        why = ""
+        if src == "path":
             if plan is None or not plan.path:
-                raise ServiceError("not_found", "尚无路径/轨迹可复查", 404)
+                raise ServiceError("not_found", "尚无规划路径可复查", 404)
             qs = [list(wp.q) for wp in plan.path]
-            source = "path"
+            times = [None] * len(qs)
+            why = "规划稀疏路点（规划阶段边检已覆盖；此处仅复检路点状态）"
+        elif src == "densified":
+            if plan is None or not plan.path:
+                raise ServiceError("not_found", "尚无规划路径可加密复查", 404)
+            wps = [list(wp.q) for wp in plan.path]
+            step = float(getattr(traj_defaults, "densify_step", 0.12) or 0.12)
+            dens = densify_path(wps, step)
+            qs = [row.tolist() for row in dens]
+            times = [None] * len(qs)
+            why = f"路径加密折线 densify_step={step}（L∞）；与规划边检采样集合可能不同"
         else:
+            if traj is None or not traj.samples:
+                raise ServiceError("not_found", "尚无时间轨迹采样可复查", 404)
             qs = [list(s.q) for s in traj.samples]
-            source = "trajectory"
+            times = [float(s.t) for s in traj.samples]
+            why = (
+                "时间轨迹播放采样 q(t)：仍在规划折线上，但采样点集合"
+                "由 densify_step + dt 决定，与规划 collision_resolution 采样不必相同"
+            )
 
         if not qs:
             raise ServiceError("validation_error", "无可复查采样", 400)
@@ -815,31 +863,127 @@ class PlanningService:
         stride = max(1, int(stride))
         idxs = list(range(0, len(qs), stride))
         if max_samples and max_samples > 0 and len(idxs) > max_samples:
-            # uniform downsample of index list
             pick = np.linspace(0, len(idxs) - 1, int(max_samples)).astype(int)
             idxs = [idxs[i] for i in pick]
 
         checker = CollisionChecker(robot, scene)
+        reso = float(getattr(plan_defaults, "collision_resolution", 0.08) or 0.08)
         collisions: list[dict[str, Any]] = []
+
+        def _enrich(reason: str | None, base: dict[str, Any]) -> dict[str, Any]:
+            import re
+
+            item = dict(base)
+            item["reason"] = reason or "collision"
+            item["obstacle_id"] = None
+            item["link_name"] = None
+            item["hit_type"] = "unknown"
+            text = str(reason or "")
+            m_obs = re.search(r"障碍「([^」]+)」", text)
+            if m_obs:
+                item["obstacle_id"] = m_obs.group(1)
+            m_link = re.search(r"连杆「([^」]+)」", text)
+            if m_link:
+                item["link_name"] = m_link.group(1)
+            if "自碰" in text:
+                item["hit_type"] = "self"
+                m_self = re.search(r"自碰：\s*(\S+)\s*<->\s*(\S+)", text)
+                if m_self:
+                    item["link_name"] = m_self.group(1)
+                    item["link_name_b"] = m_self.group(2)
+            elif "工具" in text:
+                item["hit_type"] = "tool"
+            elif "关节超限" in text:
+                item["hit_type"] = "joint_limit"
+            elif "连杆" in text or "与障碍" in text:
+                item["hit_type"] = "link"
+            elif "邻接段" in text:
+                item["hit_type"] = "segment"
+            label_parts = []
+            if item.get("kind") == "segment":
+                label_parts.append(
+                    f"段#{item.get('index')}→#{item.get('index_b')}"
+                )
+            else:
+                label_parts.append(f"点#{item.get('index')}")
+            if item.get("t") is not None:
+                label_parts.append(f"t={float(item['t']):.3f}s")
+            if item.get("obstacle_id"):
+                label_parts.append(f"障碍 {item['obstacle_id']}")
+            if item.get("link_name"):
+                label_parts.append(f"连杆 {item['link_name']}")
+            if item.get("hit_type") == "tool":
+                label_parts.append("工具包络")
+            if item.get("hit_type") == "self":
+                label_parts.append("自碰")
+            item["label"] = " · ".join(label_parts) if label_parts else item["reason"]
+            return item
+
         for i in idxs:
             q = qs[i]
             reason = checker.invalid_reason(np.asarray(q, dtype=float))
             if reason is not None:
-                item: dict[str, Any] = {"index": int(i), "q": q, "reason": reason}
-                if source == "trajectory" and traj is not None and i < len(traj.samples):
-                    item["t"] = float(traj.samples[i].t)
-                collisions.append(item)
+                base: dict[str, Any] = {
+                    "kind": "point",
+                    "index": int(i),
+                    "q": q,
+                }
+                if times[i] is not None:
+                    base["t"] = float(times[i])
+                collisions.append(_enrich(reason, base))
 
-        # Cap payload size; full count still reflected via checked/ok.
+        segments_checked = 0
+        if check_segments and len(qs) >= 2:
+            # Adjacent samples in the chosen layer (full sequence, not strided),
+            # so gaps between playback frames cannot hide a collision.
+            for i in range(len(qs) - 1):
+                a = np.asarray(qs[i], dtype=float)
+                b = np.asarray(qs[i + 1], dtype=float)
+                segments_checked += 1
+                if not checker.is_segment_valid(a, b, reso):
+                    # Probe midpoint for a concrete reason (obstacle / tool / self).
+                    mid = 0.5 * (a + b)
+                    mid_reason = checker.invalid_reason(mid)
+                    if mid_reason is None:
+                        # walk a few samples on the segment for a reason string
+                        mid_reason = f"邻接段碰撞（resolution={reso}）"
+                        for frac in (0.25, 0.75, 0.125, 0.375, 0.625, 0.875):
+                            r = checker.invalid_reason((1.0 - frac) * a + frac * b)
+                            if r is not None:
+                                mid_reason = r
+                                mid = (1.0 - frac) * a + frac * b
+                                break
+                    collisions.append(
+                        _enrich(
+                            mid_reason,
+                            {
+                                "kind": "segment",
+                                "index": int(i),
+                                "index_b": int(i + 1),
+                                "q": qs[i],
+                                "q_b": qs[i + 1],
+                                "q_hit": mid.tolist(),
+                                "t": float(times[i]) if times[i] is not None else None,
+                                "t_b": float(times[i + 1]) if times[i + 1] is not None else None,
+                            },
+                        )
+                    )
+
         max_report = 32
         report = collisions[:max_report]
-        out = {
+        out: dict[str, Any] = {
             "ok": len(collisions) == 0,
-            "auto": False,
-            "source": source,
+            "triggered_by": triggered_by,
+            "auto": triggered_by == "auto",
+            "source": src,
+            "why": why,
+            "check_segments": bool(check_segments),
+            "segment_resolution": reso if check_segments else None,
             "collision_mode": scene.collision_mode,
             "check_self_collision": bool(getattr(scene, "check_self_collision", False)),
-            "checked": len(idxs),
+            "points_checked": len(idxs),
+            "segments_checked": segments_checked,
+            "checked": len(idxs) + segments_checked,
             "total": len(qs),
             "stride": stride,
             "collisions": report,
@@ -847,7 +991,8 @@ class PlanningService:
             "collisions_truncated": len(collisions) > max_report,
             "trajectory_collision_ok": len(collisions) == 0,
         }
-        if store and source == "trajectory":
+        # Persist whenever we verified the playback layer (or densified/path for inspection).
+        if store:
             with self._lock:
                 self.last_trajectory_verify = out
                 if attach_to_traj and self.last_trajectory is not None:
@@ -974,11 +1119,15 @@ class PlanningService:
                 "n_samples": int(traj.n_samples),
             }
             if traj.collision_verify is not None:
+                cv = traj.collision_verify
                 traj_meta["collision_verify"] = {
-                    "ok": bool(traj.collision_verify.get("ok")),
-                    "checked": traj.collision_verify.get("checked"),
-                    "collision_count": traj.collision_verify.get("collision_count"),
-                    "auto": bool(traj.collision_verify.get("auto")),
+                    "ok": bool(cv.get("ok")),
+                    "source": cv.get("source"),
+                    "points_checked": cv.get("points_checked"),
+                    "segments_checked": cv.get("segments_checked"),
+                    "collision_count": cv.get("collision_count"),
+                    "triggered_by": cv.get("triggered_by"),
+                    "auto": bool(cv.get("auto")),
                 }
 
         out: dict[str, Any] = {

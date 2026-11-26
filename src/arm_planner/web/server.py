@@ -390,18 +390,21 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post(
         "/api/plan/last/trajectory/verify",
         tags=["trajectory"],
-        summary="手动复查轨迹/路径碰撞",
+        summary="手动复查轨迹碰撞",
         description=(
-            "路径→轨迹生成时已自动复核；本接口可随时手动再跑。"
-            "对时间轨迹采样（或几何路径 use_path=true）按当前 collision_mode / 自碰开关检测。"
-            "返回 ok / trajectory_collision_ok 与碰撞点列表。"
+            "路径→轨迹后默认已自动复核 **timed 播放采样 + 邻接段**。"
+            "本接口可手动再查。source=timed|densified|path；"
+            "check_segments 控制是否检相邻采样之间的关节段。"
         ),
     )
     def plan_trajectory_verify(body: TrajectoryVerifyBody) -> dict[str, Any]:
         return get_service().verify_trajectory_collision(
+            source=body.source,
+            check_segments=body.check_segments,
             stride=body.stride,
             max_samples=body.max_samples,
             use_path=body.use_path,
+            triggered_by="manual",
         )
 
     @app.post("/api/plan/cancel", tags=["plan"], summary="取消正在进行的规划")

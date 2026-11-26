@@ -129,12 +129,24 @@ class SceneBody(BaseModel):
 
 
 class TrajectoryVerifyBody(BaseModel):
-    stride: int = Field(1, ge=1, description="每隔 N 个采样点复查一次")
+    source: str = Field(
+        "timed",
+        description=(
+            "复核对象：timed=时间轨迹采样（默认，与画布播放一致）；"
+            "densified=路径加密折线路点；path=规划稀疏路点（通常已在规划时检过）"
+        ),
+    )
+    check_segments: bool = Field(
+        True,
+        description="true 时额外检查相邻采样之间的关节段（用当前规划 collision_resolution）",
+    )
+    stride: int = Field(1, ge=1, description="每隔 N 个采样点复查一次（仅作用于点检）")
     max_samples: int = Field(
         0, ge=0, description="最多复查点数；0=不限制（仍受 stride 影响）"
     )
     use_path: bool = Field(
-        False, description="true=复查几何路径路点；false=复查时间轨迹采样"
+        False,
+        description="兼容旧字段：true 等价 source=path（优先用 source）",
     )
 
 
