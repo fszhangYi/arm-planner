@@ -839,6 +839,11 @@ a.btn {
   flex: 0 0 auto;
   align-self: flex-end;
 }
+.exec-mode-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
 .exec-monitor {
   margin: 0 0 12px;
   padding: 10px 12px;

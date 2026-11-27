@@ -2302,6 +2302,57 @@ function _openExecStream() {
   };
 }
 
+async function exportExecutionContract() {
+  const st = document.getElementById("status");
+  const adapterId =
+    (document.getElementById("execAdapterId") || {}).value || "cs66_servoj";
+  const body = { adapter_id: adapterId, max_commands: 20000 };
+  if (adapterId === "cs66_trajectory") {
+    body.blend_radius = Number(
+      (document.getElementById("execBlendRadius") || {}).value || 0.05
+    );
+    body.waypoint_stride = Number(
+      (document.getElementById("execWaypointStride") || {}).value || 1
+    );
+  } else {
+    body.servoj_time = Number(
+      (document.getElementById("execServojTime") || {}).value || 0.008
+    );
+  }
+  if (st) st.textContent = "导出执行契约…";
+  try {
+    const out = await api("/api/execution/export", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const box = document.getElementById("execBox");
+    if (box) box.textContent = JSON.stringify(out, null, 2);
+    const host = document.getElementById("execSummary");
+    if (host) {
+      host.innerHTML =
+        '<div class="metrics-banner ok"><span class="metrics-badge">拉模式</span>' +
+        '<div class="metrics-banner-body"><div class="metrics-msg">已导出执行契约</div>' +
+        '<div class="metrics-sub muted">nominal=' +
+        (out.n_nominal || 0) +
+        " · commands=" +
+        (out.n_commands || 0) +
+        " · 交卷 POST /api/execution/sessions/analyze</div></div></div>";
+    }
+    const raw = document.querySelector("#tab-exec details.exec-raw");
+    if (raw) raw.open = true;
+    if (st) {
+      st.textContent =
+        "契约已导出 · nominal " +
+        (out.n_nominal || 0) +
+        "（见原始 JSON）";
+    }
+    return out;
+  } catch (e) {
+    if (st) st.textContent = e.message || String(e);
+    throw e;
+  }
+}
+
 async function startExecMockPlay() {
   const st = document.getElementById("status");
   const adapterId =
@@ -2374,6 +2425,9 @@ document.getElementById("btnAdapterPreview").addEventListener("click", function 
 });
 document.getElementById("btnExecRefresh").addEventListener("click", function () {
   previewAdapterTranslation({ silent: true });
+});
+document.getElementById("btnExecExport").addEventListener("click", function () {
+  exportExecutionContract().catch(function () {});
 });
 document.getElementById("btnExecMockPlay").addEventListener("click", function () {
   startExecMockPlay().catch(function () {});

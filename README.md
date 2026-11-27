@@ -49,8 +49,14 @@ UI 图标由 `tools/generate_icons.py`（pycairo）生成；结果「三维」�
 2. （可选）`PUT /api/model/tool`、`PUT /api/scene`
 3. `POST /api/plan/run`（`start` / `goal` 为关节角 rad 数组）
 4. `GET /api/plan/last` 或 `GET /api/plan/last/trajectory_fk`
+5. （可选执行契约）`POST /api/execution/export` → 控臂客户端本地执行
+6. （跟踪）**拉** `POST /api/execution/sessions/analyze`；或 **推**  
+   `POST /api/execution/sessions` → `.../telemetry` → `.../complete`
 
-分组：`system` / `auth` / `model` / `scene` / `plan` / `runtime`。请求体 Schema 见 `src/arm_planner/web/api_models.py` 与 `/docs`。
+本服务**不连接真机**（不读 30004、不写 reverse）。跟踪说明见 [`跟踪监控方案.md`](跟踪监控方案.md)。
+
+分组：`system` / `auth` / `model` / `scene` / `plan` / `trajectory` / `execution` / `runtime`。  
+请求体 Schema 见 `src/arm_planner/web/api_models.py` 与 `/docs`。
 
 ## sensors-arm CS66 试跑
 

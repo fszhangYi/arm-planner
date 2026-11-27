@@ -951,6 +951,173 @@ class PlanningService:
 
         return {"ok": True, "status": get_execution_session().get_status()}
 
+    def export_execution_contract(
+        self,
+        adapter_id: str = "cs66_servoj",
+        *,
+        servoj_time: Optional[float] = None,
+        blend_radius: Optional[float] = None,
+        waypoint_stride: Optional[int] = None,
+        max_commands: int = 20000,
+    ) -> dict[str, Any]:
+        """Pull-mode: export nominal command contract for the arm client."""
+        from arm_planner.adapters.tracking import nominal_from_commands
+
+        preview = self.preview_execution_adapter(
+            adapter_id,
+            include_commands=True,
+            max_commands=max(8, int(max_commands)),
+            servoj_time=servoj_time,
+            blend_radius=blend_radius,
+            waypoint_stride=waypoint_stride,
+        )
+        commands = list(preview.get("commands") or [])
+        nominal = nominal_from_commands(commands)
+        with self._lock:
+            traj = self.last_trajectory
+        return {
+            "ok": True,
+            "mode": "pull_export",
+            "adapter_id": adapter_id,
+            "job_id": getattr(traj, "job_id", None) if traj else None,
+            "commands": commands,
+            "nominal": nominal,
+            "n_commands": len(commands),
+            "n_nominal": len(nominal),
+            "summary": preview.get("summary"),
+            "source": preview.get("source"),
+            "why": (
+                "拉模式契约：客户端取走 commands/nominal，本地执行并记录实测，"
+                "再 POST /api/execution/sessions/analyze 交卷"
+            ),
+        }
+
+    def analyze_execution_session(
+        self,
+        *,
+        measured: list[dict[str, Any]],
+        nominal: Optional[list[dict[str, Any]]] = None,
+        adapter_id: str = "cs66_servoj",
+        thresholds: Optional[dict[str, Any]] = None,
+        stop_reason: Optional[str] = None,
+        servoj_time: Optional[float] = None,
+        blend_radius: Optional[float] = None,
+        waypoint_stride: Optional[int] = None,
+        meta: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Pull-mode: analyze a completed client-recorded session."""
+        from arm_planner.adapters.tracking import (
+            analyze_tracking,
+            nominal_from_commands,
+        )
+
+        if not measured:
+            raise ServiceError("validation_error", "measured 不能为空", 400)
+        nom = list(nominal or [])
+        if not nom:
+            exported = self.export_execution_contract(
+                adapter_id,
+                servoj_time=servoj_time,
+                blend_radius=blend_radius,
+                waypoint_stride=waypoint_stride,
+            )
+            nom = list(exported.get("nominal") or [])
+        if not nom:
+            raise ServiceError("validation_error", "无名义轨迹可对照", 400)
+        report = analyze_tracking(
+            nom,
+            measured,
+            thresholds=thresholds,
+            stop_reason=stop_reason,
+            meta={"mode": "pull", "adapter_id": adapter_id, **(meta or {})},
+        )
+        return {
+            "ok": True,
+            "mode": "pull_analyze",
+            "adapter_id": adapter_id,
+            "n_nominal": len(nom),
+            "n_measured": len(measured),
+            "report": report,
+        }
+
+    def open_tracking_session(
+        self,
+        adapter_id: str = "cs66_servoj",
+        *,
+        thresholds: Optional[dict[str, Any]] = None,
+        servoj_time: Optional[float] = None,
+        blend_radius: Optional[float] = None,
+        waypoint_stride: Optional[int] = None,
+        include_commands: bool = True,
+    ) -> dict[str, Any]:
+        """Push-mode: open a session bound to current exported nominal."""
+        from arm_planner.adapters.tracking import get_tracking_store
+
+        exported = self.export_execution_contract(
+            adapter_id,
+            servoj_time=servoj_time,
+            blend_radius=blend_radius,
+            waypoint_stride=waypoint_stride,
+        )
+        store = get_tracking_store()
+        snap = store.create(
+            nominal=exported.get("nominal") or [],
+            commands=exported.get("commands") if include_commands else [],
+            adapter_id=adapter_id,
+            thresholds=thresholds,
+            meta={"job_id": exported.get("job_id")},
+        )
+        return {
+            "ok": True,
+            "mode": "push",
+            "session": snap,
+            "nominal": exported.get("nominal"),
+            "commands": exported.get("commands") if include_commands else None,
+            "why": (
+                "推模式：客户端边执行边上送 telemetry，完成后 complete 得到同一套 report"
+            ),
+        }
+
+    def push_tracking_telemetry(
+        self, session_id: str, frames: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        from arm_planner.adapters.tracking import get_tracking_store
+
+        try:
+            snap = get_tracking_store().append_telemetry(session_id, frames)
+        except KeyError as exc:
+            raise ServiceError("not_found", f"未知 session：{session_id}", 404) from exc
+        except RuntimeError as exc:
+            raise ServiceError("conflict", str(exc), 409) from exc
+        return {"ok": True, "session": snap}
+
+    def get_tracking_session(self, session_id: str) -> dict[str, Any]:
+        from arm_planner.adapters.tracking import get_tracking_store
+
+        snap = get_tracking_store().snapshot(session_id)
+        if snap is None:
+            raise ServiceError("not_found", f"未知 session：{session_id}", 404)
+        return {"ok": True, "session": snap}
+
+    def complete_tracking_session(
+        self,
+        session_id: str,
+        *,
+        stop_reason: Optional[str] = None,
+        measured: Optional[list[dict[str, Any]]] = None,
+    ) -> dict[str, Any]:
+        from arm_planner.adapters.tracking import get_tracking_store
+
+        try:
+            out = get_tracking_store().complete(
+                session_id,
+                stop_reason=stop_reason,
+                extra_measured=measured,
+            )
+        except KeyError as exc:
+            raise ServiceError("not_found", f"未知 session：{session_id}", 404) from exc
+        return {"ok": True, "mode": "push_complete", "session": out, "report": out.get("report")}
+
     def verify_trajectory_collision(
         self,
         *,

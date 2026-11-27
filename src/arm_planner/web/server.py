@@ -26,8 +26,13 @@ from arm_planner.web.api_models import (
     ApiCatalogOut,
     CompareBody,
     CompareSelectBody,
+    ExecutionAnalyzeBody,
+    ExecutionExportBody,
     ExecutionPlayBody,
+    ExecutionSessionCompleteBody,
+    ExecutionSessionOpenBody,
     ExecutionStopBody,
+    ExecutionTelemetryBody,
     ExportBody,
     LoginBody,
     PathBody,
@@ -78,8 +83,8 @@ OPENAPI_TAGS = [
     {
         "name": "execution",
         "description": (
-            "执行适配器与跟踪监控：翻译预览、Mock 试运行 play、"
-            "SSE 监视、急停（真机 RTSI 接线另开）"
+            "执行适配器与跟踪：翻译/导出契约；拉模式 analyze；"
+            "推模式 session+telemetry；Mock play 仅演示（不连臂）"
         ),
     },
     {"name": "runtime", "description": "构型加载与运行时控制"},
@@ -100,13 +105,16 @@ API_DESCRIPTION = (
     "（或分别取 `trajectory_fk` / `timed_trajectory_fk`）\n"
     "6. （可选）`POST /api/plan/trajectory` 用新参数重生成；"
     "`POST /api/plan/compare` + `POST /api/plan/compare/select` 切换结果\n"
-    "7. （可选）`POST /api/execution/preview`：CS66 adapter 预览\n"
-    "8. （可选）`POST /api/execution/play`（默认 dry_run Mock）+"
-    "`GET /api/execution/stream` 跟踪监控；`POST /api/execution/stop` 急停\n\n"
+    "7. （可选）`POST /api/execution/preview` 或 `export`：命令契约\n"
+    "8. 跟踪（本服务不连臂；客户端读 30004 / 写 reverse）：\n"
+    "   - **拉（2）**：`POST /api/execution/export` → "
+    "`POST /api/execution/sessions/analyze`\n"
+    "   - **推（4）**：`POST /api/execution/sessions` → "
+    "`.../{id}/telemetry` → `GET .../{id}` → `.../{id}/complete`\n\n"
     "## 说明\n\n"
     "- 规划碰撞分辨率由 `collision_resolution` 控制；轨迹只在已规划关节折线上定时。\n"
     "- `PUT /api/scene?persist=false` 可跳过写盘。\n"
-    "- 执行：开环下发 + 实测对照；异常只 stop，不在线改轨迹；真机 RTSI 尚未接线。\n"
+    "- 真机控臂在客户端；本服务只导出名义并分析实测。Mock play 仅 UI 演示。\n"
 )
 
 
@@ -233,6 +241,12 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "execution": [
                     "GET /api/execution/adapters",
                     "POST /api/execution/preview",
+                    "POST /api/execution/export",
+                    "POST /api/execution/sessions/analyze",
+                    "POST /api/execution/sessions",
+                    "POST /api/execution/sessions/{id}/telemetry",
+                    "GET /api/execution/sessions/{id}",
+                    "POST /api/execution/sessions/{id}/complete",
                     "POST /api/execution/play",
                     "POST /api/execution/stop",
                     "GET /api/execution/status",
@@ -462,12 +476,108 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         )
 
     @app.post(
+        "/api/execution/export",
+        tags=["execution"],
+        summary="拉模式：导出执行契约",
+        description="给控臂客户端：commands + nominal。本服务不连臂。",
+    )
+    def execution_export(body: ExecutionExportBody) -> dict[str, Any]:
+        return get_service().export_execution_contract(
+            body.adapter_id,
+            servoj_time=body.servoj_time,
+            blend_radius=body.blend_radius,
+            waypoint_stride=body.waypoint_stride,
+            max_commands=body.max_commands,
+        )
+
+    @app.post(
+        "/api/execution/sessions/analyze",
+        tags=["execution"],
+        summary="拉模式：整包交卷分析",
+        description="客户端执行并记录后，提交 measured（可选带回 nominal）得到报告。",
+    )
+    def execution_sessions_analyze(body: ExecutionAnalyzeBody) -> dict[str, Any]:
+        return get_service().analyze_execution_session(
+            measured=body.measured,
+            nominal=body.nominal,
+            adapter_id=body.adapter_id,
+            thresholds={
+                "e_max_deg": body.e_max_deg,
+                "lag_max_s": body.lag_max_s,
+                "fault_debounce": body.fault_debounce,
+            },
+            stop_reason=body.stop_reason,
+            servoj_time=body.servoj_time,
+            blend_radius=body.blend_radius,
+            waypoint_stride=body.waypoint_stride,
+            meta=body.meta,
+        )
+
+    @app.post(
+        "/api/execution/sessions",
+        tags=["execution"],
+        summary="推模式①：开跟踪会话",
+        description=(
+            "绑定当前轨迹的 nominal（及可选 commands），返回 session_id。"
+            "随后调用 telemetry / complete。本服务不连臂。"
+        ),
+    )
+    def execution_sessions_open(body: ExecutionSessionOpenBody) -> dict[str, Any]:
+        return get_service().open_tracking_session(
+            body.adapter_id,
+            thresholds={
+                "e_max_deg": body.e_max_deg,
+                "lag_max_s": body.lag_max_s,
+                "fault_debounce": body.fault_debounce,
+            },
+            servoj_time=body.servoj_time,
+            blend_radius=body.blend_radius,
+            waypoint_stride=body.waypoint_stride,
+            include_commands=body.include_commands,
+        )
+
+    @app.post(
+        "/api/execution/sessions/{session_id}/telemetry",
+        tags=["execution"],
+        summary="推模式②：上行遥测",
+        description="批量追加实测帧（至少 t + q_rad[6]）。会话 done 后写入返回 409。",
+    )
+    def execution_sessions_telemetry(
+        session_id: str, body: ExecutionTelemetryBody
+    ) -> dict[str, Any]:
+        return get_service().push_tracking_telemetry(session_id, body.frames)
+
+    @app.get(
+        "/api/execution/sessions/{session_id}",
+        tags=["execution"],
+        summary="推模式③：会话快照",
+        description="返回 phase / n_nominal / n_measured / report（若已 complete）。",
+    )
+    def execution_sessions_get(session_id: str) -> dict[str, Any]:
+        return get_service().get_tracking_session(session_id)
+
+    @app.post(
+        "/api/execution/sessions/{session_id}/complete",
+        tags=["execution"],
+        summary="推模式④：结束并分析",
+        description="与拉模式共用 analyze_tracking，返回最终 report。急停执行仍在客户端。",
+    )
+    def execution_sessions_complete(
+        session_id: str, body: ExecutionSessionCompleteBody
+    ) -> dict[str, Any]:
+        return get_service().complete_tracking_session(
+            session_id,
+            stop_reason=body.stop_reason,
+            measured=body.measured,
+        )
+
+    @app.post(
         "/api/execution/play",
         tags=["execution"],
-        summary="开环试运行 + 跟踪监控",
+        summary="Mock 演示：开环试运行",
         description=(
-            "默认 dry_run=true：MockSink + MockFeedback，按命令流节拍推流并对照误差。"
-            "异常（滞后/超时/急停等）仅 stop。真机尚未接线。"
+            "仅 dry_run Mock（Sink+Feedback），用于 UI/协议演示。"
+            "真机请用拉 export+analyze 或推 sessions 四接口；dry_run=false → 501。"
         ),
     )
     def execution_play(body: ExecutionPlayBody) -> dict[str, Any]:

@@ -207,6 +207,72 @@ class ExecutionStopBody(BaseModel):
     reason: str = Field("USER_ABORT", description="停止原因码")
 
 
+class ExecutionExportBody(BaseModel):
+    adapter_id: str = Field("cs66_servoj")
+    servoj_time: Optional[float] = Field(None, gt=0)
+    blend_radius: Optional[float] = Field(None, ge=0)
+    waypoint_stride: Optional[int] = Field(None, ge=1)
+    max_commands: int = Field(20000, ge=8, le=50000)
+
+
+class TelemetryFrame(BaseModel):
+    t: Optional[float] = Field(None, description="客户端时间基准 (s)")
+    q_rad: Optional[list[float]] = None
+    qd_rad_s: Optional[list[float]] = None
+    cmd_i: Optional[int] = None
+    robot_mode: Optional[str] = None
+    protective_stop: Optional[bool] = None
+    estop: Optional[bool] = None
+    lag_s: Optional[float] = None
+    t_nom_followed: Optional[float] = None
+
+
+class ExecutionAnalyzeBody(BaseModel):
+    """拉模式：客户端交卷。"""
+
+    adapter_id: str = Field("cs66_servoj")
+    measured: list[dict[str, Any]] = Field(
+        ..., description="完整实测帧列表（至少含 t + q_rad）"
+    )
+    nominal: Optional[list[dict[str, Any]]] = Field(
+        None, description="可选；缺省则按当前轨迹+adapter 再导出名义"
+    )
+    stop_reason: Optional[str] = Field(None)
+    e_max_deg: Optional[float] = Field(3.0, gt=0)
+    lag_max_s: Optional[float] = Field(0.2, ge=0)
+    fault_debounce: Optional[int] = Field(3, ge=1)
+    servoj_time: Optional[float] = Field(None, gt=0)
+    blend_radius: Optional[float] = Field(None, ge=0)
+    waypoint_stride: Optional[int] = Field(None, ge=1)
+    meta: Optional[dict[str, Any]] = None
+
+
+class ExecutionSessionOpenBody(BaseModel):
+    """推模式：开会话。"""
+
+    adapter_id: str = Field("cs66_servoj")
+    include_commands: bool = Field(True)
+    e_max_deg: Optional[float] = Field(3.0, gt=0)
+    lag_max_s: Optional[float] = Field(0.2, ge=0)
+    fault_debounce: Optional[int] = Field(3, ge=1)
+    servoj_time: Optional[float] = Field(None, gt=0)
+    blend_radius: Optional[float] = Field(None, ge=0)
+    waypoint_stride: Optional[int] = Field(None, ge=1)
+
+
+class ExecutionTelemetryBody(BaseModel):
+    frames: list[dict[str, Any]] = Field(
+        ..., min_length=1, description="一批遥测快照"
+    )
+
+
+class ExecutionSessionCompleteBody(BaseModel):
+    stop_reason: Optional[str] = Field(None)
+    measured: Optional[list[dict[str, Any]]] = Field(
+        None, description="可选：complete 时再附带一批帧"
+    )
+
+
 class LoginBody(BaseModel):
     username: str
     password: str
