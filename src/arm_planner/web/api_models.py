@@ -178,6 +178,35 @@ class AdapterPreviewBody(BaseModel):
     )
 
 
+class ExecutionPlayBody(BaseModel):
+    adapter_id: str = Field(
+        "cs66_servoj",
+        description="执行适配器 id：cs66_servoj | cs66_trajectory",
+    )
+    dry_run: bool = Field(
+        True, description="true=Mock 试运行（默认）；false=真机（尚未接线）"
+    )
+    servoj_time: Optional[float] = Field(None, gt=0)
+    blend_radius: Optional[float] = Field(None, ge=0)
+    waypoint_stride: Optional[int] = Field(None, ge=1)
+    e_max_deg: Optional[float] = Field(3.0, gt=0, description="跟踪误差阈值 (°)")
+    lag_max_s: Optional[float] = Field(0.2, ge=0, description="滞后阈值 (s)")
+    fault_debounce: Optional[int] = Field(3, ge=1, description="连续超差 tick 数才故障")
+    tick_hz: Optional[float] = Field(50.0, gt=1, le=250)
+    # Mock knobs
+    mock_lag_s: Optional[float] = Field(
+        0.0, ge=0, description="Mock：人为反馈滞后 (s)，用于测 TRACKING_LAG"
+    )
+    mock_noise_rad: Optional[float] = Field(0.0, ge=0)
+    mock_inject_estop_at_s: Optional[float] = Field(None, ge=0)
+    mock_inject_protective_at_s: Optional[float] = Field(None, ge=0)
+    mock_drop_after_s: Optional[float] = Field(None, ge=0)
+
+
+class ExecutionStopBody(BaseModel):
+    reason: str = Field("USER_ABORT", description="停止原因码")
+
+
 class LoginBody(BaseModel):
     username: str
     password: str

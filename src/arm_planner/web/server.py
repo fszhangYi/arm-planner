@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from arm_planner import __version__
@@ -25,6 +26,8 @@ from arm_planner.web.api_models import (
     ApiCatalogOut,
     CompareBody,
     CompareSelectBody,
+    ExecutionPlayBody,
+    ExecutionStopBody,
     ExportBody,
     LoginBody,
     PathBody,
@@ -74,7 +77,10 @@ OPENAPI_TAGS = [
     },
     {
         "name": "execution",
-        "description": "执行适配器：把 TimedTrajectory 翻译成控制器命令流（预览；真机下发另开）",
+        "description": (
+            "执行适配器与跟踪监控：翻译预览、Mock 试运行 play、"
+            "SSE 监视、急停（真机 RTSI 接线另开）"
+        ),
     },
     {"name": "runtime", "description": "构型加载与运行时控制"},
 ]
@@ -94,12 +100,13 @@ API_DESCRIPTION = (
     "（或分别取 `trajectory_fk` / `timed_trajectory_fk`）\n"
     "6. （可选）`POST /api/plan/trajectory` 用新参数重生成；"
     "`POST /api/plan/compare` + `POST /api/plan/compare/select` 切换结果\n"
-    "7. （可选）`POST /api/execution/preview`：CS66 adapter 预览"
-    "（`cs66_servoj` 或 `cs66_trajectory`/`writeTrajectoryPoint`）\n\n"
+    "7. （可选）`POST /api/execution/preview`：CS66 adapter 预览\n"
+    "8. （可选）`POST /api/execution/play`（默认 dry_run Mock）+"
+    "`GET /api/execution/stream` 跟踪监控；`POST /api/execution/stop` 急停\n\n"
     "## 说明\n\n"
     "- 规划碰撞分辨率由 `collision_resolution` 控制；轨迹只在已规划关节折线上定时。\n"
     "- `PUT /api/scene?persist=false` 可跳过写盘。\n"
-    "- 执行适配器当前仅 **翻译预览**，不连真机。\n"
+    "- 执行：开环下发 + 实测对照；异常只 stop，不在线改轨迹；真机 RTSI 尚未接线。\n"
 )
 
 
@@ -226,6 +233,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "execution": [
                     "GET /api/execution/adapters",
                     "POST /api/execution/preview",
+                    "POST /api/execution/play",
+                    "POST /api/execution/stop",
+                    "GET /api/execution/status",
+                    "GET /api/execution/stream",
                 ],
                 "runtime": [
                     "/api/runtime/profiles",
@@ -448,6 +459,105 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             stream_max_rad_s=body.stream_max_rad_s,
             blend_radius=body.blend_radius,
             waypoint_stride=body.waypoint_stride,
+        )
+
+    @app.post(
+        "/api/execution/play",
+        tags=["execution"],
+        summary="开环试运行 + 跟踪监控",
+        description=(
+            "默认 dry_run=true：MockSink + MockFeedback，按命令流节拍推流并对照误差。"
+            "异常（滞后/超时/急停等）仅 stop。真机尚未接线。"
+        ),
+    )
+    def execution_play(body: ExecutionPlayBody) -> dict[str, Any]:
+        thresholds = {
+            "e_max_deg": body.e_max_deg,
+            "lag_max_s": body.lag_max_s,
+            "fault_debounce": body.fault_debounce,
+            "tick_hz": body.tick_hz,
+        }
+        mock = {
+            "lag_s": body.mock_lag_s or 0.0,
+            "noise_rad": body.mock_noise_rad or 0.0,
+            "inject_estop_at_s": body.mock_inject_estop_at_s,
+            "inject_protective_at_s": body.mock_inject_protective_at_s,
+            "drop_after_s": body.mock_drop_after_s,
+        }
+        return get_service().play_execution(
+            body.adapter_id,
+            dry_run=body.dry_run,
+            thresholds=thresholds,
+            mock=mock,
+            servoj_time=body.servoj_time,
+            blend_radius=body.blend_radius,
+            waypoint_stride=body.waypoint_stride,
+        )
+
+    @app.post(
+        "/api/execution/stop",
+        tags=["execution"],
+        summary="停止执行会话（急停）",
+    )
+    def execution_stop(body: ExecutionStopBody) -> dict[str, Any]:
+        return get_service().stop_execution(body.reason)
+
+    @app.get(
+        "/api/execution/status",
+        tags=["execution"],
+        summary="执行会话快照",
+    )
+    def execution_status() -> dict[str, Any]:
+        return get_service().execution_status()
+
+    @app.get(
+        "/api/execution/stream",
+        tags=["execution"],
+        summary="执行监视 SSE",
+        description="事件：status / tick / fault / done（text/event-stream）。",
+    )
+    def execution_stream() -> StreamingResponse:
+        from arm_planner.adapters.session import get_execution_session
+
+        session = get_execution_session()
+        q = session.subscribe()
+
+        def gen():
+            try:
+                idle = 0
+                while True:
+                    if q:
+                        ev = q.popleft()
+                        idle = 0
+                        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                        if ev.get("type") == "done":
+                            break
+                    else:
+                        idle += 1
+                        if idle > 600:  # ~60s with 0.1 sleep → keep-alive then end if idle forever
+                            # still send keepalive comments while running
+                            st = session.get_status()
+                            if not st.get("running") and st.get("phase") in {
+                                "idle",
+                                "done",
+                                "stopped",
+                            }:
+                                yield f"data: {json.dumps({'type': 'status', 'payload': st}, ensure_ascii=False)}\n\n"
+                                break
+                            yield ": keepalive\n\n"
+                            idle = 0
+                        time.sleep(0.1)
+            finally:
+                session.unsubscribe(q)
+
+        return StreamingResponse(
+            gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @app.post("/api/plan/cancel", tags=["plan"], summary="取消正在进行的规划")

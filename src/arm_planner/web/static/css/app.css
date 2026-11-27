@@ -839,6 +839,59 @@ a.btn {
   flex: 0 0 auto;
   align-self: flex-end;
 }
+.exec-monitor {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(8, 12, 20, 0.45);
+}
+.exec-monitor-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.exec-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.exec-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #3dd6c6, #f0b429);
+  transition: width 0.12s linear;
+}
+.exec-monitor.is-fault .exec-progress-bar {
+  background: #f87171;
+}
+.exec-monitor.is-ok .exec-progress-bar {
+  background: #34d399;
+}
+.exec-mon-report {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.exec-pill.fault {
+  background: rgba(248, 113, 113, 0.2);
+  color: #fecaca;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+.exec-pill.follow {
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+.exec-pill.lag {
+  background: rgba(240, 180, 41, 0.18);
+  color: #fcd34d;
+  border: 1px solid rgba(240, 180, 41, 0.45);
+}
 .panel.grow > .tab-pane#tab-exec {
   gap: 0;
 }

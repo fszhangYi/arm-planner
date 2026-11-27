@@ -2169,12 +2169,217 @@ document.getElementById("btnCompare").addEventListener("click", async function (
     setPlanning(false);
   }
 });
+let _execEs = null;
+
+function _setExecMonitorUi(running) {
+  const stopBtn = document.getElementById("btnExecStop");
+  const playBtn = document.getElementById("btnExecMockPlay");
+  if (stopBtn) stopBtn.disabled = !running;
+  if (playBtn) playBtn.disabled = !!running;
+}
+
+function _showExecMonitor(show) {
+  const mon = document.getElementById("execMonitor");
+  if (mon) mon.hidden = !show;
+}
+
+function _applyExecTick(tick) {
+  if (!tick) return;
+  const mon = document.getElementById("execMonitor");
+  const pill = document.getElementById("execMonPill");
+  const prog = document.getElementById("execMonProgress");
+  const err = document.getElementById("execMonErr");
+  const lag = document.getElementById("execMonLag");
+  const bar = document.getElementById("execMonBar");
+  if (mon) {
+    mon.classList.remove("is-fault", "is-ok");
+  }
+  if (pill) {
+    pill.className = "exec-pill " + (tick.behind_ok ? "follow" : "lag");
+    pill.textContent = tick.behind_ok ? "跟随" : "滞后";
+  }
+  if (prog) {
+    prog.textContent =
+      (tick.cmd_i || 0) +
+      "/" +
+      (tick.n_cmd || 0) +
+      " · t=" +
+      (tick.t_nom != null ? Number(tick.t_nom).toFixed(2) : "—") +
+      "s";
+  }
+  if (err) {
+    err.textContent =
+      "e_max " +
+      (tick.e_q_max_deg != null ? Number(tick.e_q_max_deg).toFixed(2) : "—") +
+      "°";
+  }
+  if (lag) {
+    lag.textContent =
+      "lag " + (tick.lag_s != null ? Number(tick.lag_s).toFixed(3) : "—") + "s";
+  }
+  if (bar) {
+    bar.style.width =
+      Math.max(0, Math.min(100, 100 * (tick.progress || 0))).toFixed(1) + "%";
+  }
+}
+
+function _applyExecDone(report) {
+  const mon = document.getElementById("execMonitor");
+  const pill = document.getElementById("execMonPill");
+  const rep = document.getElementById("execMonReport");
+  const ok = !!(report && report.ok);
+  if (mon) {
+    mon.classList.toggle("is-ok", ok);
+    mon.classList.toggle("is-fault", !ok);
+  }
+  if (pill) {
+    pill.className = "exec-pill " + (ok ? "follow" : "fault");
+    pill.textContent = ok ? "完成" : report && report.stop_reason ? report.stop_reason : "故障";
+  }
+  if (rep && report) {
+    rep.textContent =
+      "stop=" +
+      (report.stop_reason || "—") +
+      " · peak e_max=" +
+      (report.peak_e_q_max_deg != null ? report.peak_e_q_max_deg : "—") +
+      "° · over=" +
+      (report.over_tick_ratio != null
+        ? (100 * report.over_tick_ratio).toFixed(1) + "%"
+        : "—") +
+      " · elapsed=" +
+      (report.elapsed_s != null ? report.elapsed_s + "s" : "—");
+  }
+  if (report && report.last_tick) _applyExecTick(report.last_tick);
+  _setExecMonitorUi(false);
+}
+
+function _closeExecStream() {
+  if (_execEs) {
+    try {
+      _execEs.close();
+    } catch (e) {}
+    _execEs = null;
+  }
+}
+
+function _openExecStream() {
+  _closeExecStream();
+  const es = new EventSource("/api/execution/stream");
+  _execEs = es;
+  es.onmessage = function (ev) {
+    let msg = null;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch (e) {
+      return;
+    }
+    if (!msg || !msg.type) return;
+    if (msg.type === "tick") _applyExecTick(msg.payload);
+    else if (msg.type === "fault") {
+      const mon = document.getElementById("execMonitor");
+      const pill = document.getElementById("execMonPill");
+      if (mon) mon.classList.add("is-fault");
+      if (pill) {
+        pill.className = "exec-pill fault";
+        pill.textContent = (msg.payload && msg.payload.code) || "FAULT";
+      }
+    } else if (msg.type === "done") {
+      _applyExecDone(msg.payload || {});
+      _closeExecStream();
+      const st = document.getElementById("status");
+      if (st && msg.payload) {
+        st.textContent =
+          "监视结束 · " +
+          (msg.payload.stop_reason || "") +
+          (msg.payload.ok ? " · ok" : " · fault");
+      }
+    } else if (msg.type === "status" && msg.payload && msg.payload.tick) {
+      _applyExecTick(msg.payload.tick);
+    }
+  };
+  es.onerror = function () {
+    /* browser will retry; close if session already done */
+  };
+}
+
+async function startExecMockPlay() {
+  const st = document.getElementById("status");
+  const adapterId =
+    (document.getElementById("execAdapterId") || {}).value || "cs66_servoj";
+  const body = {
+    adapter_id: adapterId,
+    dry_run: true,
+    e_max_deg: 3,
+    lag_max_s: 0.2,
+    fault_debounce: 3,
+    tick_hz: 50,
+    mock_lag_s: 0,
+  };
+  if (adapterId === "cs66_trajectory") {
+    body.blend_radius = Number(
+      (document.getElementById("execBlendRadius") || {}).value || 0.05
+    );
+    body.waypoint_stride = Number(
+      (document.getElementById("execWaypointStride") || {}).value || 1
+    );
+  } else {
+    body.servoj_time = Number(
+      (document.getElementById("execServojTime") || {}).value || 0.008
+    );
+  }
+  _showExecMonitor(true);
+  const rep = document.getElementById("execMonReport");
+  if (rep) rep.textContent = "启动 Mock 试运行…";
+  _setExecMonitorUi(true);
+  if (st) st.textContent = "Mock 试运行启动中…";
+  try {
+    _openExecStream();
+    const out = await api("/api/execution/play", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (st) {
+      st.textContent =
+        "Mock 试运行中 · " +
+        ((out.status && out.status.session_id) || "") +
+        "（开环 + 监视）";
+    }
+    const execTab = document.querySelector('.tab[data-tab="exec"]');
+    if (execTab) execTab.click();
+  } catch (e) {
+    _setExecMonitorUi(false);
+    _closeExecStream();
+    if (st) st.textContent = e.message || String(e);
+    if (rep) rep.textContent = e.message || String(e);
+    throw e;
+  }
+}
+
+async function stopExecSession() {
+  const st = document.getElementById("status");
+  try {
+    await api("/api/execution/stop", {
+      method: "POST",
+      body: JSON.stringify({ reason: "USER_ABORT" }),
+    });
+    if (st) st.textContent = "已急停";
+  } catch (e) {
+    if (st) st.textContent = e.message || String(e);
+  }
+}
+
 document.getElementById("btnVerifyTraj").addEventListener("click", verifyTrajectoryManual);
 document.getElementById("btnAdapterPreview").addEventListener("click", function () {
   previewAdapterTranslation({ silent: false });
 });
 document.getElementById("btnExecRefresh").addEventListener("click", function () {
   previewAdapterTranslation({ silent: true });
+});
+document.getElementById("btnExecMockPlay").addEventListener("click", function () {
+  startExecMockPlay().catch(function () {});
+});
+document.getElementById("btnExecStop").addEventListener("click", function () {
+  stopExecSession();
 });
 (function () {
   const sel = document.getElementById("execAdapterId");

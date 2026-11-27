@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>arm-planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261127a" />
+  <link rel="stylesheet" href="/css/app.css?v=20261127b" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -313,10 +313,10 @@
             <img class="icon" src="/icons/export.png" alt="" />导出
           </button>
           <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
-            复核碰撞
+            <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
           </button>
           <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成 CS66 writeServoj 命令流（不连真机）">
-            Adapter 预览
+            <img class="icon" src="/icons/adapter.png" alt="" />Adapter 预览
           </button>
         </div>
         <p id="status" class="muted"></p>
@@ -332,14 +332,14 @@
             <img class="icon icon-sm" src="/icons/path.png" alt="" />路径
           </button>
           <button class="tab is-disabled" data-tab="traj" disabled title="尚无时间轨迹">
-            <img class="icon icon-sm" src="/icons/path.png" alt="" />轨迹
+            <img class="icon icon-sm" src="/icons/traj.png" alt="" />轨迹
             <span id="trajCollisionBadge" class="tab-badge" hidden></span>
           </button>
           <button class="tab active" data-tab="viz">
             <img class="icon icon-sm" src="/icons/viz.png" alt="" />三维
           </button>
           <button class="tab is-disabled" data-tab="exec" disabled title="尚无时间轨迹">
-            <img class="icon icon-sm" src="/icons/run.png" alt="" />下发
+            <img class="icon icon-sm" src="/icons/exec.png" alt="" />下发
           </button>
         </div>
         <div id="tab-metrics" class="tab-pane">
@@ -385,7 +385,25 @@
               <span class="exec-field-label">max_cmd</span>
               <input id="execMaxCmd" type="number" min="8" max="500" step="1" value="80" />
             </label>
-            <button id="btnExecRefresh" class="btn compact exec-toolbar-btn" type="button">刷新翻译</button>
+            <button id="btnExecRefresh" class="btn compact exec-toolbar-btn" type="button">
+              <img class="icon" src="/icons/refresh.png" alt="" />刷新翻译
+            </button>
+            <button id="btnExecMockPlay" class="btn compact primary exec-toolbar-btn" type="button" title="Mock 开环试运行 + 跟踪监视">
+              <img class="icon" src="/icons/monitor.png" alt="" />试运行
+            </button>
+            <button id="btnExecStop" class="btn compact danger exec-toolbar-btn" type="button" disabled title="急停 / 停止会话">
+              <img class="icon" src="/icons/stop.png" alt="" />急停
+            </button>
+          </div>
+          <div id="execMonitor" class="exec-monitor" hidden>
+            <div class="exec-monitor-row">
+              <span id="execMonPill" class="exec-pill origin">idle</span>
+              <span id="execMonProgress" class="muted">—</span>
+              <span id="execMonErr" class="mono">e_max —</span>
+              <span id="execMonLag" class="mono">lag —</span>
+            </div>
+            <div class="exec-progress"><div id="execMonBar" class="exec-progress-bar"></div></div>
+            <div id="execMonReport" class="muted exec-mon-report"></div>
           </div>
           <div id="execSummary" class="metrics-view exec-summary">
             <div class="metrics-empty muted">尚无 Adapter 翻译 · 规划出轨迹后点「Adapter 预览」</div>
@@ -411,7 +429,9 @@
                 <input id="playSpeed" type="range" min="0.25" max="4" step="0.25" value="1" />
                 <span id="playSpeedLabel" class="mono">1.00×</span>
               </label>
-              <button id="btnPause" class="btn compact" type="button">暂停</button>
+              <button id="btnPause" class="btn compact" type="button">
+                <img class="icon" src="/icons/pause.png" alt="" />暂停
+              </button>
               <label class="inline">
                 <span class="inline-label">播放源</span>
                 <select id="playSource" title="轨迹=真实时间运动；路径=按路点步进">
@@ -527,8 +547,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261127a"></script>
-  <script src="/js/viz3d.js?v=20261127a"></script>
-  <script src="/js/app.js?v=20261127a"></script>
+  <script src="/js/api.js?v=20261127b"></script>
+  <script src="/js/viz3d.js?v=20261127b"></script>
+  <script src="/js/app.js?v=20261127b"></script>
 </body>
 </html>

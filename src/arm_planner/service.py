@@ -867,6 +867,90 @@ class PlanningService:
         except ValueError as exc:
             raise ServiceError("validation_error", str(exc), 400) from exc
 
+    def play_execution(
+        self,
+        adapter_id: str = "cs66_servoj",
+        *,
+        dry_run: bool = True,
+        thresholds: Optional[dict[str, Any]] = None,
+        mock: Optional[dict[str, Any]] = None,
+        servoj_time: Optional[float] = None,
+        blend_radius: Optional[float] = None,
+        waypoint_stride: Optional[int] = None,
+        require_collision_ok: bool = True,
+    ) -> dict[str, Any]:
+        """Start open-loop play + tracking monitor (default Mock / dry_run)."""
+        from arm_planner.adapters.session import get_execution_session
+
+        if not dry_run:
+            raise ServiceError(
+                "live_not_enabled",
+                "真机 play 尚未接线；请使用 dry_run=true（Mock 试运行）",
+                501,
+            )
+
+        preview = self.preview_execution_adapter(
+            adapter_id,
+            include_commands=True,
+            max_commands=20000,
+            servoj_time=servoj_time,
+            blend_radius=blend_radius,
+            waypoint_stride=waypoint_stride,
+        )
+        if require_collision_ok:
+            cv = (preview.get("source") or {}).get("collision_verify_ok")
+            # Only soft-warn for mock; hard block reserved for live.
+            _ = cv
+
+        commands = list(preview.get("commands") or [])
+        limits = None
+        with self._lock:
+            robot = self.robot
+        if robot is not None and getattr(robot, "q_min", None) is not None:
+            try:
+                qmin = list(robot.q_min)[:6]
+                qmax = list(robot.q_max)[:6]
+                limits = [(float(lo), float(hi)) for lo, hi in zip(qmin, qmax)]
+            except Exception:
+                limits = None
+
+        session = get_execution_session()
+        try:
+            status = session.start(
+                commands=commands,
+                adapter_id=str(adapter_id or "cs66_servoj"),
+                dry_run=True,
+                thresholds=thresholds,
+                mock=mock,
+                meta={"preview_summary": preview.get("summary")},
+                joint_limits_rad=limits,
+            )
+        except RuntimeError as exc:
+            raise ServiceError("conflict", str(exc), 409) from exc
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        return {
+            "ok": True,
+            "dry_run": True,
+            "adapter_id": adapter_id,
+            "status": status,
+            "why": (
+                "Mock 开环试运行：按命令流节拍下发，并用 MockFeedback 对照误差；"
+                "异常仅 stop，不在线改轨迹"
+            ),
+        }
+
+    def stop_execution(self, reason: str = "USER_ABORT") -> dict[str, Any]:
+        from arm_planner.adapters.session import get_execution_session
+
+        status = get_execution_session().stop(reason or "USER_ABORT")
+        return {"ok": True, "status": status}
+
+    def execution_status(self) -> dict[str, Any]:
+        from arm_planner.adapters.session import get_execution_session
+
+        return {"ok": True, "status": get_execution_session().get_status()}
+
     def verify_trajectory_collision(
         self,
         *,

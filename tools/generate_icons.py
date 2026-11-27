@@ -301,6 +301,162 @@ def icon_health_warn(size: int = 64) -> cairo.ImageSurface:
     return surf
 
 
+def icon_traj(size: int = 64) -> cairo.ImageSurface:
+    """Timed trajectory: path + clock tick marks."""
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    pts = [(14, 42), (24, 28), (36, 34), (48, 18)]
+    ctx.move_to(pts[0][0] * s, pts[0][1] * s)
+    for x, y in pts[1:]:
+        ctx.line_to(x * s, y * s)
+    _stroke(ctx, ACCENT, 2.4 * s)
+    for i, (x, y) in enumerate(pts):
+        ctx.arc(x * s, y * s, 2.2 * s, 0, 6.283)
+        _fill(ctx, SPARK if i == len(pts) - 1 else TEXT)
+    # small clock at corner
+    ctx.arc(48 * s, 46 * s, 8 * s, 0, 6.283)
+    ctx.set_source_rgba(*PANEL, 0.9)
+    ctx.fill_preserve()
+    _stroke(ctx, MUTED, 1.6 * s)
+    ctx.move_to(48 * s, 46 * s)
+    ctx.line_to(48 * s, 41 * s)
+    ctx.move_to(48 * s, 46 * s)
+    ctx.line_to(52 * s, 48 * s)
+    _stroke(ctx, SPARK, 1.8 * s)
+    return surf
+
+
+def icon_exec(size: int = 64) -> cairo.ImageSurface:
+    """Send / execute to controller: arrow into socket."""
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    # socket box
+    ctx.rectangle(36 * s, 18 * s, 14 * s, 28 * s)
+    ctx.set_source_rgba(*MUTED, 0.25)
+    ctx.fill_preserve()
+    _stroke(ctx, MUTED, 1.8 * s)
+    ctx.move_to(40 * s, 26 * s)
+    ctx.line_to(46 * s, 26 * s)
+    ctx.move_to(40 * s, 32 * s)
+    ctx.line_to(46 * s, 32 * s)
+    ctx.move_to(40 * s, 38 * s)
+    ctx.line_to(46 * s, 38 * s)
+    _stroke(ctx, ACCENT, 1.8 * s)
+    # arrow
+    ctx.move_to(14 * s, 32 * s)
+    ctx.line_to(34 * s, 32 * s)
+    ctx.move_to(26 * s, 24 * s)
+    ctx.line_to(34 * s, 32 * s)
+    ctx.line_to(26 * s, 40 * s)
+    _stroke(ctx, SPARK, 2.4 * s)
+    return surf
+
+
+def icon_verify(size: int = 64) -> cairo.ImageSurface:
+    """Collision verify: shield + check."""
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    ctx.move_to(32 * s, 12 * s)
+    ctx.line_to(48 * s, 18 * s)
+    ctx.line_to(48 * s, 34 * s)
+    ctx.curve_to(48 * s, 44 * s, 38 * s, 50 * s, 32 * s, 52 * s)
+    ctx.curve_to(26 * s, 50 * s, 16 * s, 44 * s, 16 * s, 34 * s)
+    ctx.line_to(16 * s, 18 * s)
+    ctx.close_path()
+    ctx.set_source_rgba(*ACCENT, 0.18)
+    ctx.fill_preserve()
+    _stroke(ctx, ACCENT, 2.2 * s)
+    ctx.move_to(24 * s, 33 * s)
+    ctx.line_to(30 * s, 39 * s)
+    ctx.line_to(42 * s, 25 * s)
+    _stroke(ctx, OK, 2.6 * s)
+    return surf
+
+
+def icon_adapter(size: int = 64) -> cairo.ImageSurface:
+    """Adapter translate: two chips with transform arrow."""
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    ctx.rectangle(12 * s, 20 * s, 16 * s, 24 * s)
+    ctx.set_source_rgba(*ACCENT, 0.2)
+    ctx.fill_preserve()
+    _stroke(ctx, ACCENT, 1.8 * s)
+    ctx.rectangle(36 * s, 20 * s, 16 * s, 24 * s)
+    ctx.set_source_rgba(*SPARK, 0.2)
+    ctx.fill_preserve()
+    _stroke(ctx, SPARK, 1.8 * s)
+    ctx.move_to(28 * s, 32 * s)
+    ctx.line_to(36 * s, 32 * s)
+    ctx.move_to(32 * s, 26 * s)
+    ctx.line_to(36 * s, 32 * s)
+    ctx.line_to(32 * s, 38 * s)
+    _stroke(ctx, TEXT, 2.0 * s)
+    return surf
+
+
+def icon_refresh(size: int = 64) -> cairo.ImageSurface:
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    ctx.arc(32 * s, 32 * s, 14 * s, 0.4, 5.2)
+    _stroke(ctx, ACCENT, 2.4 * s)
+    ctx.move_to(42 * s, 14 * s)
+    ctx.line_to(48 * s, 22 * s)
+    ctx.line_to(38 * s, 24 * s)
+    ctx.close_path()
+    ctx.set_source_rgba(*ACCENT, 0.95)
+    ctx.fill_preserve()
+    _stroke(ctx, TEXT, 1.0 * s)
+    return surf
+
+
+def icon_stop(size: int = 64) -> cairo.ImageSurface:
+    """E-stop / halt: filled stop square in danger ring."""
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    ctx.arc(32 * s, 32 * s, 18 * s, 0, 6.283)
+    ctx.set_source_rgba(*DANGER, 0.18)
+    ctx.fill_preserve()
+    _stroke(ctx, DANGER, 2.4 * s)
+    ctx.rectangle(22 * s, 22 * s, 20 * s, 20 * s)
+    ctx.set_source_rgba(*DANGER, 0.95)
+    ctx.fill_preserve()
+    _stroke(ctx, TEXT, 1.2 * s)
+    return surf
+
+
+def icon_pause(size: int = 64) -> cairo.ImageSurface:
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    ctx.rectangle(20 * s, 16 * s, 8 * s, 32 * s)
+    ctx.set_source_rgba(*MUTED, 0.95)
+    ctx.fill_preserve()
+    _stroke(ctx, TEXT, 1.0 * s)
+    ctx.rectangle(36 * s, 16 * s, 8 * s, 32 * s)
+    ctx.set_source_rgba(*MUTED, 0.95)
+    ctx.fill_preserve()
+    _stroke(ctx, TEXT, 1.0 * s)
+    return surf
+
+
+def icon_monitor(size: int = 64) -> cairo.ImageSurface:
+    """Tracking monitor: waveform in scope."""
+    surf, ctx = _surface(size)
+    s = size / 64.0
+    ctx.rectangle(12 * s, 16 * s, 40 * s, 32 * s)
+    ctx.set_source_rgba(*PANEL, 0.9)
+    ctx.fill_preserve()
+    _stroke(ctx, MUTED, 1.8 * s)
+    ctx.move_to(16 * s, 36 * s)
+    ctx.line_to(24 * s, 28 * s)
+    ctx.line_to(30 * s, 34 * s)
+    ctx.line_to(38 * s, 22 * s)
+    ctx.line_to(48 * s, 26 * s)
+    _stroke(ctx, ACCENT, 2.2 * s)
+    ctx.arc(38 * s, 22 * s, 2.4 * s, 0, 6.283)
+    _fill(ctx, SPARK)
+    return surf
+
+
 ICONS = {
     "brand": (icon_brand, 128),
     "favicon": (icon_brand, 64),
@@ -313,7 +469,15 @@ ICONS = {
     "export": (icon_export, 64),
     "metrics": (icon_metrics, 64),
     "path": (icon_path, 64),
+    "traj": (icon_traj, 64),
     "viz": (icon_viz, 64),
+    "exec": (icon_exec, 64),
+    "verify": (icon_verify, 64),
+    "adapter": (icon_adapter, 64),
+    "refresh": (icon_refresh, 64),
+    "stop": (icon_stop, 64),
+    "pause": (icon_pause, 64),
+    "monitor": (icon_monitor, 64),
     "load": (icon_load, 64),
     "exit": (icon_exit, 64),
     "login": (icon_login, 64),
