@@ -1,4 +1,4 @@
-/* global THREE, URDFLoader */
+/* global THREE, URDFLoader, STLLoader */
 /** Workspace viewer: CS66 URDF mesh + playback + obstacle draw/visibility. */
 (function (global) {
   "use strict";
@@ -17,6 +17,10 @@
   let poseGroup;
   let draftGroup;
   let toolGroup;
+  let toolMeshRoot = null; // flange-attached STL parts when tool use_mesh
+  let toolMeshKey = "";
+  let toolGeomCache = {}; // url -> THREE.BufferGeometry
+  let toolMeshLoadToken = 0;
   let urdfRobot = null;
   let hostEl = null;
   let frames = [];
@@ -522,56 +526,195 @@
     return obj && obj.userData ? obj.userData.obstacleId : null;
   }
 
-  function toolMaterial() {
+  function toolMaterial(mode) {
+    const meshMode = mode === "mesh";
     return new THREE.MeshStandardMaterial({
-      color: 0xe879f9,
+      color: meshMode ? 0x38bdf8 : 0xe879f9,
       transparent: true,
-      opacity: 0.48,
+      opacity: meshMode ? 0.55 : 0.48,
       depthWrite: false,
-      metalness: 0.08,
-      roughness: 0.45,
+      metalness: 0.12,
+      roughness: 0.4,
       side: THREE.DoubleSide,
     });
   }
 
-  function addToolEdges(mesh) {
+  function addToolEdges(mesh, mode) {
     if (!mesh || !mesh.geometry) return;
     const edges = new THREE.LineSegments(
       new THREE.EdgesGeometry(mesh.geometry, 25),
-      new THREE.LineBasicMaterial({ color: 0xf5d0fe, transparent: true, opacity: 0.9 })
+      new THREE.LineBasicMaterial({
+        color: mode === "mesh" ? 0x7dd3fc : 0xf5d0fe,
+        transparent: true,
+        opacity: 0.85,
+      })
     );
     mesh.add(edges);
   }
 
+  function robotPoseMatrix(xyz, R) {
+    const Mrt = new THREE.Matrix4().set(
+      1, 0, 0, 0,
+      0, 0, 1, 0,
+      0, -1, 0, 0,
+      0, 0, 0, 1
+    );
+    const Rm = new THREE.Matrix4().set(
+      R[0][0], R[0][1], R[0][2], 0,
+      R[1][0], R[1][1], R[1][2], 0,
+      R[2][0], R[2][1], R[2][2], 0,
+      0, 0, 0, 1
+    );
+    const Tm = new THREE.Matrix4().makeTranslation(xyz[0], xyz[1], xyz[2]);
+    return new THREE.Matrix4().copy(Mrt).multiply(Tm).multiply(Rm);
+  }
+
+  function clearToolMeshes() {
+    if (toolMeshRoot && toolGroup) {
+      toolGroup.remove(toolMeshRoot);
+      disposeObject(toolMeshRoot);
+    }
+    toolMeshRoot = null;
+    toolMeshKey = "";
+  }
+
+  function ensureToolStlGeoms(meshList, onReady) {
+    const LoaderCtor =
+      typeof STLLoader !== "undefined"
+        ? STLLoader
+        : THREE.STLLoader
+          ? THREE.STLLoader
+          : null;
+    if (!LoaderCtor) {
+      onReady(new Error("STLLoader unavailable"));
+      return;
+    }
+    const urls = (meshList || [])
+      .map(function (m) {
+        return m && m.url ? String(m.url) : "";
+      })
+      .filter(Boolean);
+    if (!urls.length) {
+      onReady(new Error("no tool mesh urls"));
+      return;
+    }
+    const pending = [];
+    urls.forEach(function (url) {
+      if (toolGeomCache[url]) return;
+      pending.push(url);
+    });
+    if (!pending.length) {
+      onReady(null);
+      return;
+    }
+    const loader = new LoaderCtor();
+    let left = pending.length;
+    let failed = 0;
+    pending.forEach(function (url) {
+      loader.load(
+        url,
+        function (geom) {
+          geom.computeVertexNormals();
+          toolGeomCache[url] = geom;
+          left -= 1;
+          if (left <= 0) onReady(failed ? new Error("partial tool mesh load") : null);
+        },
+        undefined,
+        function () {
+          failed += 1;
+          left -= 1;
+          if (left <= 0) onReady(new Error("tool mesh load failed"));
+        }
+      );
+    });
+  }
+
+  function buildToolMeshRoot(meshList) {
+    const rootMesh = new THREE.Group();
+    rootMesh.name = "toolMeshRoot";
+    const mat = toolMaterial("mesh");
+    (meshList || []).forEach(function (item) {
+      const url = item && item.url ? String(item.url) : "";
+      const geom = toolGeomCache[url];
+      if (!geom) return;
+      const mesh = new THREE.Mesh(geom, mat.clone());
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      addToolEdges(mesh, "mesh");
+      rootMesh.add(mesh);
+    });
+    return rootMesh;
+  }
+
+  function placeToolMeshRoot(xyz, R) {
+    if (!toolMeshRoot || !xyz || !R) return;
+    toolMeshRoot.matrixAutoUpdate = false;
+    toolMeshRoot.matrix.copy(robotPoseMatrix(xyz, R));
+    toolMeshRoot.updateMatrixWorld(true);
+  }
+
+  function drawToolMeshes(viz) {
+    if (!toolGroup || !viz || !viz.meshes || !viz.meshes.length) return false;
+    clearGroup(toolGroup);
+    const key = (viz.meshes || [])
+      .map(function (m) {
+        return m.url || m.file || "";
+      })
+      .join("|");
+    if (toolMeshRoot && toolMeshKey === key) {
+      toolGroup.add(toolMeshRoot);
+      placeToolMeshRoot(viz.xyz, viz.R);
+      return true;
+    }
+    const token = ++toolMeshLoadToken;
+    ensureToolStlGeoms(viz.meshes, function (err) {
+      if (token !== toolMeshLoadToken) return;
+      clearToolMeshes();
+      if (err && !(viz.meshes || []).some(function (m) {
+        return !!toolGeomCache[m.url];
+      })) {
+        // Absolute failure → keep empty; caller may fall back next frame via OBB.
+        return;
+      }
+      toolMeshRoot = buildToolMeshRoot(viz.meshes);
+      toolMeshKey = key;
+      if (!toolMeshRoot.children.length) return;
+      clearGroup(toolGroup);
+      toolGroup.add(toolMeshRoot);
+      placeToolMeshRoot(viz.xyz, viz.R);
+    });
+    // While loading, show nothing (avoid cyan AABB flash). Reuse cached group if same key mid-load.
+    if (toolMeshRoot && toolMeshKey === key) {
+      toolGroup.add(toolMeshRoot);
+      placeToolMeshRoot(viz.xyz, viz.R);
+    }
+    return true;
+  }
+
   function drawToolViz(viz, spheresFallback) {
     if (!toolGroup) return;
+    if (!viz || !viz.enabled) {
+      clearGroup(toolGroup);
+      clearToolMeshes();
+      return;
+    }
+    if (viz.shape === "meshes" && viz.mode === "mesh" && viz.meshes && viz.meshes.length) {
+      drawToolMeshes(viz);
+      return;
+    }
+    clearToolMeshes();
     clearGroup(toolGroup);
-    const mat = toolMaterial();
-    // Oriented box matching tool collision envelope (covers fingertips).
+    const mode = "obb";
+    const mat = toolMaterial(mode);
+    // OBB envelope proxy (use_mesh off).
     if (viz && viz.shape === "box" && viz.xyz && viz.size && viz.R) {
       const sx = Math.max(Number(viz.size[0]) || 0.05, 0.01);
       const sy = Math.max(Number(viz.size[1]) || 0.05, 0.01);
       const sz = Math.max(Number(viz.size[2]) || 0.05, 0.01);
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
-      const R = viz.R;
-      const xyz = viz.xyz;
-      // p_three = M_robot_to_three * (center + R * p_local)
-      const Mrt = new THREE.Matrix4().set(
-        1, 0, 0, 0,
-        0, 0, 1, 0,
-        0, -1, 0, 0,
-        0, 0, 0, 1
-      );
-      const Rm = new THREE.Matrix4().set(
-        R[0][0], R[0][1], R[0][2], 0,
-        R[1][0], R[1][1], R[1][2], 0,
-        R[2][0], R[2][1], R[2][2], 0,
-        0, 0, 0, 1
-      );
-      const Tm = new THREE.Matrix4().makeTranslation(xyz[0], xyz[1], xyz[2]);
       mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(Mrt).multiply(Tm).multiply(Rm);
-      addToolEdges(mesh);
+      mesh.matrix.copy(robotPoseMatrix(viz.xyz, viz.R));
+      addToolEdges(mesh, mode);
       toolGroup.add(mesh);
       return;
     }
@@ -581,7 +724,7 @@
       const mesh = cylinderBetween(a, b, Math.max(viz.radius || 0.04, 0.008), 0xe879f9);
       if (mesh) {
         mesh.material = mat;
-        addToolEdges(mesh);
+        addToolEdges(mesh, mode);
         toolGroup.add(mesh);
       }
       return;
@@ -596,7 +739,7 @@
       const mesh = cylinderBetween(a, b, Math.max((s0.radius || 0.04) * 0.45, 0.008), 0xe879f9);
       if (mesh) {
         mesh.material = mat;
-        addToolEdges(mesh);
+        addToolEdges(mesh, mode);
         toolGroup.add(mesh);
       }
     }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>arm-planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261126g" />
+  <link rel="stylesheet" href="/css/app.css?v=20261127a" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -66,7 +66,12 @@
             <label>名称
               <input id="toolName" class="mono" value="tool" />
             </label>
-            <label>类型
+            <label class="obs-modal-check">
+              <input id="toolUseMesh" type="checkbox" />
+              使用工具 mesh（EFG-C65 STL；不勾选则 OBB 包络）
+            </label>
+            <p id="toolMeshStatus" class="muted tool-hint" hidden></p>
+            <label>包络类型（mesh 关闭时）
               <select id="toolType">
                 <option value="sphere">sphere</option>
                 <option value="aabb">aabb</option>
@@ -310,6 +315,9 @@
           <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
             复核碰撞
           </button>
+          <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成 CS66 writeServoj 命令流（不连真机）">
+            Adapter 预览
+          </button>
         </div>
         <p id="status" class="muted"></p>
       </section>
@@ -330,6 +338,9 @@
           <button class="tab active" data-tab="viz">
             <img class="icon icon-sm" src="/icons/viz.png" alt="" />三维
           </button>
+          <button class="tab is-disabled" data-tab="exec" disabled title="尚无时间轨迹">
+            <img class="icon icon-sm" src="/icons/run.png" alt="" />下发
+          </button>
         </div>
         <div id="tab-metrics" class="tab-pane">
           <div id="metricsView" class="metrics-view">
@@ -348,6 +359,41 @@
             <div class="metrics-empty muted">尚无时间轨迹</div>
           </div>
           <pre id="trajBox" class="mono"></pre>
+        </div>
+        <div id="tab-exec" class="tab-pane">
+          <div class="exec-toolbar">
+            <label class="exec-field">
+              <span class="exec-field-label">adapter</span>
+              <select id="execAdapterId" title="执行适配器">
+                <option value="cs66_servoj" selected>cs66_servoj · writeServoj</option>
+                <option value="cs66_trajectory">cs66_trajectory · writeTrajectoryPoint</option>
+              </select>
+            </label>
+            <label class="exec-field" id="execFieldServojTime">
+              <span class="exec-field-label">servoj_time</span>
+              <input id="execServojTime" type="number" min="0.004" max="0.05" step="0.001" value="0.008" />
+            </label>
+            <label class="exec-field" id="execFieldBlend" hidden>
+              <span class="exec-field-label">blend_radius</span>
+              <input id="execBlendRadius" type="number" min="0" max="0.5" step="0.01" value="0.05" />
+            </label>
+            <label class="exec-field" id="execFieldStride" hidden>
+              <span class="exec-field-label">waypoint_stride</span>
+              <input id="execWaypointStride" type="number" min="1" max="50" step="1" value="1" />
+            </label>
+            <label class="exec-field">
+              <span class="exec-field-label">max_cmd</span>
+              <input id="execMaxCmd" type="number" min="8" max="500" step="1" value="80" />
+            </label>
+            <button id="btnExecRefresh" class="btn compact exec-toolbar-btn" type="button">刷新翻译</button>
+          </div>
+          <div id="execSummary" class="metrics-view exec-summary">
+            <div class="metrics-empty muted">尚无 Adapter 翻译 · 规划出轨迹后点「Adapter 预览」</div>
+          </div>
+          <details class="adv exec-raw">
+            <summary>原始 JSON</summary>
+            <pre id="execBox" class="mono exec-box">尚无结果</pre>
+          </details>
         </div>
         <div id="tab-viz" class="tab-pane active">
           <div id="vizCollisionPanel" class="viz-collision-panel" hidden>
@@ -406,7 +452,7 @@
               <span><i class="lg goal diamond"></i>终点</span>
               <span><i class="lg path-line"></i>路径</span>
               <span><i class="lg traj-line"></i>轨迹</span>
-              <span><i class="lg tool"></i>工具</span>
+              <span><i class="lg tool"></i>工具(mesh/OBB)</span>
             </div>
           </div>
           <p id="vizHint" class="muted viz-hint">青虚线=规划路径 · 琥珀线=时间轨迹 · 播放默认跟轨迹</p>
@@ -481,8 +527,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261126g"></script>
-  <script src="/js/viz3d.js?v=20261126g"></script>
-  <script src="/js/app.js?v=20261126g"></script>
+  <script src="/js/api.js?v=20261127a"></script>
+  <script src="/js/viz3d.js?v=20261127a"></script>
+  <script src="/js/app.js?v=20261127a"></script>
 </body>
 </html>

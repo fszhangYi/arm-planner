@@ -63,6 +63,8 @@ class DHRobot:
     tool: ToolCollision = field(default_factory=ToolCollision)
     # Optional URDF-derived collision meshes (link-frame AABBs from real STL).
     collision_pack: Any = None
+    # Optional EOAT / gripper meshes in flange frame (closed pose).
+    tool_mesh_pack: Any = None
     mesh_unit: str = "m"
     urdf_path: str | None = None
 
@@ -85,7 +87,7 @@ class DHRobot:
             source="dh" if self.convention == "standard" else "dh",
             has_collision_geometry=self.has_collision_geometry,
             warnings=list(self.warnings),
-            tool=self.tool.to_dict(),
+            tool=self.tool_dict(),
         )
 
     def attach_urdf_collision(
@@ -183,20 +185,65 @@ class DHRobot:
 
     def set_tool(self, data: dict[str, Any] | None) -> ToolCollision:
         self.tool = tool_from_dict(data)
+        self.refresh_tool_meshes()
         return self.tool
 
+    def refresh_tool_meshes(self) -> None:
+        """Load / clear flange-frame tool STLs according to tool.use_mesh."""
+        self.tool_mesh_pack = None
+        if not self.tool.enabled or not self.tool.use_mesh:
+            return
+        from arm_planner.robot.tool_mesh import load_tool_mesh_pack
+
+        pack = load_tool_mesh_pack(
+            name=self.tool.name,
+            mesh_paths=self.tool.mesh_paths,
+            mesh_unit=self.tool.mesh_unit or self.mesh_unit or "m",
+        )
+        self.tool_mesh_pack = pack
+        for w in pack.warnings:
+            tag = f"tool_mesh: {w}"
+            if tag not in self.warnings:
+                self.warnings.append(tag)
+
+    def tool_dict(self) -> dict[str, Any]:
+        out = self.tool.to_dict()
+        pack = self.tool_mesh_pack
+        out["mesh_ready"] = bool(
+            self.tool.use_mesh and pack is not None and getattr(pack, "n_meshes", 0) > 0
+        )
+        out["mesh_summary"] = pack.to_summary() if pack is not None else None
+        return out
+
+    def _flange_T(self, q: np.ndarray) -> np.ndarray:
+        return self.endeffector(q)
+
     def _tool_T(self, q: np.ndarray) -> np.ndarray | None:
+        """OBB envelope frame = flange × tool.pose (pose is envelope center)."""
         if not self.tool.enabled:
             return None
         from arm_planner.robot.pose_math import T_from_pose
 
-        T_ee = self.endeffector(q)
+        T_ee = self._flange_T(q)
         return T_ee @ T_from_pose(self.tool.pose.xyz, self.tool.pose.rpy)
+
+    def tool_uses_mesh(self) -> bool:
+        pack = self.tool_mesh_pack
+        return bool(
+            self.tool.enabled
+            and self.tool.use_mesh
+            and pack is not None
+            and getattr(pack, "n_meshes", 0) > 0
+        )
 
     def tool_obb(
         self, q: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-        """World-frame oriented box for tool: (center, axes 3x3, half-extents)."""
+        """World-frame oriented box for tool: (center, axes 3x3, half-extents).
+
+        OBB envelope path (use_mesh off, or mesh missing). Mesh mode uses
+        per-part STLs in ``tool_mesh_pack`` instead.
+        """
         T_tool = self._tool_T(q)
         if T_tool is None:
             return None
@@ -221,7 +268,38 @@ class DHRobot:
         return [(center.copy(), max(rad, 1e-4))]
 
     def tool_viz(self, q: np.ndarray) -> dict[str, Any] | None:
-        """Translucent OBB proxy matching the collision envelope (incl. fingertips)."""
+        """Tool collision viz: OBB envelope, or flange-frame STL list for mesh mode."""
+        if not self.tool.enabled:
+            return None
+        use_mesh = self.tool_uses_mesh()
+        if use_mesh:
+            T = self._flange_T(q)
+            axes = T[:3, :3]
+            xyz = T[:3, 3]
+            meshes: list[dict[str, Any]] = []
+            for g in getattr(self.tool_mesh_pack, "geoms", []) or []:
+                name = str(getattr(g, "name", "") or "")
+                if not name:
+                    continue
+                meshes.append(
+                    {
+                        "file": name,
+                        "url": f"/models/cs66/meshes/{name}",
+                    }
+                )
+            if meshes:
+                return {
+                    "enabled": True,
+                    "shape": "meshes",
+                    "mode": "mesh",
+                    "xyz": [float(v) for v in xyz.tolist()],
+                    "R": [[float(axes[i, j]) for j in range(3)] for i in range(3)],
+                    "meshes": meshes,
+                    "n_meshes": len(meshes),
+                    "p0": None,
+                    "p1": None,
+                }
+            # Mesh flag on but pack empty → fall through to OBB so UI still shows something.
         obb = self.tool_obb(q)
         if obb is None:
             return None
@@ -230,6 +308,7 @@ class DHRobot:
         return {
             "enabled": True,
             "shape": "box",
+            "mode": "obb",
             "xyz": [float(v) for v in center.tolist()],
             "size": [float(v) for v in size],
             "R": [[float(axes[i, j]) for j in range(3)] for i in range(3)],
@@ -237,6 +316,7 @@ class DHRobot:
             "height": float(size[2]),
             "p0": None,
             "p1": None,
+            "n_meshes": 0,
         }
 
     def approx_link_spheres(self, q: np.ndarray) -> list[tuple[np.ndarray, float]]:
@@ -263,6 +343,15 @@ def tool_from_dict(data: dict[str, Any] | None) -> ToolCollision:
     if typ not in {"sphere", "aabb", "mesh"}:
         typ = "sphere"
     size = data.get("size")
+    mesh_paths = data.get("mesh_paths")
+    paths: list[str] | None = None
+    if isinstance(mesh_paths, (list, tuple)) and mesh_paths:
+        paths = [str(p) for p in mesh_paths if str(p).strip()]
+    # type=mesh implies use_mesh; explicit use_mesh wins.
+    use_mesh = bool(data.get("use_mesh", False)) or typ == "mesh"
+    if use_mesh and typ == "mesh":
+        # Keep aabb as envelope fallback metadata when size present.
+        typ = "aabb" if size is not None else "aabb"
     return ToolCollision(
         enabled=bool(data.get("enabled", False)),
         type=typ,  # type: ignore[arg-type]
@@ -270,6 +359,9 @@ def tool_from_dict(data: dict[str, Any] | None) -> ToolCollision:
         radius=float(data["radius"]) if data.get("radius") is not None else 0.05,
         size=[float(x) for x in size] if size is not None else [0.08, 0.08, 0.08],
         name=str(data.get("name") or "tool"),
+        use_mesh=use_mesh,
+        mesh_paths=paths,
+        mesh_unit=str(data.get("mesh_unit") or "m"),
     )
 
 
@@ -364,4 +456,5 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         or "elite" in robot.name.lower()
     ):
         robot.attach_urdf_collision(robot.urdf_path, mesh_unit=robot.mesh_unit)
+    robot.refresh_tool_meshes()
     return robot

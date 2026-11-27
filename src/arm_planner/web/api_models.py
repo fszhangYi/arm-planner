@@ -150,6 +150,34 @@ class TrajectoryVerifyBody(BaseModel):
     )
 
 
+class AdapterPreviewBody(BaseModel):
+    adapter_id: str = Field(
+        "cs66_servoj",
+        description="执行适配器 id：cs66_servoj | cs66_trajectory",
+    )
+    include_commands: bool = Field(
+        True, description="是否返回命令流抽样（头+尾）；false 仅摘要"
+    )
+    max_commands: int = Field(
+        80, ge=8, le=2000, description="返回命令条数上限（过大时头尾抽样）"
+    )
+    seed_joints_rad: Optional[list[float]] = Field(
+        None, description="可选：假定当前实测关节，用于估计首点偏离"
+    )
+    servoj_time: Optional[float] = Field(
+        None, gt=0, description="cs66_servoj：覆盖 servoj 周期 (s)，默认 0.008"
+    )
+    stream_max_rad_s: Optional[float] = Field(
+        None, gt=0, description="cs66_servoj：覆盖流式 |Δq|/dt 上限 (rad/s)"
+    )
+    blend_radius: Optional[float] = Field(
+        None, ge=0, description="cs66_trajectory：中间路点 blend_radius"
+    )
+    waypoint_stride: Optional[int] = Field(
+        None, ge=1, description="cs66_trajectory：从 timed 采样抽稀步长"
+    )
+
+
 class LoginBody(BaseModel):
     username: str
     password: str
@@ -178,16 +206,25 @@ class PoseBody(BaseModel):
 class ToolBody(BaseModel):
     enabled: bool = False
     name: str = "tool"
-    type: str = Field("aabb", description="aabb | sphere | mesh")
+    type: str = Field("aabb", description="aabb | sphere（OBB/球包络）；mesh 检测由 use_mesh 控制")
     pose: dict[str, Any] = Field(
         default_factory=lambda: {"xyz": [0.0, 0.0, 0.08], "rpy": [0.0, 0.0, 0.0]},
-        description="相对法兰系位姿",
+        description="相对法兰系位姿（OBB 包络中心；mesh 模式几何在法兰系）",
     )
     radius: Optional[float] = Field(0.05, description="sphere 模式半径，或 aabb 参考对角")
     size: Optional[list[float]] = Field(
         default_factory=lambda: [0.08, 0.08, 0.12],
-        description="aabb 包络尺寸 [sx,sy,sz] m",
+        description="aabb 包络尺寸 [sx,sy,sz] m（use_mesh=false 时使用）",
     )
+    use_mesh: bool = Field(
+        False,
+        description="true=用法兰系夹爪 STL（FCL/GJK）；false=退回 OBB 包络",
+    )
+    mesh_paths: Optional[list[str]] = Field(
+        None,
+        description="可选 STL 文件名列表；空则按 name 用默认 EFG-C65 零件集",
+    )
+    mesh_unit: str = Field("m", description="工具 mesh 单位 m|mm")
 
 
 # ---------------------------------------------------------------------------

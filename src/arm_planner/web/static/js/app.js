@@ -164,7 +164,8 @@ function renderModelCard(model) {
     return;
   }
   nameEl.textContent = model.name || "unnamed";
-  const toolOn = model.tool && model.tool.enabled;
+  const tool = model.tool || null;
+  const toolOn = tool && tool.enabled;
   chips.innerHTML = [
     chip("DOF <strong>" + model.dof + "</strong>"),
     chip("源 <strong>" + (model.source || "-") + "</strong>"),
@@ -172,7 +173,12 @@ function renderModelCard(model) {
       ? chip("碰撞网格 <strong>有</strong>", "ok")
       : chip("碰撞 <strong>球近似</strong>", "warn"),
     toolOn
-      ? chip("工具 <strong>开</strong>", "ok")
+      ? chip(
+          "工具 <strong>" +
+            (tool.use_mesh ? (tool.mesh_ready ? "mesh" : "mesh?") : "OBB") +
+            "</strong>",
+          tool.use_mesh && tool.mesh_ready ? "ok" : tool.use_mesh ? "warn" : "ok"
+        )
       : chip("工具 <strong>关</strong>"),
   ].join("");
   warns.innerHTML = (model.warnings || [])
@@ -195,6 +201,37 @@ function syncToolFieldsVisible() {
   document.getElementById("toolFields").hidden = !on;
 }
 
+function syncToolMeshStatus(tool) {
+  const el = document.getElementById("toolMeshStatus");
+  if (!el) return;
+  const useMesh = !!(tool && tool.use_mesh);
+  if (!useMesh) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  const sum = (tool && tool.mesh_summary) || null;
+  const ready = !!(tool && tool.mesh_ready);
+  if (ready && sum) {
+    el.textContent =
+      "已加载 " +
+      (sum.n_meshes || 0) +
+      " 个 STL" +
+      (sum.fcl ? " · FCL" : " · GJK") +
+      (sum.files && sum.files.length
+        ? " · " + sum.files.slice(0, 3).join(", ") + (sum.files.length > 3 ? "…" : "")
+        : "");
+    el.hidden = false;
+  } else {
+    const warns =
+      sum && sum.warnings && sum.warnings.length
+        ? sum.warnings[0]
+        : "mesh 未就绪，将回退 OBB";
+    el.textContent = warns;
+    el.hidden = false;
+  }
+}
+
 function renderToolPanel(tool) {
   const t = tool || {
     enabled: false,
@@ -203,9 +240,12 @@ function renderToolPanel(tool) {
     pose: { xyz: [0, 0, 0.08], rpy: [0, 0, 0] },
     radius: 0.05,
     size: [0.08, 0.08, 0.12],
+    use_mesh: false,
   };
   document.getElementById("toolEnabled").checked = !!t.enabled;
   document.getElementById("toolName").value = t.name || "tool";
+  const useMeshEl = document.getElementById("toolUseMesh");
+  if (useMeshEl) useMeshEl.checked = !!t.use_mesh;
   document.getElementById("toolType").value = t.type === "aabb" ? "aabb" : "sphere";
   writeVec3("toolXyz", (t.pose && t.pose.xyz) || [0, 0, 0.08], 4);
   writeVec3("toolRpy", radToDegArr((t.pose && t.pose.rpy) || [0, 0, 0]), 2);
@@ -215,13 +255,16 @@ function renderToolPanel(tool) {
   writeVec3("toolSize", t.size || [0.08, 0.08, 0.12], 3);
   syncToolTypeFields();
   syncToolFieldsVisible();
+  syncToolMeshStatus(t);
 }
 
 function collectToolBody() {
+  const useMesh = !!(document.getElementById("toolUseMesh") || {}).checked;
   return {
     enabled: document.getElementById("toolEnabled").checked,
     name: document.getElementById("toolName").value.trim() || "tool",
     type: document.getElementById("toolType").value,
+    use_mesh: useMesh,
     pose: {
       xyz: readVec3("toolXyz"),
       rpy: degToRadArr(readVec3("toolRpy")),
@@ -246,7 +289,14 @@ function refreshToolChipOnly(tool) {
     lastModel.has_collision_geometry
       ? chip("碰撞网格 <strong>有</strong>", "ok")
       : chip("碰撞 <strong>球近似</strong>", "warn"),
-    toolOn ? chip("工具 <strong>开</strong>", "ok") : chip("工具 <strong>关</strong>"),
+    toolOn
+      ? chip(
+          "工具 <strong>" +
+            (tool.use_mesh ? (tool.mesh_ready ? "mesh" : "mesh?") : "OBB") +
+            "</strong>",
+          tool.use_mesh && tool.mesh_ready ? "ok" : tool.use_mesh ? "warn" : "ok"
+        )
+      : chip("工具 <strong>关</strong>"),
   ].join("");
 }
 
@@ -270,8 +320,13 @@ async function applyToolSettings(opts) {
     // Keep current orbit/zoom; only refresh tool geometry at start pose.
     await previewArmAtStart({ keepCamera: true });
     if (saved.enabled) {
-      const r =
-        saved.type === "aabb" && saved.size
+      const r = saved.use_mesh
+        ? saved.mesh_ready
+          ? "mesh×" +
+            ((saved.mesh_summary && saved.mesh_summary.n_meshes) || 0) +
+            (saved.mesh_summary && saved.mesh_summary.fcl ? "+FCL" : "+GJK")
+          : "mesh未就绪→OBB"
+        : saved.type === "aabb" && saved.size
           ? "size=[" +
             saved.size.map(function (v) {
               return Number(v).toFixed(3);
@@ -1099,6 +1154,19 @@ function setTrajTabEnabled(enabled) {
     const metricsBtn = document.querySelector('.tab[data-tab="metrics"]');
     if (metricsBtn) metricsBtn.click();
   }
+  setExecTabEnabled(enabled);
+}
+
+function setExecTabEnabled(enabled) {
+  const btn = document.querySelector('.tab[data-tab="exec"]');
+  if (!btn) return;
+  btn.disabled = !enabled;
+  btn.classList.toggle("is-disabled", !enabled);
+  btn.title = enabled ? "Adapter 将轨迹译为控制器命令流" : "尚无时间轨迹";
+  if (!enabled && btn.classList.contains("active")) {
+    const metricsBtn = document.querySelector('.tab[data-tab="metrics"]');
+    if (metricsBtn) metricsBtn.click();
+  }
 }
 
 function collectTrajParams() {
@@ -1214,22 +1282,37 @@ function _collisionItemsHtml(cv) {
   if (!hits.length) return "";
   let html = "";
   hits.forEach(function (c, i) {
-    const title = c.label || (c.kind === "segment" ? "段#" + c.index : "点#" + c.index);
+    const kind = c.kind === "segment" ? "段" : "点";
+    const title =
+      c.label ||
+      (c.kind === "segment" ? "段#" + c.index : "点#" + c.index);
     const reason = c.reason || "";
+    const obs = c.obstacle_id ? String(c.obstacle_id) : "";
     html +=
       '<button type="button" class="collision-item" data-ci="' +
       i +
-      '"><div class="ci-title">' +
+      '">' +
+      '<span class="ci-idx">' +
       (i + 1) +
-      ". " +
+      "</span>" +
+      '<span class="ci-body">' +
+      '<span class="ci-top">' +
+      '<span class="ci-kind">' +
+      kind +
+      "</span>" +
+      '<span class="ci-title">' +
       title +
-      '</div><div class="ci-reason">' +
-      reason +
-      "</div></button>";
+      "</span>" +
+      (obs
+        ? '<span class="ci-tag">' + obs + "</span>"
+        : "") +
+      "</span>" +
+      (reason ? '<span class="ci-reason">' + reason + "</span>" : "") +
+      "</span></button>";
   });
   if (cv.collisions_truncated) {
     html +=
-      '<div class="ci-reason" style="padding:8px 12px">仅列出前 ' +
+      '<div class="ci-more">仅列出前 ' +
       hits.length +
       " 处，完整见 API collision_verify</div>";
   }
@@ -1496,6 +1579,371 @@ function showResult(result, extra) {
   });
 }
 
+function _fmtDeg6(arr) {
+  return (arr || [])
+    .slice(0, 6)
+    .map(function (v) {
+      return Number(v).toFixed(2);
+    })
+    .join(", ");
+}
+
+/** Joint vector for table cells: 2 lines × 3 joints, never mid-number wrap. */
+function _fmtDeg6Cell(arr) {
+  const vals = (arr || []).slice(0, 6).map(function (v) {
+    return Number(v).toFixed(2);
+  });
+  while (vals.length < 6) vals.push("—");
+  return vals.slice(0, 3).join(", ") + "\n" + vals.slice(3, 6).join(", ");
+}
+
+function renderExecPreview(preview) {
+  const host = document.getElementById("execSummary");
+  const box = document.getElementById("execBox");
+  if (!host || !box) return;
+  if (!preview || !preview.ok) {
+    host.innerHTML =
+      '<div class="metrics-empty muted">翻译失败或不完整</div>';
+    box.textContent = preview ? JSON.stringify(preview, null, 2) : "";
+    return;
+  }
+  const sum = preview.summary || {};
+  const src = preview.source || {};
+  const map = preview.map_example || {};
+  const cmp = preview.compare || {};
+  const origin = cmp.origin || {};
+  const adapted = cmp.adapted || {};
+  let html = "";
+  html +=
+    '<div class="metrics-banner ok"><span class="metrics-badge">对比</span>' +
+    '<div class="metrics-banner-body"><div class="metrics-msg">' +
+    (cmp.title || "Origin → Adapter") +
+    "</div>";
+  if (preview.why) {
+    html += '<div class="metrics-sub muted">' + preview.why + "</div>";
+  }
+  html += "</div></div>";
+
+  // Side-by-side origin vs adapted
+  html += '<div class="exec-compare">';
+  html += '<div class="exec-pane exec-pane-origin">';
+  html +=
+    '<div class="exec-pane-head"><span class="exec-pill origin">Origin</span>' +
+    (origin.label || "规划轨迹") +
+    "</div>";
+  html += '<div class="metrics-grid">';
+  html += metricCell("点数", fmtMetricNum(origin.n_samples));
+  html += metricCell("dt", fmtMetricNum(origin.dt, 3) + " s");
+  html += metricCell("时长", fmtMetricNum(origin.duration_s, 3) + " s");
+  html += metricCell(
+    "峰值 |qd|",
+    fmtMetricNum(origin.peak_qd_deg_s, 2) + " °/s"
+  );
+  html += metricCell(
+    "字段",
+    (origin.fields || ["t", "q", "qd", "qdd"]).join(", ")
+  );
+  html += metricCell(
+    "qd/qdd",
+    origin.carries_velocity ? "有（名义）" : "无"
+  );
+  html += "</div>";
+  if (origin.note) {
+    html += '<div class="muted exec-pane-note">' + origin.note + "</div>";
+  }
+  html += "</div>";
+
+  html += '<div class="exec-pane-arrow" aria-hidden="true">→</div>';
+
+  html += '<div class="exec-pane exec-pane-adapted">';
+  html +=
+    '<div class="exec-pane-head"><span class="exec-pill adapted">Adapted</span>' +
+    (adapted.label || "Adapter 后") +
+    "</div>";
+  html += '<div class="metrics-grid">';
+  html += metricCell("点数", fmtMetricNum(adapted.n_samples));
+  html += metricCell("dt", fmtMetricNum(adapted.dt, 3) + " s");
+  html += metricCell("时长", fmtMetricNum(adapted.duration_s, 3) + " s");
+  html += metricCell(
+    "峰值 |Δq|/dt",
+    fmtMetricNum(adapted.peak_speed_from_delta_deg_s, 2) + " °/s"
+  );
+  html += metricCell(
+    "字段",
+    (adapted.fields || ["t", "joints_rad"]).join(", ")
+  );
+  html += metricCell(
+    "qd/qdd",
+    adapted.carries_velocity ? "有" : "已丢弃"
+  );
+  html += "</div>";
+  if (adapted.note) {
+    html += '<div class="muted exec-pane-note">' + adapted.note + "</div>";
+  }
+  html += "</div></div>";
+
+  // Diff list
+  const changes = cmp.changes || [];
+  if (changes.length) {
+    html += '<div class="subhead" style="margin-top:12px">Adapter 做了什么</div>';
+    html += '<ul class="exec-change-list">';
+    changes.forEach(function (c) {
+      html += "<li>" + (c.text || c.key) + "</li>";
+    });
+    html += "</ul>";
+  }
+
+  html +=
+    '<div class="metrics-grid" style="margin-top:8px">' +
+    metricCell("重采样比", fmtMetricNum(sum.resample_ratio, 2)) +
+    metricCell("限速命中", fmtMetricNum(sum.rate_limit_hits)) +
+    metricCell(
+      "碰撞复核",
+      src.collision_verify_ok == null
+        ? "—"
+        : src.collision_verify_ok
+          ? "通过"
+          : "未通过"
+    ) +
+    metricCell("命令总数", fmtMetricNum(preview.commands_total)) +
+    "</div>";
+
+  if (map.formula) {
+    html +=
+      '<div class="muted" style="margin:6px 0 4px;font-size:12px">关节映射：' +
+      map.formula +
+      " · 首点 " +
+      _fmtDeg6(map.planner_q_deg) +
+      "° → " +
+      _fmtDeg6(map.machine_q_deg) +
+      "°</div>";
+  }
+
+  // Aligned table
+  const rows = cmp.aligned || [];
+  const trajMode = !!(adapted.fields || []).some(function (f) {
+    return f === "speed" || f === "acceleration";
+  });
+  if (rows.length) {
+    html +=
+      '<div class="subhead" style="margin-top:10px">同时刻对照（origin vs adapted）</div>';
+    html += '<div class="exec-table-scroll">';
+    if (trajMode) {
+      html +=
+        '<table class="exec-cmd-table exec-compare-table"><thead><tr>' +
+        '<th class="col-t">t</th><th>Origin q°</th><th>Origin qd °/s</th>' +
+        '<th>Adapted q°</th><th class="col-num">speed °/s</th>' +
+        '<th class="col-num">acc °/s²</th></tr></thead><tbody>';
+      rows.forEach(function (row) {
+        const o = row.origin || {};
+        const a = row.adapted || {};
+        html +=
+          '<tr><td class="mono-cell col-t">' +
+          (row.t != null ? Number(row.t).toFixed(2) : "") +
+          '</td><td class="mono-cell joint-vec">' +
+          _fmtDeg6Cell(o.q_deg) +
+          '</td><td class="mono-cell joint-vec">' +
+          _fmtDeg6Cell(o.qd_deg_s) +
+          '</td><td class="mono-cell joint-vec">' +
+          _fmtDeg6Cell(a.q_deg) +
+          '</td><td class="mono-cell col-num">' +
+          (a.speed_deg_s != null ? Number(a.speed_deg_s).toFixed(2) : "—") +
+          '</td><td class="mono-cell col-num">' +
+          (a.acceleration_deg_s2 != null
+            ? Number(a.acceleration_deg_s2).toFixed(1)
+            : "—") +
+          "</td></tr>";
+      });
+      html += "</tbody></table>";
+    } else {
+      html +=
+        '<table class="exec-cmd-table exec-compare-table"><thead><tr>' +
+        '<th class="col-t">t</th><th>Origin q°</th><th>Origin qd °/s</th>' +
+        "<th>Adapted q°（机台）</th><th>Adapted qd</th></tr></thead><tbody>";
+      rows.forEach(function (row) {
+        const o = row.origin || {};
+        const a = row.adapted || {};
+        html +=
+          '<tr><td class="mono-cell col-t">' +
+          (row.t != null ? Number(row.t).toFixed(2) : "") +
+          '</td><td class="mono-cell joint-vec">' +
+          _fmtDeg6Cell(o.q_deg) +
+          '</td><td class="mono-cell joint-vec">' +
+          _fmtDeg6Cell(o.qd_deg_s) +
+          '</td><td class="mono-cell joint-vec">' +
+          _fmtDeg6Cell(a.q_deg) +
+          '</td><td class="mono-cell joint-vec' +
+          (a.has_qd ? "" : " exec-drop") +
+          '">' +
+          (a.has_qd ? _fmtDeg6Cell(a.qd_deg_s) : "— 不下发") +
+          "</td></tr>";
+      });
+      html += "</tbody></table>";
+    }
+    html += "</div>";
+  }
+
+  if (preview.warnings && preview.warnings.length) {
+    html += '<div class="metrics-warns"><div class="subhead">提示</div><ul>';
+    preview.warnings.forEach(function (w) {
+      html += "<li>" + w + "</li>";
+    });
+    html += "</ul></div>";
+  }
+
+  if (preview.preamble && preview.preamble.length) {
+    html += '<div class="subhead" style="margin-top:8px">握手 preamble</div><ul>';
+    preview.preamble.forEach(function (p) {
+      html +=
+        "<li><code>" +
+        (p.op || "?") +
+        "</code>" +
+        (p.note ? " · " + p.note : "") +
+        "</li>";
+    });
+    html += "</ul>";
+  }
+
+  const cmds = preview.commands || [];
+  if (cmds.length) {
+    html +=
+      '<details class="adv" style="margin-top:10px"><summary>Adapter 命令流' +
+      (preview.commands_truncated ? "（头尾抽样）" : "") +
+      "</summary>";
+    html += '<div class="exec-table-scroll">';
+    html +=
+      '<table class="exec-cmd-table"><thead><tr>' +
+      '<th class="col-num">#</th><th class="col-t">t</th><th>op</th>' +
+      '<th>joints°</th><th class="col-num">v</th>' +
+      '<th class="col-num">a</th></tr></thead><tbody>';
+    cmds.forEach(function (c) {
+      let joints = "—";
+      let speed = "—";
+      let acc = "—";
+      if (c.joints_deg != null) joints = _fmtDeg6Cell(c.joints_deg);
+      else if (c.positions_deg != null) {
+        joints = _fmtDeg6Cell(c.positions_deg);
+        if (c.speed_deg_s != null) speed = Number(c.speed_deg_s).toFixed(1);
+        if (c.acceleration_deg_s2 != null)
+          acc = Number(c.acceleration_deg_s2).toFixed(0);
+      } else if (c.note) joints = c.note;
+      else if (c.action) joints = String(c.action);
+      html +=
+        '<tr><td class="mono-cell col-num">' +
+        (c.i != null ? c.i : "") +
+        '</td><td class="mono-cell col-t">' +
+        (c.t != null ? Number(c.t).toFixed(2) : "") +
+        "</td><td><code>" +
+        (c.op || "") +
+        '</code></td><td class="mono-cell joint-vec">' +
+        joints +
+        '</td><td class="mono-cell col-num">' +
+        speed +
+        '</td><td class="mono-cell col-num">' +
+        acc +
+        "</td></tr>";
+    });
+    html += "</tbody></table></div></details>";
+  }
+
+  host.innerHTML = html;
+  box.textContent = JSON.stringify(
+    {
+      compare: preview.compare,
+      summary: preview.summary,
+      map_example: preview.map_example,
+      warnings: preview.warnings,
+      source: preview.source,
+      why: preview.why,
+    },
+    null,
+    2
+  );
+}
+
+function syncExecAdapterFields() {
+  const id =
+    (document.getElementById("execAdapterId") || {}).value || "cs66_servoj";
+  const isTraj = id === "cs66_trajectory";
+  const fServo = document.getElementById("execFieldServojTime");
+  const fBlend = document.getElementById("execFieldBlend");
+  const fStride = document.getElementById("execFieldStride");
+  if (fServo) fServo.hidden = isTraj;
+  if (fBlend) fBlend.hidden = !isTraj;
+  if (fStride) fStride.hidden = !isTraj;
+}
+
+async function previewAdapterTranslation(opts) {
+  opts = opts || {};
+  const st = document.getElementById("status");
+  const adapterId =
+    (document.getElementById("execAdapterId") || {}).value || "cs66_servoj";
+  const servojTime = Number(
+    (document.getElementById("execServojTime") || {}).value || 0.008
+  );
+  const maxCmd = Number((document.getElementById("execMaxCmd") || {}).value || 80);
+  const blend = Number(
+    (document.getElementById("execBlendRadius") || {}).value || 0.05
+  );
+  const stride = Number(
+    (document.getElementById("execWaypointStride") || {}).value || 1
+  );
+  if (st) st.textContent = "Adapter 翻译中…";
+  try {
+    const body = {
+      adapter_id: adapterId,
+      include_commands: true,
+      max_commands: maxCmd,
+    };
+    if (adapterId === "cs66_trajectory") {
+      body.blend_radius = blend;
+      body.waypoint_stride = Math.max(1, stride | 0);
+    } else {
+      body.servoj_time = servojTime;
+    }
+    const preview = await api("/api/execution/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    renderExecPreview(preview);
+    setExecTabEnabled(true);
+    if (!opts.silent) {
+      const execTab = document.querySelector('.tab[data-tab="exec"]');
+      if (execTab) execTab.click();
+    }
+    const sum = preview.summary || {};
+    const n =
+      sum.n_waypoints != null
+        ? sum.n_waypoints
+        : sum.n_servoj != null
+          ? sum.n_servoj
+          : 0;
+    const opLabel =
+      adapterId === "cs66_trajectory" ? "writeTrajectoryPoint" : "writeServoj";
+    if (st) {
+      st.textContent =
+        "Adapter 预览 · " +
+        adapterId +
+        " · " +
+        n +
+        " 个 " +
+        opLabel +
+        "（不连真机）";
+    }
+    return preview;
+  } catch (e) {
+    if (st) st.textContent = e.message || String(e);
+    const host = document.getElementById("execSummary");
+    if (host) {
+      host.innerHTML =
+        '<div class="metrics-empty muted">' +
+        (e.message || String(e)) +
+        "</div>";
+    }
+    throw e;
+  }
+}
+
 async function verifyTrajectoryManual() {
   const st = document.getElementById("status");
   if (st) st.textContent = "轨迹碰撞复核中（timed 采样 + 邻接段）…";
@@ -1633,6 +2081,7 @@ document.querySelectorAll(".tab").forEach(function (btn) {
 });
 setPathTabEnabled(false);
 setTrajTabEnabled(false);
+setExecTabEnabled(false);
 
 function applyPlanPreset(kind) {
   // Quality-preserving presets: same collision_resolution / step as plan_defaults.
@@ -1721,6 +2170,21 @@ document.getElementById("btnCompare").addEventListener("click", async function (
   }
 });
 document.getElementById("btnVerifyTraj").addEventListener("click", verifyTrajectoryManual);
+document.getElementById("btnAdapterPreview").addEventListener("click", function () {
+  previewAdapterTranslation({ silent: false });
+});
+document.getElementById("btnExecRefresh").addEventListener("click", function () {
+  previewAdapterTranslation({ silent: true });
+});
+(function () {
+  const sel = document.getElementById("execAdapterId");
+  if (sel) {
+    sel.addEventListener("change", function () {
+      syncExecAdapterFields();
+    });
+    syncExecAdapterFields();
+  }
+})();
 document.getElementById("btnExport").addEventListener("click", async function () {
   try {
     const out = await api("/api/plan/export/png", {
@@ -1882,6 +2346,12 @@ if (playSourceEl) {
   });
   ArmViz.setPlaybackSpeed(Number(document.getElementById("playSpeed").value) || 1);
   ArmViz.setDrawHeight(document.getElementById("drawHeight").value);
+  const toolUseMeshEl = document.getElementById("toolUseMesh");
+  if (toolUseMeshEl) {
+    toolUseMeshEl.addEventListener("change", function () {
+      scheduleToolLiveUpdate();
+    });
+  }
   document.getElementById("toolEnabled").addEventListener("change", function () {
     syncToolFieldsVisible();
     applyToolSettings();

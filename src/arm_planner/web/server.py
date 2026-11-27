@@ -21,6 +21,7 @@ from arm_planner.auth import (
 from arm_planner.paths import config_dir, examples_dir
 from arm_planner.service import PlanningService, ServiceError
 from arm_planner.web.api_models import (
+    AdapterPreviewBody,
     ApiCatalogOut,
     CompareBody,
     CompareSelectBody,
@@ -71,6 +72,10 @@ OPENAPI_TAGS = [
         "name": "trajectory",
         "description": "路径→带时间可执行轨迹（梯形 / S 曲线；coast/stop）；沿关节折线定时，不改几何",
     },
+    {
+        "name": "execution",
+        "description": "执行适配器：把 TimedTrajectory 翻译成控制器命令流（预览；真机下发另开）",
+    },
     {"name": "runtime", "description": "构型加载与运行时控制"},
 ]
 
@@ -88,10 +93,13 @@ API_DESCRIPTION = (
     "5. 画布：`GET /api/plan/last/workspace_viz` "
     "（或分别取 `trajectory_fk` / `timed_trajectory_fk`）\n"
     "6. （可选）`POST /api/plan/trajectory` 用新参数重生成；"
-    "`POST /api/plan/compare` + `POST /api/plan/compare/select` 切换结果\n\n"
+    "`POST /api/plan/compare` + `POST /api/plan/compare/select` 切换结果\n"
+    "7. （可选）`POST /api/execution/preview`：CS66 adapter 预览"
+    "（`cs66_servoj` 或 `cs66_trajectory`/`writeTrajectoryPoint`）\n\n"
     "## 说明\n\n"
     "- 规划碰撞分辨率由 `collision_resolution` 控制；轨迹只在已规划关节折线上定时。\n"
     "- `PUT /api/scene?persist=false` 可跳过写盘。\n"
+    "- 执行适配器当前仅 **翻译预览**，不连真机。\n"
 )
 
 
@@ -214,6 +222,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "GET /api/plan/last/trajectory",
                     "POST /api/plan/last/trajectory/verify",
                     "GET /api/plan/last/timed_trajectory_fk",
+                ],
+                "execution": [
+                    "GET /api/execution/adapters",
+                    "POST /api/execution/preview",
                 ],
                 "runtime": [
                     "/api/runtime/profiles",
@@ -405,6 +417,37 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             max_samples=body.max_samples,
             use_path=body.use_path,
             triggered_by="manual",
+        )
+
+    @app.get(
+        "/api/execution/adapters",
+        tags=["execution"],
+        summary="可用执行适配器",
+        description="列出可将 TimedTrajectory 译为控制器命令流的 adapter（含协议摘要）。",
+    )
+    def execution_adapters() -> dict[str, Any]:
+        return get_service().list_execution_adapters()
+
+    @app.post(
+        "/api/execution/preview",
+        tags=["execution"],
+        summary="Adapter 轨迹翻译预览",
+        description=(
+            "把最近一次 TimedTrajectory 翻译成指定机械臂控制器命令流（不连真机）。"
+            "CS66：`cs66_servoj`→writeServoj；`cs66_trajectory`→writeTrajectoryPoint"
+            "（可带 speed/acceleration）。"
+        ),
+    )
+    def execution_preview(body: AdapterPreviewBody) -> dict[str, Any]:
+        return get_service().preview_execution_adapter(
+            body.adapter_id,
+            include_commands=body.include_commands,
+            max_commands=body.max_commands,
+            seed_joints_rad=body.seed_joints_rad,
+            servoj_time=body.servoj_time,
+            stream_max_rad_s=body.stream_max_rad_s,
+            blend_radius=body.blend_radius,
+            waypoint_stride=body.waypoint_stride,
         )
 
     @app.post("/api/plan/cancel", tags=["plan"], summary="取消正在进行的规划")

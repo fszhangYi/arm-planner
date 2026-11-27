@@ -136,6 +136,8 @@ class PlanningService:
         tool = getattr(robot, "tool", None)
         if tool is None:
             return {"enabled": False, "type": "sphere", "pose": {"xyz": [0, 0, 0.08], "rpy": [0, 0, 0]}, "radius": 0.05}
+        if hasattr(robot, "tool_dict"):
+            return robot.tool_dict()
         return tool.to_dict()
 
     def set_tool(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -144,10 +146,12 @@ class PlanningService:
             if robot is None:
                 raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
             if hasattr(robot, "set_tool"):
-                tool = robot.set_tool(data)
+                robot.set_tool(data)
             else:
                 raise ServiceError("unsupported", "当前模型不支持工具碰撞配置", 400)
-            return tool.to_dict()
+            if hasattr(robot, "tool_dict"):
+                return robot.tool_dict()
+            return robot.tool.to_dict()
 
     def load_plan_defaults(self, path: str | Path) -> dict[str, Any]:
         with Path(path).open("r", encoding="utf-8") as f:
@@ -782,6 +786,87 @@ class PlanningService:
             out["collision_verify"] = dict(verify)
         return out
 
+    def _execution_adapters(self) -> dict[str, Any]:
+        """id → adapter instance (preview-capable; live gated per adapter)."""
+        from arm_planner.adapters.cs66_servoj import Cs66ServojAdapter
+        from arm_planner.adapters.cs66_trajectory import Cs66TrajectoryAdapter
+
+        return {
+            Cs66ServojAdapter.id: Cs66ServojAdapter(),
+            Cs66TrajectoryAdapter.id: Cs66TrajectoryAdapter(),
+        }
+
+    def list_execution_adapters(self) -> dict[str, Any]:
+        from arm_planner.adapters.execution import adapter_catalog_entry
+
+        items = [
+            adapter_catalog_entry(a) for a in self._execution_adapters().values()
+        ]
+        return {"adapters": items, "default": "cs66_servoj"}
+
+    def preview_execution_adapter(
+        self,
+        adapter_id: str = "cs66_servoj",
+        *,
+        include_commands: bool = True,
+        max_commands: int = 80,
+        seed_joints_rad: Optional[list[float]] = None,
+        servoj_time: Optional[float] = None,
+        stream_max_rad_s: Optional[float] = None,
+        blend_radius: Optional[float] = None,
+        waypoint_stride: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Translate last TimedTrajectory through a vendor adapter (no hardware)."""
+        with self._lock:
+            traj = self.last_trajectory
+        if traj is None or not traj.samples:
+            raise ServiceError(
+                "not_found",
+                "尚无时间轨迹可翻译（请先规划成功并生成轨迹）",
+                404,
+            )
+        adapters = self._execution_adapters()
+        aid = str(adapter_id or "cs66_servoj").strip() or "cs66_servoj"
+        adapter = adapters.get(aid)
+        if adapter is None:
+            raise ServiceError(
+                "not_found",
+                f"未知 adapter：{aid}；可选 {list(adapters)}",
+                404,
+            )
+        # Allow preview-time override of stream params without mutating defaults.
+        if aid == "cs66_servoj" and (
+            servoj_time is not None or stream_max_rad_s is not None
+        ):
+            from arm_planner.adapters.cs66_servoj import Cs66ServojAdapter
+
+            kwargs: dict[str, Any] = {}
+            if servoj_time is not None:
+                kwargs["servoj_time"] = float(servoj_time)
+            if stream_max_rad_s is not None:
+                kwargs["stream_max_rad_s"] = float(stream_max_rad_s)
+            adapter = Cs66ServojAdapter(**kwargs)
+        elif aid == "cs66_trajectory" and (
+            blend_radius is not None or waypoint_stride is not None
+        ):
+            from arm_planner.adapters.cs66_trajectory import Cs66TrajectoryAdapter
+
+            kwargs = {}
+            if blend_radius is not None:
+                kwargs["blend_radius"] = float(blend_radius)
+            if waypoint_stride is not None:
+                kwargs["waypoint_stride"] = int(waypoint_stride)
+            adapter = Cs66TrajectoryAdapter(**kwargs)
+        try:
+            return adapter.translate(
+                traj,
+                include_commands=include_commands,
+                max_commands=max(8, int(max_commands)),
+                seed_joints_rad=seed_joints_rad,
+            )
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+
     def verify_trajectory_collision(
         self,
         *,
@@ -913,7 +998,9 @@ class PlanningService:
             if item.get("link_name"):
                 label_parts.append(f"连杆 {item['link_name']}")
             if item.get("hit_type") == "tool":
-                label_parts.append("工具包络")
+                label_parts.append(
+                    "工具网格" if "工具网格" in text else "工具包络"
+                )
             if item.get("hit_type") == "self":
                 label_parts.append("自碰")
             item["label"] = " · ".join(label_parts) if label_parts else item["reason"]

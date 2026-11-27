@@ -80,6 +80,10 @@ class ToolCollision:
     radius: Optional[float] = 0.05
     size: Optional[list[float]] = None
     name: str = "tool"
+    # When True and meshes load: FCL/GJK tool mesh vs obstacles; else OBB envelope.
+    use_mesh: bool = False
+    mesh_paths: Optional[list[str]] = None
+    mesh_unit: str = "m"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +93,9 @@ class ToolCollision:
             "radius": self.radius,
             "size": list(self.size) if self.size is not None else None,
             "name": self.name,
+            "use_mesh": bool(self.use_mesh),
+            "mesh_paths": list(self.mesh_paths) if self.mesh_paths else None,
+            "mesh_unit": self.mesh_unit,
         }
 
 

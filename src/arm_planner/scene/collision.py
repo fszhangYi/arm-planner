@@ -416,7 +416,96 @@ def _validate_with_link_meshes(
     return None
 
 
+def _validate_tool_mesh(
+    robot: "RobotModel", q: np.ndarray, obs_list: list[Obstacle]
+) -> str | None:
+    """Tool STL (flange frame) vs obstacles: FCL triangles, else convex GJK."""
+    pack = getattr(robot, "tool_mesh_pack", None)
+    if pack is None or getattr(pack, "n_meshes", 0) <= 0:
+        return None
+    if not hasattr(robot, "_flange_T"):
+        return None
+    T_flange = robot._flange_T(q)  # type: ignore[attr-defined]
+    use_fcl = any(getattr(g, "fcl_model", None) is not None for g in pack.geoms)
+
+    if use_fcl:
+        from arm_planner.scene.fcl_backend import collide_mesh_aabb, collide_mesh_sphere
+
+        for geom in pack.geoms:
+            if geom.fcl_model is None:
+                continue
+            Tm = geom.world_tf(T_flange)
+            center, axes, half = geom.world_obb(T_flange)
+            for obs in obs_list:
+                # Broadphase with mesh part OBB
+                if not _obb_hits_obstacle(center, axes, half, obs):
+                    continue
+                oc = np.asarray(obs.pose.xyz, dtype=float)
+                if obs.type == "sphere":
+                    if collide_mesh_sphere(
+                        geom.fcl_model, Tm, oc, float(obs.radius or 0.05)
+                    ):
+                        return f"工具网格与障碍「{obs.id}」碰撞"
+                else:
+                    size = np.asarray(
+                        obs.size
+                        if obs.size is not None
+                        else (
+                            [2 * float(obs.radius or 0.05)] * 3
+                            if obs.type == "sphere"
+                            else [0.1, 0.1, 0.1]
+                        ),
+                        dtype=float,
+                    )
+                    if obs.type == "mesh" and obs.size is None:
+                        continue
+                    if collide_mesh_aabb(geom.fcl_model, Tm, oc, size):
+                        return f"工具网格与障碍「{obs.id}」碰撞"
+        return None
+
+    # No FCL: convex hull GJK vs obstacle AABB corners / sphere proxy
+    from arm_planner.scene.gjk import gjk_intersect
+
+    for geom in pack.geoms:
+        convex_w = geom.world_convex(T_flange) if hasattr(geom, "world_convex") else None
+        if convex_w is None:
+            from arm_planner.robot.convex import transform_points
+
+            Tm = geom.world_tf(T_flange)
+            if geom.convex_local.size:
+                convex_w = transform_points(geom.convex_local, Tm)
+            else:
+                continue
+        center, axes, half = geom.world_obb(T_flange)
+        for obs in obs_list:
+            if not _obb_hits_obstacle(center, axes, half, obs):
+                continue
+            fields = _obs_aabb_fields(obs)
+            if fields is None and obs.type == "mesh" and obs.size is not None:
+                fields = (
+                    np.asarray(obs.pose.xyz, dtype=float),
+                    0.5 * np.asarray(obs.size, dtype=float),
+                )
+            if fields is None:
+                continue
+            oc, oh = fields
+            if gjk_intersect(convex_w, _aabb_corners(oc, oh)):
+                return f"工具网格与障碍「{obs.id}」碰撞"
+    return None
+
+
 def _validate_tool(robot: "RobotModel", q: np.ndarray, obs_list: list[Obstacle]) -> str | None:
+    # Prefer flange STL mesh when use_mesh is on and pack loaded.
+    if hasattr(robot, "tool_uses_mesh") and robot.tool_uses_mesh():  # type: ignore[attr-defined]
+        hit = _validate_tool_mesh(robot, q, obs_list)
+        if hit:
+            return hit
+        # Empty pack / soft miss → fall through to OBB envelope
+        if getattr(robot, "tool_mesh_pack", None) and getattr(
+            robot.tool_mesh_pack, "n_meshes", 0
+        ):
+            return None
+
     tool_obb = None
     if hasattr(robot, "tool_obb"):
         tool_obb = robot.tool_obb(q)  # type: ignore[attr-defined]
