@@ -45,15 +45,18 @@ UI 图标由 `tools/generate_icons.py`（pycairo）生成；结果「三维」�
 
 ### 典型 API 流程
 
-1. `POST /api/runtime/load-profile`（`demo_6r` / `elite_cs66`）
-2. （可选）`PUT /api/model/tool`、`PUT /api/scene`
-3. `POST /api/plan/run`（`start` / `goal` 为关节角 rad 数组）
-4. `GET /api/plan/last` 或 `GET /api/plan/last/trajectory_fk`
-5. （可选）`POST /api/plan/export/json` 落盘规划/轨迹；`GET|POST …/trajectory/verify`
-6. （可选执行契约）`POST /api/execution/export` → 控臂客户端本地执行
-7. （跟踪）**拉** `POST /api/execution/sessions/analyze`；或 **推**  
+1. （可选）`POST /api/runtime/profiles` 按 DH/MDH **创建机械臂构型**（用户目录持久化；或 `from_path` 导入现有 `robot.yaml`）
+2. `POST /api/runtime/load-profile`（`demo_6r` / `elite_cs66` / 用户 id）；`GET /api/runtime/profiles` 列出；`DELETE /api/runtime/profiles/{id}` 删用户构型
+3. （可选）`PUT /api/model/tool`、`PUT /api/scene`
+4. `POST /api/plan/run`（`start` / `goal` 为关节角 rad 数组）
+5. `GET /api/plan/last` 或 `GET /api/plan/last/trajectory_fk`
+6. （可选）`POST /api/plan/export/json` 落盘规划/轨迹；`GET|POST …/trajectory/verify`
+7. （可选执行契约）`POST /api/execution/export` → 控臂客户端本地执行
+8. （跟踪）**拉** `POST /api/execution/sessions/analyze`；或 **推**  
    `POST /api/execution/sessions` → `.../telemetry` → `.../complete`  
    自定义案例目录：`POST /api/runtime/load-case` `{ "path" }`
+
+创建构型落盘：`%APPDATA%/arm-planner/configs/user_profiles/<id>/`（`robot.yaml` / `scene.yaml` / `plan_defaults.yaml` / `meta.yaml`）。Swagger 见 `/docs` → `runtime` → `POST /api/runtime/profiles`。
 
 本服务**不连接真机**（不读 30004、不写 reverse）。跟踪说明见 [`跟踪监控方案.md`](跟踪监控方案.md)。
 

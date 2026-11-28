@@ -102,7 +102,109 @@ class PathBody(BaseModel):
 
 
 class ProfileBody(BaseModel):
-    id: str = Field(..., description="构型 id：demo_6r | elite_cs66")
+    id: str = Field(..., description="构型 id：demo_6r | elite_cs66 | 用户创建 id")
+
+
+class DhRowBody(BaseModel):
+    alpha: float = Field(..., description="连杆扭角 rad")
+    a: float = Field(..., description="连杆长度 m")
+    d: float = Field(..., description="连杆偏距 m")
+    theta_offset: float = Field(0.0, description="关节角零位偏置 rad")
+
+
+class CreateRobotProfileBody(BaseModel):
+    """创建用户机械臂构型（持久化到用户目录，可被 load-profile 加载）。"""
+
+    id: str = Field(
+        ...,
+        description="构型 id（字母开头，字母数字_-，不可与内置 demo_6r/elite_cs66 冲突）",
+        examples=["my_6r"],
+    )
+    label: Optional[str] = Field(None, description="显示名；默认用 name/id")
+    description: Optional[str] = Field(None, description="说明")
+    name: Optional[str] = Field(None, description="robot.yaml 内 name")
+    source: str = Field("dh", description="dh | mdh")
+    dof: Optional[int] = Field(None, ge=1, le=16, description="自由度；默认=joint_names 长度")
+    joint_names: Optional[list[str]] = Field(
+        None, description="关节名列表；空则自动 j1..jn（from_path 时可省略）"
+    )
+    q_min: Optional[list[float]] = Field(
+        None, description="关节下限 rad（手写 DH/MDH 时必填；from_path 可省略）"
+    )
+    q_max: Optional[list[float]] = Field(
+        None, description="关节上限 rad（手写 DH/MDH 时必填；from_path 可省略）"
+    )
+    dh: Optional[list[DhRowBody]] = Field(
+        None, description="标准 DH 参数表（与 mdh 二选一）"
+    )
+    mdh: Optional[dict[str, Any]] = Field(
+        None,
+        description="MDH：{alpha_rad,a_m,d_m,theta_offset?} 各为长度=DOF 的数组",
+    )
+    link_radius_approx: float = Field(0.04, gt=0, description="连杆球近似半径 m")
+    mesh_unit: str = Field("m", description="m | mm")
+    urdf_path: Optional[str] = Field(None, description="可选 URDF/碰撞网格路径")
+    tool: Optional[dict[str, Any]] = Field(
+        None, description="可选末端工具（同 PUT /api/model/tool）"
+    )
+    scene: Optional[dict[str, Any]] = Field(
+        None, description="可选初始场景；默认空障碍物"
+    )
+    plan_defaults: Optional[dict[str, Any]] = Field(
+        None, description="可选规划默认参数；默认复制 examples/plan_defaults.yaml"
+    )
+    start_q: Optional[list[float]] = Field(None, description="GUI/对比用起点")
+    goal_q: Optional[list[float]] = Field(None, description="GUI/对比用终点")
+    from_path: Optional[str] = Field(
+        None,
+        description="从已有 robot.yaml 导入（可与 id/label/name 联用；忽略 dh/q_*）",
+    )
+    activate: bool = Field(True, description="创建成功后立即 load-profile 激活")
+    overwrite: bool = Field(False, description="覆盖已存在的同名用户构型")
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "id": "my_6r",
+                    "label": "我的六轴",
+                    "source": "dh",
+                    "joint_names": ["j1", "j2", "j3", "j4", "j5", "j6"],
+                    "q_min": [-3.14, -1.57, -1.57, -3.14, -1.57, -3.14],
+                    "q_max": [3.14, 1.57, 1.57, 3.14, 1.57, 3.14],
+                    "dh": [
+                        {"alpha": 0.0, "a": 0.0, "d": 0.15, "theta_offset": 0.0},
+                        {
+                            "alpha": -1.57079632679,
+                            "a": 0.0,
+                            "d": 0.0,
+                            "theta_offset": 0.0,
+                        },
+                        {"alpha": 0.0, "a": 0.35, "d": 0.0, "theta_offset": 0.0},
+                        {
+                            "alpha": -1.57079632679,
+                            "a": 0.0,
+                            "d": 0.30,
+                            "theta_offset": 0.0,
+                        },
+                        {
+                            "alpha": 1.57079632679,
+                            "a": 0.0,
+                            "d": 0.0,
+                            "theta_offset": 0.0,
+                        },
+                        {
+                            "alpha": -1.57079632679,
+                            "a": 0.0,
+                            "d": 0.08,
+                            "theta_offset": 0.0,
+                        },
+                    ],
+                    "activate": True,
+                }
+            ]
+        }
+    }
 
 
 class ObstacleBody(BaseModel):

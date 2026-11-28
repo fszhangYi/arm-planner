@@ -27,6 +27,7 @@ from arm_planner.web.api_models import (
     CaseDirBody,
     CompareBody,
     CompareSelectBody,
+    CreateRobotProfileBody,
     ExecutionAnalyzeBody,
     ExecutionExportBody,
     ExecutionPlayBody,
@@ -99,7 +100,7 @@ API_DESCRIPTION = (
     "- OpenAPI JSON：[`/openapi.json`](/openapi.json)\n"
     "- 服务目录：[`GET /api`](/api)\n\n"
     "## 典型调用链\n\n"
-    "1. `POST /api/runtime/load-profile`（`demo_6r` | `elite_cs66`）\n"
+    "1. （可选）`POST /api/runtime/profiles` 创建机械臂构型；或 `POST /api/runtime/load-profile`（`demo_6r` | `elite_cs66` | 用户 id）\n"
     "2. （可选）`PUT /api/model/tool`、`PUT /api/scene`（场景默认持久化到用户目录）\n"
     "3. `POST /api/plan/run` → 成功时**自动**生成时间轨迹\n"
     "4. `GET /api/plan/last` / `GET /api/plan/last/trajectory`\n"
@@ -256,7 +257,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "GET /api/execution/stream",
                 ],
                 "runtime": [
-                    "/api/runtime/profiles",
+                    "GET|POST /api/runtime/profiles",
+                    "DELETE /api/runtime/profiles/{id}",
                     "/api/runtime/load-profile",
                     "/api/runtime/load-case",
                     "/api/runtime/load-examples",
@@ -268,8 +270,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 ],
             },
             "typical_flow": [
+                "POST /api/runtime/profiles（可选：创建机械臂构型）",
                 "POST /api/runtime/load-profile",
-                "PUT /api/scene (optional)",
+                "PUT /api/model/tool（可选）",
+                "PUT /api/scene（可选）",
                 "POST /api/plan/run",
                 "GET /api/plan/last/trajectory",
                 "GET /api/plan/last/workspace_viz",
@@ -803,51 +807,35 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
 
     # ---- runtime ----
     def _profiles() -> list[dict[str, Any]]:
-        return [
-            {
-                "id": "demo_6r",
-                "label": "示例 6R",
-                "description": "DH 六轴示教示例（默认）",
-                "default": True,
-                "start_q": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                "goal_q": [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1],
-            },
-            {
-                "id": "elite_cs66",
-                "label": "Elite CS66",
-                "description": "精英 CS66 MDH 构型",
-                "default": False,
-                "start_q": [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060],
-                "goal_q": [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061],
-            },
-        ]
+        from arm_planner.runtime.profiles import list_all_profiles
+
+        return list_all_profiles()
 
     def _load_profile(profile_id: str) -> dict[str, Any]:
         from arm_planner.paths import profile_config_dir
+        from arm_planner.runtime.profiles import (
+            builtin_bundle_paths,
+            get_profile_meta,
+            user_bundle_paths,
+        )
 
-        ex = examples_dir()
-        profiles = {p["id"]: p for p in _profiles()}
-        if profile_id not in profiles:
+        meta = get_profile_meta(profile_id)
+        if meta is None:
             raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
-        meta = profiles[profile_id]
         svc = get_service()
-        if profile_id == "demo_6r":
-            loaded = svc.load_examples_bundle(
-                ex / "robot_dh_6r.yaml",
-                ex / "scene_table.yaml",
-                ex / "plan_defaults.yaml",
-                profile_id=profile_id,
-            )
-        elif profile_id == "elite_cs66":
-            case = ex / "cs66"
-            loaded = svc.load_examples_bundle(
-                case / "robot_cs66.yaml",
-                case / "scene_cs66.yaml",
-                case / "plan_defaults.yaml",
-                profile_id=profile_id,
-            )
-        else:
-            raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
+        try:
+            if meta.get("builtin"):
+                robot_yaml, scene_yaml, plan_yaml = builtin_bundle_paths(profile_id)
+            else:
+                robot_yaml, scene_yaml, plan_yaml = user_bundle_paths(profile_id)
+        except (KeyError, FileNotFoundError) as exc:
+            raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404) from exc
+        loaded = svc.load_examples_bundle(
+            robot_yaml,
+            scene_yaml,
+            plan_yaml,
+            profile_id=profile_id,
+        )
         override = profile_config_dir(profile_id) / "scene.yaml"
         return {
             "profile": meta,
@@ -871,6 +859,59 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "last": last_id,
             "startup": last_id or default_id,
         }
+
+    @app.post(
+        "/api/runtime/profiles",
+        tags=["runtime"],
+        summary="创建机械臂构型",
+        description=(
+            "按 DH/MDH 参数（或 from_path 导入 robot.yaml）创建**用户构型**，"
+            "持久化到用户目录 `configs/user_profiles/<id>/`，"
+            "随后可被 `GET/POST /api/runtime/profiles` 与 `load-profile` 使用。"
+            "不可覆盖内置 `demo_6r` / `elite_cs66`。"
+        ),
+    )
+    def create_profile(body: CreateRobotProfileBody) -> dict[str, Any]:
+        from arm_planner.runtime.profiles import create_user_profile
+
+        payload = body.model_dump()
+        try:
+            created = create_user_profile(
+                payload, overwrite=bool(payload.get("overwrite"))
+            )
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        except FileExistsError as exc:
+            raise ServiceError("conflict", str(exc), 409) from exc
+        except PermissionError as exc:
+            raise ServiceError("forbidden", str(exc), 403) from exc
+        except FileNotFoundError as exc:
+            raise ServiceError("not_found", str(exc), 404) from exc
+        except Exception as exc:
+            raise ServiceError("validation_error", f"构型无效: {exc}", 400) from exc
+
+        out: dict[str, Any] = {"ok": True, "created": created}
+        if body.activate:
+            out["activated"] = _load_profile(created["id"])
+        return out
+
+    @app.delete(
+        "/api/runtime/profiles/{profile_id}",
+        tags=["runtime"],
+        summary="删除用户机械臂构型",
+        description="仅可删除用户创建的构型；内置 demo_6r / elite_cs66 不可删。",
+    )
+    def delete_profile(profile_id: str) -> dict[str, Any]:
+        from arm_planner.runtime.profiles import delete_user_profile
+
+        try:
+            return delete_user_profile(profile_id)
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        except PermissionError as exc:
+            raise ServiceError("forbidden", str(exc), 403) from exc
+        except FileNotFoundError as exc:
+            raise ServiceError("unknown_profile", str(exc), 404) from exc
 
     @app.post(
         "/api/scene/reset",
