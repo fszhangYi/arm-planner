@@ -24,6 +24,7 @@ from arm_planner.service import PlanningService, ServiceError
 from arm_planner.web.api_models import (
     AdapterPreviewBody,
     ApiCatalogOut,
+    CaseDirBody,
     CompareBody,
     CompareSelectBody,
     ExecutionAnalyzeBody,
@@ -34,6 +35,7 @@ from arm_planner.web.api_models import (
     ExecutionStopBody,
     ExecutionTelemetryBody,
     ExportBody,
+    ExportJsonBody,
     LoginBody,
     PathBody,
     PlanParamsBody,
@@ -230,12 +232,13 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/plan/compare/last",
                     "/api/plan/compare/select",
                     "/api/plan/export/png",
+                    "/api/plan/export/json",
                 ],
                 "trajectory": [
                     "GET|PUT /api/plan/trajectory/defaults",
                     "POST /api/plan/trajectory",
                     "GET /api/plan/last/trajectory",
-                    "POST /api/plan/last/trajectory/verify",
+                    "GET|POST /api/plan/last/trajectory/verify",
                     "GET /api/plan/last/timed_trajectory_fk",
                 ],
                 "execution": [
@@ -255,6 +258,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "runtime": [
                     "/api/runtime/profiles",
                     "/api/runtime/load-profile",
+                    "/api/runtime/load-case",
                     "/api/runtime/load-examples",
                     "/api/runtime/load-cs66",
                     "/api/runtime/models-status",
@@ -423,6 +427,15 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     )
     def plan_last_trajectory(include_samples: bool = True) -> dict[str, Any]:
         return get_service().get_last_trajectory(include_samples=include_samples)
+
+    @app.get(
+        "/api/plan/last/trajectory/verify",
+        tags=["trajectory"],
+        summary="读取最近一次轨迹碰撞复核结果",
+        description="不重新检测；返回缓存的 collision_verify。尚无结果时 404。",
+    )
+    def plan_trajectory_verify_get() -> dict[str, Any]:
+        return get_service().get_last_trajectory_verify()
 
     @app.post(
         "/api/plan/last/trajectory/verify",
@@ -717,6 +730,22 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         files = export_plan_pngs(result, views=body.views)
         return {"ok": True, "files": files}
 
+    @app.post(
+        "/api/plan/export/json",
+        tags=["plan"],
+        summary="导出规划结果 JSON",
+        description=(
+            "将最近 PlanResult（可选附带 TimedTrajectory）写入用户 exports 目录，"
+            "返回文件路径。"
+        ),
+    )
+    def export_json(body: ExportJsonBody) -> dict[str, Any]:
+        return get_service().export_plan_json(
+            job_id=body.job_id,
+            include_trajectory=body.include_trajectory,
+            include_samples=body.include_samples,
+        )
+
     # ---- model ----
     @app.get("/api/model", tags=["model"], summary="当前机械臂摘要")
     def get_model() -> dict[str, Any]:
@@ -865,6 +894,30 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post("/api/runtime/load-profile", tags=["runtime"], summary="加载构型包")
     def load_profile(body: ProfileBody) -> dict[str, Any]:
         return _load_profile(body.id)
+
+    @app.post(
+        "/api/runtime/load-case",
+        tags=["runtime"],
+        summary="从案例目录加载 robot/scene/defaults",
+        description=(
+            "对应 CLI `--case` / `load_case_dir`："
+            "目录内 robot.yaml、scene.yaml、plan_defaults.yaml（存在则加载）。"
+        ),
+    )
+    def load_case(body: CaseDirBody) -> dict[str, Any]:
+        from pathlib import Path as _Path
+
+        case = _Path(body.path)
+        if not case.is_dir():
+            raise ServiceError("not_found", f"案例目录不存在: {body.path}", 404)
+        loaded = get_service().load_case_dir(case)
+        if not loaded:
+            raise ServiceError(
+                "validation_error",
+                "目录内未找到 robot.yaml / scene.yaml / plan_defaults.yaml",
+                400,
+            )
+        return {"ok": True, "path": str(case.resolve()), "loaded": loaded}
 
     @app.post("/api/runtime/load-examples", tags=["runtime"], summary="加载示例 6R（兼容）")
     def load_examples() -> dict[str, Any]:

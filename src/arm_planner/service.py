@@ -167,16 +167,32 @@ class PlanningService:
     def load_case_dir(self, case_dir: str | Path) -> dict[str, Any]:
         case_dir = Path(case_dir)
         out: dict[str, Any] = {}
-        robot_path = case_dir / "robot.yaml"
-        scene_path = case_dir / "scene.yaml"
-        plan_path = case_dir / "plan_defaults.yaml"
-        # also accept examples layout filenames via explicit helpers
-        if robot_path.exists():
+
+        def _pick(*names: str) -> Optional[Path]:
+            for name in names:
+                p = case_dir / name
+                if p.exists():
+                    return p
+            # glob fallbacks (examples/cs66 style)
+            for pattern in names:
+                if "*" in pattern or "?" in pattern:
+                    hits = sorted(case_dir.glob(pattern))
+                    if hits:
+                        return hits[0]
+            return None
+
+        robot_path = _pick("robot.yaml", "robot_*.yaml")
+        scene_path = _pick("scene.yaml", "scene_*.yaml")
+        plan_path = _pick("plan_defaults.yaml", "*plan*defaults*.yaml")
+        if robot_path is not None:
             out["robot"] = self.load_robot(robot_path)
-        if scene_path.exists():
+            out["robot_path"] = str(robot_path)
+        if scene_path is not None:
             out["scene"] = self.load_scene(scene_path)
-        if plan_path.exists():
+            out["scene_path"] = str(scene_path)
+        if plan_path is not None:
             out["defaults"] = self.load_plan_defaults(plan_path)
+            out["defaults_path"] = str(plan_path)
         return out
 
     def load_examples_bundle(
@@ -785,6 +801,69 @@ class PlanningService:
         if "collision_verify" not in out and verify is not None:
             out["collision_verify"] = dict(verify)
         return out
+
+    def get_last_trajectory_verify(self) -> dict[str, Any]:
+        """Return last collision-verify report without re-running checks."""
+        with self._lock:
+            verify = self.last_trajectory_verify
+            traj = self.last_trajectory
+        if verify is None:
+            # Fall back to verify attached on trajectory object
+            if traj is not None and isinstance(traj.collision_verify, dict):
+                verify = dict(traj.collision_verify)
+        if verify is None:
+            raise ServiceError(
+                "not_found",
+                "尚无轨迹碰撞复核结果（请先生成轨迹或调用 verify）",
+                404,
+            )
+        return {"ok": True, "collision_verify": dict(verify)}
+
+    def export_plan_json(
+        self,
+        *,
+        job_id: Optional[str] = None,
+        include_trajectory: bool = True,
+        include_samples: bool = False,
+    ) -> dict[str, Any]:
+        """Write last PlanResult (+ optional trajectory) to user exports dir."""
+        import json
+        from datetime import datetime, timezone
+
+        from arm_planner.paths import ensure_user_dirs
+
+        with self._lock:
+            result = self.last_result
+            traj = self.last_trajectory
+            verify = self.last_trajectory_verify
+        if result is None:
+            raise ServiceError("not_found", "尚无规划结果", 404)
+        if job_id and job_id != result.job_id:
+            raise ServiceError("not_found", "job_id 不匹配最近结果", 404)
+        dirs = ensure_user_dirs()
+        out_dir = Path(dirs["exports"]) / result.job_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, Any] = {
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "plan": result.to_dict(),
+        }
+        if include_trajectory and traj is not None:
+            tdict = traj.to_dict(include_samples=include_samples)
+            if "collision_verify" not in tdict and verify is not None:
+                tdict["collision_verify"] = dict(verify)
+            payload["trajectory"] = tdict
+        path = out_dir / "plan.json"
+        path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return {
+            "ok": True,
+            "job_id": result.job_id,
+            "path": str(path),
+            "include_trajectory": bool(include_trajectory and traj is not None),
+            "include_samples": bool(include_samples),
+        }
 
     def _execution_adapters(self) -> dict[str, Any]:
         """id → adapter instance (preview-capable; live gated per adapter)."""

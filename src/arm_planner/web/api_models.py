@@ -286,6 +286,26 @@ class ExportBody(BaseModel):
     )
 
 
+class ExportJsonBody(BaseModel):
+    job_id: Optional[str] = Field(None, description="可选，须与最近一次规划 job_id 一致")
+    include_trajectory: bool = Field(
+        True, description="是否附带最近 TimedTrajectory（若有）"
+    )
+    include_samples: bool = Field(
+        False, description="轨迹是否包含全量 samples（文件可能较大）"
+    )
+
+
+class CaseDirBody(BaseModel):
+    path: str = Field(
+        ...,
+        description=(
+            "案例目录：优先 robot.yaml / scene.yaml / plan_defaults.yaml；"
+            "也接受 robot_*.yaml、scene_*.yaml（如 examples/cs66）"
+        ),
+    )
+
+
 class PreviewBody(BaseModel):
     q: list[float] = Field(..., description="关节角 (rad)")
 

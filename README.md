@@ -49,9 +49,11 @@ UI 图标由 `tools/generate_icons.py`（pycairo）生成；结果「三维」�
 2. （可选）`PUT /api/model/tool`、`PUT /api/scene`
 3. `POST /api/plan/run`（`start` / `goal` 为关节角 rad 数组）
 4. `GET /api/plan/last` 或 `GET /api/plan/last/trajectory_fk`
-5. （可选执行契约）`POST /api/execution/export` → 控臂客户端本地执行
-6. （跟踪）**拉** `POST /api/execution/sessions/analyze`；或 **推**  
-   `POST /api/execution/sessions` → `.../telemetry` → `.../complete`
+5. （可选）`POST /api/plan/export/json` 落盘规划/轨迹；`GET|POST …/trajectory/verify`
+6. （可选执行契约）`POST /api/execution/export` → 控臂客户端本地执行
+7. （跟踪）**拉** `POST /api/execution/sessions/analyze`；或 **推**  
+   `POST /api/execution/sessions` → `.../telemetry` → `.../complete`  
+   自定义案例目录：`POST /api/runtime/load-case` `{ "path" }`
 
 本服务**不连接真机**（不读 30004、不写 reverse）。跟踪说明见 [`跟踪监控方案.md`](跟踪监控方案.md)。
 
