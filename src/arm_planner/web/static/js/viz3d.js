@@ -173,7 +173,10 @@
     hostEl = container;
     hintEl = hint || null;
     const w = Math.max(320, container.clientWidth || 640);
-    const h = Math.max(380, Math.floor(w * 0.62));
+    const h = Math.max(
+      320,
+      container.clientHeight || Math.floor(w * 0.75)
+    );
 
     scene = new THREE.Scene();
     const bootTheme =
@@ -244,6 +247,14 @@
     bindDrawEvents(renderer.domElement);
 
     window.addEventListener("resize", resize);
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(function () {
+        resize();
+      });
+      ro.observe(container);
+    }
+    // Defer once so flex layout has settled
+    setTimeout(resize, 0);
     animate(0);
     setHint("三维就绪：加载 CS66 或运行规划后显示机械臂");
   }
@@ -251,10 +262,11 @@
   function resize() {
     if (!hostEl || !renderer || !camera) return;
     const w = Math.max(320, hostEl.clientWidth || 640);
-    const h = Math.max(380, Math.floor(w * 0.62));
+    // Fill the host box (flex layout), not a fixed width aspect ratio
+    const h = Math.max(320, hostEl.clientHeight || Math.floor(w * 0.75));
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
   }
 
   function disposeObject(obj) {

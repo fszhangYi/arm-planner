@@ -333,9 +333,18 @@ function applyTheme(theme) {
   const t = theme === "light" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", t);
   savePrefs({ theme: t });
+  const label = t === "light" ? "深色" : "浅色";
   const btn = document.getElementById("btnTheme");
-  if (btn) btn.textContent = t === "light" ? "深色" : "浅色";
+  if (btn) btn.textContent = label;
+  const btnAcc = document.getElementById("btnAcceptTheme");
+  if (btnAcc) btnAcc.textContent = label;
   if (window.ArmViz && ArmViz.setTheme) ArmViz.setTheme(t);
+  // Canvas may need a layout pass after chrome color/size shifts
+  if (window.ArmViz && ArmViz.resize) {
+    setTimeout(function () {
+      ArmViz.resize();
+    }, 30);
+  }
 }
 
 function restoreUiPrefs() {
@@ -426,6 +435,9 @@ function renderAcceptList() {
 
 function openAcceptModal() {
   renderAcceptList();
+  const t = document.documentElement.getAttribute("data-theme") || "dark";
+  const btnAcc = document.getElementById("btnAcceptTheme");
+  if (btnAcc) btnAcc.textContent = t === "light" ? "深色" : "浅色";
   const m = document.getElementById("acceptModal");
   if (m) {
     m.hidden = false;
@@ -668,60 +680,291 @@ function applyRecordPreset(name) {
   notify(name === "preview" ? "已套用「快速预览」" : "已套用「清晰演示」", "info", 1800);
 }
 
-async function runProductDemo() {
-  const btn = document.getElementById("btnDemo");
-  if (btn) btn.disabled = true;
-  closeHelpModal();
-  setStatus("演示准备中…", "info");
-  try {
-    const prefer = ["elite_cs66", "demo_6r"];
-    let pid = null;
-    for (let i = 0; i < prefer.length; i++) {
-      if (profileCatalog.some(function (p) { return p.id === prefer[i]; })) {
-        pid = prefer[i];
-        break;
-      }
+let demoTour = {
+  active: false,
+  step: 0,
+  wait: null,
+  target: null,
+};
+
+function demoSleep(ms) {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, ms);
+  });
+}
+
+function pickDemoProfileId() {
+  const prefer = ["elite_cs66", "demo_6r"];
+  for (let i = 0; i < prefer.length; i++) {
+    if (profileCatalog.some(function (p) { return p.id === prefer[i]; })) {
+      return prefer[i];
     }
-    if (!pid && profileCatalog[0]) pid = profileCatalog[0].id;
-    if (!pid) throw new Error("没有可用构型");
-    await loadProfileById(pid, { silent: true });
-    const demoScene = {
-      frame: "world",
-      collision_mode: pid === "elite_cs66" ? "mesh" : "sphere_approx",
-      check_self_collision: pid === "elite_cs66",
-      obstacles: [
-        {
-          id: "table",
-          type: "aabb",
-          enabled: true,
-          xyz: [0.45, 0.1, 0.05],
-          rpy: [0, 0, 0],
-          size: [0.35, 0.4, 0.08],
-        },
-        {
-          id: "pillar",
-          type: "aabb",
-          enabled: true,
-          xyz: [0.28, -0.15, 0.35],
-          rpy: [0, 0, 0],
-          size: [0.1, 0.1, 0.4],
-        },
-      ],
-    };
-    await api("/api/scene?persist=false", {
-      method: "PUT",
-      body: JSON.stringify(demoScene),
-    });
-    await refreshModelScene();
-    const vizTab = document.querySelector('.tab[data-tab="viz"]');
-    if (vizTab) vizTab.click();
-    await runPlan();
-    openRecordPanel({ preset: "demo" });
-    notify("演示完成 · 可回放；已打开「录像」可导出 MP4", "ok", 4200);
+  }
+  return (profileCatalog[0] && profileCatalog[0].id) || null;
+}
+
+function layoutDemoHighlight() {
+  const ring = document.getElementById("demoRing");
+  const annot = document.getElementById("demoAnnot");
+  if (!ring || !annot || !demoTour.active) return;
+  const el = demoTour.target;
+  const pad = 8;
+  let r;
+  if (el && el.getBoundingClientRect) {
+    r = el.getBoundingClientRect();
+  } else {
+    r = { top: 80, left: 24, width: 280, height: 80, right: 304, bottom: 160 };
+  }
+  const top = Math.max(8, r.top - pad);
+  const left = Math.max(8, r.left - pad);
+  const width = Math.max(40, Math.min(window.innerWidth - left - 8, r.width + pad * 2));
+  const height = Math.max(36, Math.min(window.innerHeight - top - 8, r.height + pad * 2));
+  ring.style.top = top + "px";
+  ring.style.left = left + "px";
+  ring.style.width = width + "px";
+  ring.style.height = height + "px";
+
+  const aw = annot.offsetWidth || 320;
+  const ah = annot.offsetHeight || 180;
+  let ax = r.right + 14;
+  let ay = Math.max(12, r.top);
+  if (ax + aw > window.innerWidth - 12) ax = r.left - aw - 14;
+  if (ax < 12) ax = 12;
+  if (ay + ah > window.innerHeight - 12) ay = Math.max(12, window.innerHeight - ah - 12);
+  // If overlap with box, place below
+  const overlap =
+    ax < left + width && ax + aw > left && ay < top + height && ay + ah > top;
+  if (overlap) {
+    ay = Math.min(window.innerHeight - ah - 12, top + height + 12);
+    ax = Math.min(Math.max(12, left), window.innerWidth - aw - 12);
+  }
+  annot.style.left = ax + "px";
+  annot.style.top = ay + "px";
+}
+
+function showDemoStepUi(step, index, total) {
+  const tour = document.getElementById("demoTour");
+  const kicker = document.getElementById("demoAnnotKicker");
+  const title = document.getElementById("demoAnnotTitle");
+  const body = document.getElementById("demoAnnotBody");
+  const next = document.getElementById("btnDemoNext");
+  if (tour) tour.hidden = false;
+  if (kicker) kicker.textContent = "演示 " + (index + 1) + " / " + total;
+  if (title) title.textContent = step.title;
+  if (body) body.textContent = step.body;
+  if (next) {
+    next.disabled = !!step.busy;
+    next.textContent = step.nextLabel || (index >= total - 1 ? "完成" : "下一步");
+  }
+  const el = step.selector ? document.querySelector(step.selector) : null;
+  demoTour.target = el;
+  if (el && el.scrollIntoView) {
+    el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }
+  requestAnimationFrame(function () {
+    layoutDemoHighlight();
+    setTimeout(layoutDemoHighlight, 280);
+  });
+}
+
+function endDemoTour(msg) {
+  demoTour.active = false;
+  const tour = document.getElementById("demoTour");
+  if (tour) tour.hidden = true;
+  demoTour.target = null;
+  if (demoTour.wait) {
+    const w = demoTour.wait;
+    demoTour.wait = null;
+    w(false);
+  }
+  const btn = document.getElementById("btnDemo");
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = "演示";
+  }
+  if (msg) setStatus(msg, "ok");
+}
+
+function waitDemoAdvance() {
+  return new Promise(function (resolve) {
+    demoTour.wait = resolve;
+  });
+}
+
+async function applyDemoScene(pid) {
+  const demoScene = {
+    frame: "world",
+    collision_mode: pid === "elite_cs66" ? "mesh" : "sphere_approx",
+    check_self_collision: pid === "elite_cs66",
+    obstacles: [
+      {
+        id: "table",
+        type: "aabb",
+        enabled: true,
+        xyz: [0.45, 0.1, 0.05],
+        rpy: [0, 0, 0],
+        size: [0.35, 0.4, 0.08],
+      },
+      {
+        id: "pillar",
+        type: "aabb",
+        enabled: true,
+        xyz: [0.28, -0.15, 0.35],
+        rpy: [0, 0, 0],
+        size: [0.1, 0.1, 0.4],
+      },
+    ],
+  };
+  await api("/api/scene?persist=false", {
+    method: "PUT",
+    body: JSON.stringify(demoScene),
+  });
+  await refreshModelScene();
+}
+
+async function runProductDemo() {
+  if (demoTour.active) {
+    endDemoTour("已结束演示");
+    return;
+  }
+  closeHelpModal();
+  closeCoachModal(true);
+  const btn = document.getElementById("btnDemo");
+  if (btn) {
+    btn.textContent = "停止";
+  }
+  demoTour.active = true;
+  demoTour.step = 0;
+  window.addEventListener("resize", layoutDemoHighlight);
+
+  const pid = pickDemoProfileId();
+  const steps = [
+    {
+      title: "五步主路径",
+      body: "顶栏这五个步骤就是日常用法：模型 → 场景 → 规划 → 轨迹回放 → 导出录像。后面会按顺序圈出对应设置区。",
+      selector: ".workflow-steps",
+      wf: "model",
+    },
+    {
+      title: "① 选择机械臂构型",
+      body: "这里切换内置或用户构型。演示会加载 CS66（或演示六轴），左侧会显示模型摘要。",
+      selector: ".profile-select",
+      wf: "model",
+      run: async function () {
+        if (!pid) throw new Error("没有可用构型");
+        setStatus("演示：正在加载构型…", "info");
+        await loadProfileById(pid, { silent: true });
+        await demoSleep(600);
+      },
+    },
+    {
+      title: "已加载的机器人",
+      body: "左栏「机器人」卡片是当前模型：名称、自由度、工具。关节限位可展开微调，一般保持默认即可。",
+      selector: "#modelCard",
+      wf: "model",
+    },
+    {
+      title: "② 场景与障碍（可选）",
+      body: "空场景也可以规划。演示会放入桌面与立柱两个示例障碍。也可在三维里用「球/盒障碍」手绘。",
+      selector: "#sceneBlock",
+      wf: "scene",
+      run: async function () {
+        setStatus("演示：正在布置示例障碍…", "info");
+        await applyDemoScene(pid);
+        const vizTab = document.querySelector('.tab[data-tab="viz"]');
+        if (vizTab) vizTab.click();
+        await demoSleep(800);
+      },
+    },
+    {
+      title: "三维里也能画障碍",
+      body: "把「绘制」改成球障碍或盒障碍，在画布上拖一下即可。现在保持「旋转」用来观察。",
+      selector: ".viz-toolbar",
+      wf: "scene",
+    },
+    {
+      title: "③ 起终点与规划",
+      body: "中栏改起点/终点位姿，算法默认可先不管。点「运行规划」（或 Ctrl+Enter）。下一步会真正跑一次，稍等即可。",
+      selector: "#planPanel",
+      wf: "plan",
+    },
+    {
+      title: "正在运行规划",
+      body: "规划在本机计算避障路径，成功后会自动生成可播放的时间轨迹。请稍候，不必催进度。",
+      selector: ".plan-actions-card",
+      wf: "plan",
+      busy: true,
+      nextLabel: "规划中…",
+      run: async function () {
+        await runPlan();
+        await demoSleep(500);
+      },
+    },
+    {
+      title: "④ 三维轨迹回放",
+      body: "画布中青虚线是路径，琥珀线是时间轨迹。可用暂停/重播和倍速慢慢看。步骤条点「轨迹」也会回到这里。",
+      selector: "#vizHost",
+      wf: "traj",
+      run: async function () {
+        const vizTab = document.querySelector('.tab[data-tab="viz"]');
+        if (vizTab) vizTab.click();
+        await demoSleep(400);
+        if (ArmViz.resize) ArmViz.resize();
+      },
+    },
+    {
+      title: "⑤ 导出多机位录像",
+      body: "打开「录像」，用「清晰演示」预设导出 MP4。不着急：看清回放再导出即可。",
+      selector: "#btnRecordOpen",
+      wf: "export",
+      nextLabel: "完成",
+      run: async function () {
+        openRecordPanel({ preset: "demo" });
+        await demoSleep(400);
+      },
+    },
+  ];
+
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      if (!demoTour.active) return;
+      demoTour.step = i;
+      const step = steps[i];
+      if (step.wf) focusWorkflowStep(step.wf);
+      showDemoStepUi(step, i, steps.length);
+      if (step.run) {
+        const next = document.getElementById("btnDemoNext");
+        if (next && step.busy) {
+          next.disabled = true;
+          next.textContent = step.nextLabel || "请稍候…";
+        }
+        try {
+          await step.run();
+        } catch (e) {
+          throw e;
+        }
+        if (!demoTour.active) return;
+        if (next) {
+          next.disabled = false;
+          next.textContent = i >= steps.length - 1 ? "完成" : "下一步";
+        }
+        showDemoStepUi(
+          Object.assign({}, step, { busy: false, nextLabel: i >= steps.length - 1 ? "完成" : "下一步" }),
+          i,
+          steps.length
+        );
+      }
+      const go = await waitDemoAdvance();
+      if (!go) return;
+    }
+    endDemoTour("演示结束 · 可继续改场景或导出录像");
+    notify("演示走完五步 · 可自行回放或导出 MP4", "ok", 4500);
   } catch (e) {
+    endDemoTour("");
     setStatus(e.message || String(e), "err");
   } finally {
-    if (btn) btn.disabled = false;
+    window.removeEventListener("resize", layoutDemoHighlight);
+    if (demoTour.active) endDemoTour("");
   }
 }
 
@@ -2769,8 +3012,10 @@ document.querySelectorAll(".tab").forEach(function (btn) {
     btn.classList.add("active");
     document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "viz") {
-      ArmViz.resize();
-      drawEndpointPosesLive();
+      setTimeout(function () {
+        ArmViz.resize();
+        drawEndpointPosesLive();
+      }, 0);
     }
   });
 });
@@ -3547,6 +3792,10 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
     const coachOpen = document.getElementById("coachModal") && !document.getElementById("coachModal").hidden;
     const acceptOpen = document.getElementById("acceptModal") && !document.getElementById("acceptModal").hidden;
     if (ev.key === "Escape") {
+      if (demoTour.active) {
+        endDemoTour("已结束演示");
+        return;
+      }
       if (coachOpen) {
         closeCoachModal(true);
         return;
@@ -3611,6 +3860,21 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
   if (btnDemo) {
     btnDemo.addEventListener("click", function () {
       runProductDemo().catch(function () {});
+    });
+  }
+  const btnDemoNext = document.getElementById("btnDemoNext");
+  if (btnDemoNext) {
+    btnDemoNext.addEventListener("click", function () {
+      if (!demoTour.wait) return;
+      const w = demoTour.wait;
+      demoTour.wait = null;
+      w(true);
+    });
+  }
+  const btnDemoSkip = document.getElementById("btnDemoSkip");
+  if (btnDemoSkip) {
+    btnDemoSkip.addEventListener("click", function () {
+      endDemoTour("已结束演示");
     });
   }
   const btnHelpDemo = document.getElementById("btnHelpDemo");
@@ -3714,6 +3978,13 @@ document.getElementById("btnTheme").addEventListener("click", function () {
   const cur = document.documentElement.getAttribute("data-theme") || "dark";
   applyTheme(cur === "light" ? "dark" : "light");
 });
+const btnAcceptTheme = document.getElementById("btnAcceptTheme");
+if (btnAcceptTheme) {
+  btnAcceptTheme.addEventListener("click", function () {
+    const cur = document.documentElement.getAttribute("data-theme") || "dark";
+    applyTheme(cur === "light" ? "dark" : "light");
+  });
+}
 document.querySelectorAll(".workflow-step").forEach(function (el) {
   el.addEventListener("click", function () {
     focusWorkflowStep(el.getAttribute("data-step"));

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261129u1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261129u3" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -30,7 +30,7 @@
           <span>构型</span>
           <select id="profileSelect" title="选择机械臂构型 / 示例"></select>
         </label>
-        <button id="btnDemo" class="btn compact primary" type="button" title="一键加载示例构型、障碍并规划" aria-label="一键演示">演示</button>
+        <button id="btnDemo" class="btn compact primary" type="button" title="分步演示：框出设置区并说明" aria-label="分步演示">演示</button>
         <button id="btnAccept" class="btn compact" type="button" title="验收清单">验收</button>
         <button id="btnTheme" class="btn compact" type="button" title="切换浅色/深色主题" aria-label="切换主题">主题</button>
         <a class="btn compact" href="/docs" target="_blank" rel="noopener" title="Swagger API 文档">API</a>
@@ -144,6 +144,7 @@
         <div id="sceneCard" class="info-card">
           <div class="chip-row" id="sceneChips"></div>
         </div>
+        <div id="sceneBlock">
         <div class="subhead">障碍物
           <span class="preset-row">
             <button type="button" id="btnSkipScene" class="btn compact" title="空场景也可规划，标记场景步完成并跳到规划">跳过（空场景）</button>
@@ -151,6 +152,7 @@
         </div>
         <p class="muted scene-hint">障碍可选。三维页用「球/盒障碍」绘制，或保持空场景直接规划。</p>
         <div id="obstacleList" class="obs-list"></div>
+        </div>
 
         <details class="adv">
           <summary>原始 JSON</summary>
@@ -161,7 +163,7 @@
         </details>
       </section>
 
-      <section class="panel">
+      <section class="panel" id="planPanel">
         <h2><img class="icon" src="/icons/plan.png" alt="" />规划</h2>
         <label>规划后端
           <select id="plannerBackend" title="python=当前实现；native=C++ DLL/pyd（L0+Bi-RRT）">
@@ -613,11 +615,28 @@
 
   <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
 
+  <div id="demoTour" class="demo-tour" hidden>
+    <div class="demo-ring" id="demoRing"></div>
+    <aside class="demo-annot" id="demoAnnot" role="dialog" aria-labelledby="demoAnnotTitle">
+      <div class="demo-annot-kicker" id="demoAnnotKicker">演示</div>
+      <h4 id="demoAnnotTitle"></h4>
+      <p id="demoAnnotBody" class="demo-annot-body"></p>
+      <div class="demo-annot-actions">
+        <button type="button" class="btn ghost compact" id="btnDemoSkip">结束演示</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn primary compact" id="btnDemoNext">下一步</button>
+      </div>
+    </aside>
+  </div>
+
   <div id="acceptModal" class="modal" hidden>
     <div class="modal-backdrop" data-accept-close></div>
-    <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="acceptTitle">
-      <h3 id="acceptTitle">验收清单</h3>
-      <p class="muted">对照需求说明勾选；勾选状态保存在本机浏览器。</p>
+    <div class="modal-card help-card accept-card" role="dialog" aria-modal="true" aria-labelledby="acceptTitle">
+      <div class="modal-title-row">
+        <h3 id="acceptTitle">验收清单</h3>
+        <button type="button" class="btn compact" id="btnAcceptTheme" title="切换浅色/深色">浅色</button>
+      </div>
+      <p class="muted">对照需求说明勾选；勾选状态保存在本机浏览器。可用右上角切换主题。</p>
       <ul id="acceptList" class="accept-list"></ul>
       <div class="modal-actions">
         <button type="button" class="btn" id="btnDemoPack">导出演示包 ZIP</button>
@@ -744,7 +763,7 @@
   </div>
 
   <script src="/js/api.js?v=20261129p5"></script>
-  <script src="/js/viz3d.js?v=20261129u1"></script>
-  <script src="/js/app.js?v=20261129u1"></script>
+  <script src="/js/viz3d.js?v=20261129u3"></script>
+  <script src="/js/app.js?v=20261129u3"></script>
 </body>
 </html>
