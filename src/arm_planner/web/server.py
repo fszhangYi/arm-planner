@@ -757,6 +757,29 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             include_samples=body.include_samples,
         )
 
+    @app.post(
+        "/api/plan/export/demo-pack",
+        tags=["plan"],
+        summary="导出演示包 ZIP",
+        description="打包 plan.json、可选 PNG 与最近 playback MP4，响应体为 zip 附件。",
+        response_model=None,
+        responses={200: {"content": {"application/zip": {}}, "description": "演示包"}},
+    )
+    def export_demo_pack(body: Optional[ExportJsonBody] = None) -> FileResponse:
+        meta = get_service().export_demo_pack(
+            job_id=(body.job_id if body is not None else None)
+        )
+        path = Path(meta["path"])
+        return FileResponse(
+            path,
+            media_type="application/zip",
+            filename=path.name,
+            headers={
+                "X-Demo-Pack-Members": ",".join(meta.get("members") or []),
+                "X-Demo-Pack-Job-Id": str(meta.get("job_id") or ""),
+            },
+        )
+
     @app.get(
         "/api/plan/video/cameras",
         tags=["plan"],

@@ -29,6 +29,8 @@
     mirror_y: false,
   };
   let hostEl = null;
+  let themeMode = "dark";
+  let gridHelper = null;
   let frames = [];
   let pathFrames = [];
   let trajFrames = [];
@@ -71,6 +73,41 @@
 
   function setHint(text) {
     if (hintEl) hintEl.textContent = text;
+  }
+
+  function setVizLoading(on, text) {
+    const banner = document.getElementById("vizLoadBanner");
+    const lab = document.getElementById("vizLoadText");
+    if (lab && text) lab.textContent = text;
+    if (banner) banner.hidden = !on;
+    if (hostEl) hostEl.classList.toggle("is-loading", !!on);
+  }
+
+  function setVizEmpty(on) {
+    const empty = document.getElementById("vizEmpty");
+    if (empty) empty.hidden = !on;
+  }
+
+  function themeColors(mode) {
+    if (mode === "light") {
+      return { bg: 0xd7e2ef, gridMajor: 0x0f766e, gridMinor: 0xa8b8cc };
+    }
+    return { bg: 0x080c14, gridMajor: 0x3dd6c6, gridMinor: 0x1a2332 };
+  }
+
+  function setTheme(mode) {
+    themeMode = mode === "light" ? "light" : "dark";
+    const c = themeColors(themeMode);
+    if (!scene) return;
+    scene.background = new THREE.Color(c.bg);
+    if (renderer && renderer.setClearColor) renderer.setClearColor(c.bg, 1);
+    if (gridHelper && gridHelper.material) {
+      const mats = Array.isArray(gridHelper.material)
+        ? gridHelper.material
+        : [gridHelper.material];
+      if (mats[0] && mats[0].color) mats[0].color.setHex(c.gridMajor);
+      if (mats[1] && mats[1].color) mats[1].color.setHex(c.gridMinor);
+    }
   }
 
   function makeAxisLabel(text, colorHex, scale) {
@@ -139,7 +176,13 @@
     const h = Math.max(380, Math.floor(w * 0.62));
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x080c14);
+    const bootTheme =
+      (document.documentElement.getAttribute("data-theme") || "dark") === "light"
+        ? "light"
+        : "dark";
+    themeMode = bootTheme;
+    const bootColors = themeColors(bootTheme);
+    scene.background = new THREE.Color(bootColors.bg);
 
     camera = new THREE.PerspectiveCamera(45, w / h, 0.01, 50);
     camera.position.set(1.2, 0.9, 1.4);
@@ -148,6 +191,7 @@
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
+    if (renderer.setClearColor) renderer.setClearColor(bootColors.bg, 1);
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
@@ -156,10 +200,15 @@
     dir.position.set(1.5, 2.2, 1.2);
     scene.add(dir);
 
-    const grid = new THREE.GridHelper(2.4, 24, 0x3dd6c6, 0x1a2332);
-    grid.material.transparent = true;
-    grid.material.opacity = 0.35;
-    scene.add(grid);
+    gridHelper = new THREE.GridHelper(2.4, 24, bootColors.gridMajor, bootColors.gridMinor);
+    (Array.isArray(gridHelper.material) ? gridHelper.material : [gridHelper.material]).forEach(
+      function (m) {
+        if (!m) return;
+        m.transparent = true;
+        m.opacity = 0.35;
+      }
+    );
+    scene.add(gridHelper);
     scene.add(makeLabeledAxes(0.35, 0.09));
 
     root = new THREE.Group();
@@ -1047,6 +1096,8 @@
     pendingUrdf = url;
     const token = ++loadToken;
     setHint("加载 URDF: " + url + " …");
+    setVizLoading(true, "正在加载网格模型…");
+    setVizEmpty(false);
     const loader = new URDFLoader();
     const pathOnly = String(url).split("?")[0];
     loader.workingPath = pathOnly.replace(/[^/]+$/, "");
@@ -1074,6 +1125,8 @@
         urdfRobot = robot;
         scene.add(urdfRobot);
         stickGroup.visible = false;
+        setVizLoading(false);
+        setVizEmpty(false);
         setHint("已加载网格 " + pathOnly + " · 拖拽旋转 / 滚轮缩放");
         notifyUrdfReady();
         if (frames.length) {
@@ -1084,6 +1137,8 @@
       undefined,
       function (err) {
         if (token !== loadToken) return;
+        setVizLoading(false);
+        setVizEmpty(false);
         setHint("URDF 失败，改用连杆显示: " + (err && err.message ? err.message : err));
         stickGroup.visible = true;
         notifyUrdfReady();
@@ -1717,8 +1772,11 @@
           b.m.needsUpdate = true;
         });
         if (savedBg) scene.background = savedBg;
-        else scene.background = new THREE.Color(0x080c14);
+        else setTheme(themeMode);
         if (savedClear && renderer.setClearColor) renderer.setClearColor(savedClear, 1);
+        else if (renderer.setClearColor) {
+          renderer.setClearColor(themeColors(themeMode).bg, 1);
+        }
         renderer.setPixelRatio(savedPR);
         camera.position.copy(savedPos);
         controls.target.copy(savedTarget);
@@ -1824,6 +1882,9 @@
   global.ArmViz = {
     init: init,
     resize: resize,
+    setTheme: setTheme,
+    setVizEmpty: setVizEmpty,
+    setVizLoading: setVizLoading,
     showTrajectory: showTrajectory,
     showWorkspace: showWorkspace,
     showCollisionHit: showCollisionHit,

@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>arm-planner</title>
+  <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261127c" />
+  <link rel="stylesheet" href="/css/app.css?v=20261129p7" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -16,7 +16,10 @@
     <header class="topbar">
       <div class="brand">
         <img class="icon icon-lg" src="/icons/brand.png" alt="" />
-        <span>arm-planner</span>
+        <div class="brand-text">
+          <span class="brand-name">Arm Planner</span>
+          <span class="brand-tag">仿真路径规划 · 本机 API</span>
+        </div>
       </div>
       <div class="topbar-actions">
         <span id="healthPill" class="pill warn">
@@ -27,12 +30,30 @@
           <span>构型</span>
           <select id="profileSelect" title="选择机械臂构型 / 示例"></select>
         </label>
+        <button id="btnDemo" class="btn compact primary" type="button" title="一键加载示例构型、障碍并规划" aria-label="一键演示">演示</button>
+        <button id="btnAccept" class="btn compact" type="button" title="验收清单">验收</button>
+        <button id="btnTheme" class="btn compact" type="button" title="切换浅色/深色主题" aria-label="切换主题">主题</button>
         <a class="btn compact" href="/docs" target="_blank" rel="noopener" title="Swagger API 文档">API</a>
-        <button id="btnExit" class="btn danger">
-          <img class="icon" src="/icons/exit.png" alt="" />安全退出
+        <button id="btnHelp" class="btn compact" type="button" title="快捷键与帮助 (?)" aria-label="帮助">?</button>
+        <button id="btnExit" class="btn danger" aria-label="退出应用">
+          <img class="icon" src="/icons/exit.png" alt="" />退出
         </button>
       </div>
     </header>
+
+    <nav class="workflow" aria-label="工作流程">
+      <ol class="workflow-steps">
+        <li class="workflow-step" data-step="model"><span class="wf-num">1</span><span class="wf-label">模型</span></li>
+        <li class="workflow-step" data-step="scene"><span class="wf-num">2</span><span class="wf-label">场景</span></li>
+        <li class="workflow-step" data-step="plan"><span class="wf-num">3</span><span class="wf-label">规划</span></li>
+        <li class="workflow-step" data-step="traj"><span class="wf-num">4</span><span class="wf-label">轨迹</span></li>
+        <li class="workflow-step" data-step="export"><span class="wf-num">5</span><span class="wf-label">导出</span></li>
+      </ol>
+      <div class="workflow-right">
+        <span id="activeProfileBadge" class="profile-badge" hidden></span>
+        <p id="workflowHint" class="workflow-hint muted">加载构型后即可规划；成功后可三维回放与多机位录像。</p>
+      </div>
+    </nav>
 
     <main class="layout">
       <section class="panel side-panel">
@@ -61,14 +82,14 @@
             <input id="toolEnabled" type="checkbox" />
             启用工具碰撞
           </label>
-          <p class="muted tool-hint">关闭时只检测机械臂连杆；开启后把工具几何挂到法兰坐标系参与规划避障。</p>
+          <p class="muted tool-hint">关闭时只检测连杆；开启后将末端工具几何挂到法兰坐标系参与避障。</p>
           <div id="toolFields" class="tool-fields" hidden>
             <label>名称
               <input id="toolName" class="mono" value="tool" />
             </label>
             <label class="obs-modal-check">
               <input id="toolUseMesh" type="checkbox" />
-              使用工具 mesh（EFG-C65 STL；不勾选则 OBB 包络）
+              使用工具 mesh（勾选后加载 STL；关闭则用 OBB 包络）
             </label>
             <p id="toolMeshStatus" class="muted tool-hint" hidden></p>
             <label>包络类型（mesh 关闭时）
@@ -229,7 +250,7 @@
           </label>
         </div>
 
-        <details class="adv" id="trajParams" open>
+        <details class="adv" id="trajParams">
           <summary>轨迹生成（路径 → 时间轨迹）</summary>
           <div class="param-grid">
             <label>v_max (rad/s)
@@ -266,7 +287,7 @@
           <p class="muted" style="margin:6px 0 0">规划成功后自动生成时间轨迹，并对<strong>播放用 timed 采样及其邻接段</strong>做碰撞复核（折线几何不变，但采样点集合与规划边检不同）。「复核碰撞」可手动再查。</p>
         </details>
 
-        <details class="adv" id="extraParams" open>
+        <details class="adv" id="extraParams">
           <summary>算法专属参数 <span id="extraAlgoHint" class="muted"></span></summary>
           <div class="param-grid" id="extraParamGrid">
             <label data-extra="goal_bias">goal_bias
@@ -299,27 +320,39 @@
           </div>
         </details>
 
-        <div class="row plan-actions">
-          <button id="btnRun" class="btn primary">
-            <img class="icon" src="/icons/run.png" alt="" />运行
-          </button>
-          <button id="btnCancel" class="btn" disabled>
-            <img class="icon" src="/icons/cancel.png" alt="" />取消
-          </button>
-          <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
-            <img class="icon" src="/icons/compare.png" alt="" />对比
-          </button>
-          <button id="btnExport" class="btn ghost" title="导出当前画布为 PNG">
-            <img class="icon" src="/icons/export.png" alt="" />导出
-          </button>
-          <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
-            <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
-          </button>
-          <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成 CS66 writeServoj 命令流（不连真机）">
-            <img class="icon" src="/icons/adapter.png" alt="" />Adapter 预览
-          </button>
+        <div class="plan-actions-card">
+          <div class="row plan-actions">
+            <button id="btnRun" class="btn primary">
+              <img class="icon" src="/icons/run.png" alt="" />运行规划
+            </button>
+            <button id="btnCancel" class="btn" disabled>
+              <img class="icon" src="/icons/cancel.png" alt="" />取消
+            </button>
+          </div>
+          <div class="row plan-actions secondary">
+            <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
+              <img class="icon" src="/icons/compare.png" alt="" />对比
+            </button>
+            <button id="btnExport" class="btn ghost" title="导出当前画布为 PNG">
+              <img class="icon" src="/icons/export.png" alt="" />导出 PNG
+            </button>
+            <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
+              <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
+            </button>
+            <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成执行命令流（不连真机）">
+              <img class="icon" src="/icons/adapter.png" alt="" />Adapter 预览
+            </button>
+          </div>
+          <p id="planInlineErr" class="field-error" hidden></p>
+          <p id="status" class="status-line muted" role="status"></p>
+          <div id="taskProgress" class="task-progress" hidden>
+            <div class="task-progress-track"><div id="taskProgressBar" class="task-progress-bar"></div></div>
+            <div class="task-progress-row">
+              <span id="taskProgressLabel" class="muted">处理中…</span>
+              <button type="button" id="btnTaskCancel" class="btn compact danger">取消</button>
+            </div>
+          </div>
         </div>
-        <p id="status" class="muted"></p>
       </section>
 
       <section class="panel grow">
@@ -480,13 +513,18 @@
               <button id="btnRecordOpen" class="btn compact" type="button" title="多机位离线录像 MP4">录像</button>
             </div>
             <div id="recordPanel" class="record-panel" hidden>
+              <div class="record-panel-row record-presets">
+                <span class="inline-label">预设</span>
+                <button type="button" class="btn compact" data-record-preset="demo">清晰演示</button>
+                <button type="button" class="btn compact" data-record-preset="preview">快速预览</button>
+              </div>
               <div class="record-panel-row">
                 <span class="inline-label">机位</span>
                 <span id="recordCameras" class="viz-check-group">
                   <label class="inline check"><input type="checkbox" value="iso" checked /><span>iso</span></label>
                   <label class="inline check"><input type="checkbox" value="front" checked /><span>front</span></label>
                   <label class="inline check"><input type="checkbox" value="side" checked /><span>side</span></label>
-                  <label class="inline check"><input type="checkbox" value="top" /><span>top</span></label>
+                  <label class="inline check"><input type="checkbox" value="top" checked /><span>top</span></label>
                   <label class="inline check"><input type="checkbox" value="rear" /><span>rear</span></label>
                 </span>
               </div>
@@ -507,15 +545,30 @@
                 </label>
                 <label class="inline">
                   <span class="inline-label">倍速</span>
-                  <input id="recordSpeed" type="number" min="0.25" max="8" step="0.25" value="1" />
+                  <input id="recordSpeed" type="number" min="0.25" max="8" step="0.25" value="0.5" />
                 </label>
                 <button id="btnRecordStart" class="btn compact primary" type="button">开始录像并下载</button>
               </div>
-              <p class="muted record-hint">GUI 优先抓取 Three.js 画布帧编码 MP4；API 可用 POST /api/plan/last/video（同资产 STL 离屏渲染）</p>
+              <p class="muted record-hint">优先抓取三维画布编码 MP4（与画面同资产）；亦可 POST /api/plan/last/video</p>
             </div>
           </div>
           <div class="viz-stage">
             <div id="vizHost" class="viz-host" aria-label="Three.js workspace"></div>
+            <div id="vizEmpty" class="viz-empty">
+              <div class="viz-empty-title">三维工作区</div>
+              <p class="muted">选择顶部构型，或点「演示」一键跑通规划与回放</p>
+            </div>
+            <div id="vizLoadBanner" class="viz-load-banner" hidden>
+              <div class="spinner" aria-hidden="true"></div>
+              <span id="vizLoadText">正在加载网格…</span>
+            </div>
+            <div id="vizBusy" class="viz-busy" hidden>
+              <div class="viz-busy-card">
+                <div class="spinner" aria-hidden="true"></div>
+                <div id="vizBusyText">规划中…</div>
+                <p class="muted">可随时点「取消」中止</p>
+              </div>
+            </div>
             <div class="viz-legend" aria-label="三维图例">
               <span><i class="lg start sphere"></i>起点</span>
               <span><i class="lg goal diamond"></i>终点</span>
@@ -524,10 +577,90 @@
               <span><i class="lg tool"></i>工具(mesh/OBB)</span>
             </div>
           </div>
-          <p id="vizHint" class="muted viz-hint">青虚线=规划路径 · 琥珀线=时间轨迹 · 播放默认跟轨迹</p>
+          <p id="vizHint" class="muted viz-hint">青虚线=路径 · 琥珀线=轨迹 · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> 运行 · <kbd>?</kbd> 帮助</p>
         </div>
       </section>
     </main>
+
+    <footer class="app-footer">
+      <div class="footer-left">
+        <span id="footerVersion" class="muted">Arm Planner</span>
+        <span class="footer-sep muted">·</span>
+        <a href="/docs" target="_blank" rel="noopener">OpenAPI</a>
+        <span class="footer-sep muted">·</span>
+        <span class="muted">本机仿真 · 非实机认证</span>
+      </div>
+      <div class="footer-right">
+        <span id="footerIp" class="mono" title="监听地址 / 访问地址">IP —</span>
+        <span class="footer-sep muted">·</span>
+        <time id="footerClock" class="mono" datetime="">—</time>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
+
+  <div id="acceptModal" class="modal" hidden>
+    <div class="modal-backdrop" data-accept-close></div>
+    <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="acceptTitle">
+      <h3 id="acceptTitle">验收清单</h3>
+      <p class="muted">对照需求说明勾选；勾选状态保存在本机浏览器。</p>
+      <ul id="acceptList" class="accept-list"></ul>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="btnDemoPack">导出演示包 ZIP</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn primary" data-accept-close>完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="coachModal" class="modal" hidden>
+    <div class="modal-backdrop" data-coach-skip></div>
+    <div class="modal-card coach-card" role="dialog" aria-modal="true" aria-labelledby="coachTitle">
+      <div class="coach-progress"><span id="coachStepDot"></span></div>
+      <h3 id="coachTitle">欢迎使用 Arm Planner</h3>
+      <p id="coachBody" class="coach-body"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-coach-skip>跳过引导</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn" id="btnCoachPrev" hidden>上一步</button>
+        <button type="button" class="btn primary" id="btnCoachNext">下一步</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="helpModal" class="modal" hidden>
+    <div class="modal-backdrop" data-help-close></div>
+    <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+      <h3 id="helpModalTitle">快捷键与流程</h3>
+      <div class="help-grid">
+        <div class="help-block">
+          <div class="subhead">快捷键</div>
+          <ul class="help-list">
+            <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 运行规划</li>
+            <li><kbd>Space</kbd> 暂停 / 继续播放</li>
+            <li><kbd>R</kbd> 三维重播</li>
+            <li><kbd>?</kbd> 打开本帮助</li>
+            <li><kbd>Esc</kbd> 关闭弹窗</li>
+          </ul>
+        </div>
+        <div class="help-block">
+          <div class="subhead">推荐流程</div>
+          <ol class="help-list numbered">
+            <li>点「演示」或顶部选择构型</li>
+            <li>三维里放置障碍，确认起终点</li>
+            <li>运行规划 → 自动生成时间轨迹</li>
+            <li>三维回放，需要时多机位录像</li>
+          </ol>
+        </div>
+      </div>
+      <p class="muted help-note">全部能力仍可通过 Swagger <code>/docs</code> 以 HTTP 调用。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="btnHelpDemo">跑一遍演示</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn primary" data-help-close>知道了</button>
+      </div>
+    </div>
   </div>
 
   <div id="obsModal" class="modal" hidden>
@@ -596,8 +729,8 @@
     </div>
   </div>
 
-  <script src="/js/api.js?v=20261127c"></script>
-  <script src="/js/viz3d.js?v=20261129ab"></script>
-  <script src="/js/app.js?v=20261127c"></script>
+  <script src="/js/api.js?v=20261129p5"></script>
+  <script src="/js/viz3d.js?v=20261129p7"></script>
+  <script src="/js/app.js?v=20261129p7"></script>
 </body>
 </html>

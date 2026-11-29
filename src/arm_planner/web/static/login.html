@@ -3,28 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>登录 — arm-planner</title>
+  <title>登录 — Arm Planner</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css" />
-  <link rel="stylesheet" href="/css/login.css" />
+  <link rel="stylesheet" href="/css/app.css?v=20261129p2" />
+  <link rel="stylesheet" href="/css/login.css?v=20261129p2" />
 </head>
 <body class="login-page">
+  <div class="login-atmosphere" aria-hidden="true"></div>
   <div class="login-main">
     <div class="login-brand">
       <img class="login-logo" src="/icons/brand.png" alt="" />
-      <div class="login-brand-name">arm-planner</div>
-      <div class="muted">机械臂路径规划控制台</div>
+      <div class="login-brand-name">Arm Planner</div>
+      <div class="login-tagline">仿真路径规划工作台</div>
+      <p class="muted login-lead">本机 GUI 与 HTTP API 同进程 · 构型加载 · 避障规划 · 轨迹回放与录像</p>
     </div>
     <form class="login-card" id="loginForm">
       <label>用户名 <input id="username" value="ccs" autocomplete="username" /></label>
       <label>密码 <input id="password" type="password" value="Sbk12345" autocomplete="current-password" /></label>
       <div class="login-error" id="loginError" hidden></div>
       <button class="btn primary" type="submit">
-        <img class="icon" src="/icons/login.png" alt="" />登录
+        <img class="icon" src="/icons/login.png" alt="" />进入工作台
       </button>
     </form>
+    <p class="muted login-foot">未启用鉴权时可直接进入；API 文档见 <code>/docs</code></p>
   </div>
-  <script src="/js/api.js"></script>
-  <script src="/js/login.js"></script>
+  <script src="/js/api.js?v=20261129p2"></script>
+  <script src="/js/login.js?v=20261129p2"></script>
 </body>
 </html>

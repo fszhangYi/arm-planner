@@ -614,12 +614,31 @@ class PlanningService:
         return chosen
 
     def health(self) -> dict[str, Any]:
+        import json as _json
+
+        from arm_planner.paths import config_dir
+
+        bind_host = "127.0.0.1"
+        port = 7050
+        try:
+            host_path = config_dir() / "host.json"
+            if host_path.is_file():
+                data = _json.loads(host_path.read_text(encoding="utf-8"))
+                bind_host = str(data.get("bind_host") or bind_host)
+                port = int(data.get("port") or port)
+        except Exception:  # noqa: BLE001
+            pass
+        name = getattr(self.robot, "name", None) if self.robot else None
         return {
             "ok": True,
             "app": "arm-planner",
             "version": "0.1.0",
             "planning": self.planning,
             "model_loaded": self.robot is not None,
+            "robot_name": name,
+            "bind_host": bind_host,
+            "port": port,
+            "listen": f"{bind_host}:{port}",
         }
 
     def _scene_obstacles(self) -> list[dict[str, Any]]:
@@ -922,6 +941,75 @@ class PlanningService:
             "path": str(path),
             "include_trajectory": bool(include_trajectory and traj is not None),
             "include_samples": bool(include_samples),
+        }
+
+    def export_demo_pack(self, *, job_id: Optional[str] = None) -> dict[str, Any]:
+        """Zip plan JSON (+ optional PNG views + latest playback MP4) for handoff."""
+        import zipfile
+        from datetime import datetime
+
+        from arm_planner.paths import ensure_user_dirs
+        from arm_planner.adapters.matplotlib_export import export_plan_pngs
+
+        meta_json = self.export_plan_json(
+            job_id=job_id, include_trajectory=True, include_samples=False
+        )
+        with self._lock:
+            result = self.last_result
+        if result is None:
+            raise ServiceError("not_found", "尚无规划结果", 404)
+        exports = Path(ensure_user_dirs()["exports"])
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        robot = getattr(result, "robot_name", None) or (
+            getattr(self.robot, "name", None) if self.robot else "arm"
+        )
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(robot))
+        zip_path = exports / f"{safe}_{stamp}_demo_pack.zip"
+        members: list[str] = []
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            plan_path = Path(meta_json["path"])
+            if plan_path.is_file():
+                zf.write(plan_path, arcname="plan.json")
+                members.append("plan.json")
+            try:
+                pngs = export_plan_pngs(result, views=["workspace", "joints"])
+                for _name, p in (pngs or {}).items():
+                    fp = Path(p)
+                    if fp.is_file():
+                        zf.write(fp, arcname=fp.name)
+                        members.append(fp.name)
+            except Exception:  # noqa: BLE001
+                pass
+            # Prefer playback matching this job id
+            vids = sorted(
+                exports.glob(f"{result.job_id}*_playback.mp4"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            if not vids:
+                vids = sorted(
+                    exports.glob("*_playback.mp4"),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )[:1]
+            if vids:
+                zf.write(vids[0], arcname=vids[0].name)
+                members.append(vids[0].name)
+            readme = (
+                "Arm Planner demo pack\n"
+                f"robot={robot}\n"
+                f"job_id={result.job_id}\n"
+                f"exported={stamp}\n"
+                "Contents: plan.json, optional PNG views, optional playback MP4.\n"
+            )
+            zf.writestr("README.txt", readme)
+            members.append("README.txt")
+        return {
+            "ok": True,
+            "job_id": result.job_id,
+            "path": str(zip_path.resolve()),
+            "members": members,
+            "size_bytes": zip_path.stat().st_size if zip_path.is_file() else 0,
         }
 
     def _execution_adapters(self) -> dict[str, Any]:
@@ -1669,37 +1757,46 @@ class PlanningService:
 
         canvas_err: Optional[str] = None
         if prefer_canvas and base_url:
-            try:
-                from arm_planner.viz.canvas_capture import try_capture_canvas_video
+            from arm_planner.viz.canvas_capture import try_capture_canvas_video
 
-                meta = try_capture_canvas_video(
-                    base_url=base_url,
-                    out_path=out_mp4,
-                    source=src,
-                    speed=speed,
-                    fps=fps,
-                    width=width,
-                    height=height,
-                    cameras=cameras,
-                    layout=layout,
-                    show_path=show_path,
-                    show_traj=show_traj,
-                    max_duration_s=max_duration_s,
-                    job_id=jid,
-                )
-                if meta is not None:
-                    meta["ok"] = True
-                    meta["job_id"] = jid
-                    meta["source"] = src
-                    meta["cameras"] = [
-                        c if isinstance(c, str) else str((c or {}).get("id") or "cam")
-                        for c in (cameras or ["iso"])
-                    ][:4]
-                    meta["layout"] = layout
-                    meta["speed"] = float(speed)
-                    return meta
-            except Exception as exc:  # noqa: BLE001
-                canvas_err = str(exc)
+            # One silent retry — WebEngine capture can flake once under load.
+            for attempt in range(2):
+                try:
+                    meta = try_capture_canvas_video(
+                        base_url=base_url,
+                        out_path=out_mp4,
+                        source=src,
+                        speed=speed,
+                        fps=fps,
+                        width=width,
+                        height=height,
+                        cameras=cameras,
+                        layout=layout,
+                        show_path=show_path,
+                        show_traj=show_traj,
+                        max_duration_s=max_duration_s,
+                        job_id=jid,
+                    )
+                    if meta is not None:
+                        meta["ok"] = True
+                        meta["job_id"] = jid
+                        meta["source"] = src
+                        meta["cameras"] = [
+                            c
+                            if isinstance(c, str)
+                            else str((c or {}).get("id") or "cam")
+                            for c in (cameras or ["iso"])
+                        ][:4]
+                        meta["layout"] = layout
+                        meta["speed"] = float(speed)
+                        if attempt > 0:
+                            meta["canvas_retry"] = attempt
+                        return meta
+                    canvas_err = "canvas capture returned no meta"
+                except Exception as exc:  # noqa: BLE001
+                    canvas_err = str(exc)
+                if attempt == 0:
+                    continue
 
         with self._lock:
             robot = self.robot

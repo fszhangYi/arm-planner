@@ -2,6 +2,90 @@
 
 let syncLock = false;
 let poseTimer = null;
+let workflowState = {
+  model: false,
+  scene: false,
+  plan: false,
+  traj: false,
+  export: false,
+};
+
+function setWorkflowSteps(patch, hint) {
+  if (patch) {
+    Object.keys(patch).forEach(function (k) {
+      workflowState[k] = !!patch[k];
+    });
+  }
+  const order = ["model", "scene", "plan", "traj", "export"];
+  // Active = first incomplete step (so 1/2 stay visible until really done)
+  let active = "model";
+  for (let i = 0; i < order.length; i++) {
+    if (!workflowState[order[i]]) {
+      active = order[i];
+      break;
+    }
+    active = order[i];
+  }
+  document.querySelectorAll(".workflow-step").forEach(function (el) {
+    const step = el.getAttribute("data-step");
+    el.classList.toggle("is-done", !!workflowState[step]);
+    el.classList.toggle("is-active", step === active);
+  });
+  if (hint != null) {
+    const h = document.getElementById("workflowHint");
+    if (h) h.textContent = hint;
+  }
+}
+
+function focusWorkflowStep(step) {
+  const map = {
+    model: "#profileSelect",
+    scene: "#obstacleList",
+    plan: ".plan-actions-card",
+    traj: '.tab[data-tab="traj"]',
+    export: "#btnRecordOpen",
+  };
+  if (step === "traj" || step === "export") {
+    const vizTab = document.querySelector('.tab[data-tab="viz"]');
+    if (step === "traj") {
+      const t = document.querySelector('.tab[data-tab="traj"]');
+      if (t && !t.disabled) t.click();
+      else if (vizTab) vizTab.click();
+    } else if (vizTab) {
+      vizTab.click();
+      const panel = document.getElementById("recordPanel");
+      if (panel) panel.hidden = false;
+    }
+  }
+  const sel = map[step];
+  const el = sel ? document.querySelector(sel) : null;
+  if (el && el.scrollIntoView) {
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  if (step === "model") {
+    const profileSel = document.getElementById("profileSelect");
+    if (profileSel) {
+      profileSel.focus();
+      // Chromium: open native list; fallback click for other engines
+      try {
+        if (typeof profileSel.showPicker === "function") profileSel.showPicker();
+        else profileSel.click();
+      } catch (_) {
+        try {
+          profileSel.click();
+        } catch (__) {}
+      }
+    }
+  } else if (el && el.focus) {
+    try {
+      el.focus();
+    } catch (_) {}
+  }
+  // Allow revisiting earlier steps visually without clearing completion
+  document.querySelectorAll(".workflow-step").forEach(function (node) {
+    node.classList.toggle("is-active", node.getAttribute("data-step") === step);
+  });
+}
 
 function parseVec(text) {
   return String(text || "")
@@ -103,9 +187,44 @@ function drawEndpointPosesLive() {
   ArmViz.setEndpointPoses(readStartPose(), readGoalPose());
 }
 
+function setStatus(text, kind) {
+  const el = document.getElementById("status");
+  if (el) el.textContent = text || "";
+  if (text && kind) notify(text, kind);
+}
+
+function notify(message, kind, ms) {
+  const host = document.getElementById("toastHost");
+  if (!host || !message) return;
+  const t = document.createElement("div");
+  t.className = "toast " + (kind || "info");
+  t.textContent = String(message);
+  host.appendChild(t);
+  const life = ms != null ? ms : kind === "err" ? 5200 : 3200;
+  setTimeout(function () {
+    t.style.opacity = "0";
+    t.style.transition = "opacity 0.2s ease";
+    setTimeout(function () {
+      if (t.parentNode) t.parentNode.removeChild(t);
+    }, 220);
+  }, life);
+}
+
 function setPlanning(active) {
   document.getElementById("btnRun").disabled = active;
   document.getElementById("btnCancel").disabled = !active;
+  const busy = document.getElementById("vizBusy");
+  if (busy) {
+    busy.hidden = !active;
+    if (active) {
+      const t = document.getElementById("vizBusyText");
+      if (t) t.textContent = "规划中…";
+      const vizTab = document.querySelector('.tab[data-tab="viz"]');
+      if (vizTab && !vizTab.classList.contains("active")) vizTab.click();
+    }
+  }
+  setTaskProgress(active, active ? "规划进行中…" : "");
+  document.body.classList.toggle("is-planning", !!active);
 }
 
 function setHealth(ok, text) {
@@ -120,9 +239,456 @@ function setHealth(ok, text) {
 async function refreshHealth() {
   try {
     const h = await api("/api/health");
-    setHealth(!!h.ok, h.model_loaded ? "ready" : "no model");
+    const name =
+      (lastModel && lastModel.name) ||
+      (h.robot_name || h.model_name || "");
+    setHealth(
+      !!h.ok,
+      h.model_loaded ? (name ? "ready · " + name : "ready") : "no model"
+    );
+    const fv = document.getElementById("footerVersion");
+    if (fv && h.version) fv.textContent = "Arm Planner v" + h.version;
+    else if (fv && h.app) fv.textContent = String(h.app);
+    const ipEl = document.getElementById("footerIp");
+    if (ipEl) {
+      const listen = h.listen || (h.bind_host && h.port ? h.bind_host + ":" + h.port : "");
+      const visit = window.location.host || "";
+      ipEl.textContent = listen
+        ? "监听 " + listen + (visit && visit !== listen ? " · 访问 " + visit : "")
+        : "访问 " + (visit || "—");
+      ipEl.title = "bind=" + (h.bind_host || "") + " port=" + (h.port || "") + " location=" + visit;
+    }
   } catch (_) {
     setHealth(false, "down");
+  }
+}
+
+function tickFooterClock() {
+  const el = document.getElementById("footerClock");
+  if (!el) return;
+  const d = new Date();
+  const pad = function (n) {
+    return String(n).padStart(2, "0");
+  };
+  const text =
+    d.getFullYear() +
+    "-" +
+    pad(d.getMonth() + 1) +
+    "-" +
+    pad(d.getDate()) +
+    " " +
+    pad(d.getHours()) +
+    ":" +
+    pad(d.getMinutes()) +
+    ":" +
+    pad(d.getSeconds());
+  el.textContent = text;
+  el.setAttribute("datetime", d.toISOString());
+}
+
+const PREFS_KEY = "arm_planner_ui_prefs_v1";
+const ACCEPT_KEY = "arm_planner_accept_v1";
+
+function loadPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function savePrefs(patch) {
+  const cur = loadPrefs();
+  Object.keys(patch || {}).forEach(function (k) {
+    cur[k] = patch[k];
+  });
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(cur));
+  } catch (_) {}
+}
+
+function applyTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", t);
+  savePrefs({ theme: t });
+  const btn = document.getElementById("btnTheme");
+  if (btn) btn.textContent = t === "light" ? "深色" : "浅色";
+  if (window.ArmViz && ArmViz.setTheme) ArmViz.setTheme(t);
+}
+
+function restoreUiPrefs() {
+  const p = loadPrefs();
+  if (p.theme) applyTheme(p.theme);
+  else applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
+  if (p.playSpeed != null) {
+    const el = document.getElementById("playSpeed");
+    if (el) {
+      el.value = p.playSpeed;
+      el.dispatchEvent(new Event("input"));
+    }
+  }
+  if (p.recordSpeed != null) {
+    const el = document.getElementById("recordSpeed");
+    if (el) el.value = p.recordSpeed;
+  }
+  if (Array.isArray(p.recordCams)) {
+    document.querySelectorAll("#recordCameras input[type=checkbox]").forEach(function (cb) {
+      cb.checked = p.recordCams.indexOf(cb.value) >= 0;
+    });
+  }
+}
+
+function persistRecordPrefs() {
+  const cams = Array.from(
+    document.querySelectorAll("#recordCameras input[type=checkbox]:checked")
+  ).map(function (el) {
+    return el.value;
+  });
+  savePrefs({
+    recordCams: cams,
+    recordSpeed: Number((document.getElementById("recordSpeed") || {}).value) || 0.5,
+  });
+}
+
+const ACCEPT_ITEMS = [
+  { id: "model", title: "模型加载", desc: "内置或客户端案例构型可加载，FK/网格可见" },
+  { id: "scene", title: "场景与障碍", desc: "可添加障碍并参与碰撞检测" },
+  { id: "plan", title: "路径规划", desc: "规划成功并显示路点/指标" },
+  { id: "traj", title: "时间轨迹", desc: "自动生成轨迹且可三维回放" },
+  { id: "video", title: "多机位录像", desc: "可导出 MP4（画布或服务端）" },
+  { id: "api", title: "HTTP API", desc: "Swagger /docs 可调用主要接口" },
+];
+
+function loadAcceptState() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCEPT_KEY) || "{}") || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveAcceptState(state) {
+  try {
+    localStorage.setItem(ACCEPT_KEY, JSON.stringify(state || {}));
+  } catch (_) {}
+}
+
+function renderAcceptList() {
+  const host = document.getElementById("acceptList");
+  if (!host) return;
+  const st = loadAcceptState();
+  host.innerHTML = ACCEPT_ITEMS.map(function (it) {
+    const on = !!st[it.id];
+    return (
+      '<li class="' +
+      (on ? "is-done" : "") +
+      '">' +
+      '<input type="checkbox" id="acc_' +
+      it.id +
+      '" data-accept="' +
+      it.id +
+      '"' +
+      (on ? " checked" : "") +
+      " />" +
+      '<label for="acc_' +
+      it.id +
+      '">' +
+      it.title +
+      '<span class="accept-desc">' +
+      it.desc +
+      "</span></label></li>"
+    );
+  }).join("");
+}
+
+function openAcceptModal() {
+  renderAcceptList();
+  const m = document.getElementById("acceptModal");
+  if (m) {
+    m.hidden = false;
+    trapFocus(m);
+  }
+}
+
+function closeAcceptModal() {
+  const m = document.getElementById("acceptModal");
+  if (m) m.hidden = true;
+}
+
+function setTaskProgress(on, label) {
+  const box = document.getElementById("taskProgress");
+  const lab = document.getElementById("taskProgressLabel");
+  if (lab && label) lab.textContent = label;
+  if (box) box.hidden = !on;
+}
+
+function setPlanInlineError(msg) {
+  const el = document.getElementById("planInlineErr");
+  if (!el) return;
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = "";
+    ["start", "goal", "startX", "goalX"].forEach(function (id) {
+      const n = document.getElementById(id);
+      if (n) n.classList.remove("input-invalid");
+    });
+    return;
+  }
+  el.hidden = false;
+  el.textContent = msg;
+}
+
+function validatePlanInputs() {
+  const dof = (lastModel && lastModel.dof) || 6;
+  const start = parseVec(document.getElementById("start").value);
+  const goal = parseVec(document.getElementById("goal").value);
+  const startEl = document.getElementById("start");
+  const goalEl = document.getElementById("goal");
+  if (startEl) startEl.classList.remove("input-invalid");
+  if (goalEl) goalEl.classList.remove("input-invalid");
+  if (start.length !== dof) {
+    if (startEl) startEl.classList.add("input-invalid");
+    setPlanInlineError("起点关节维数应为 " + dof + "，当前 " + start.length);
+    return false;
+  }
+  if (goal.length !== dof) {
+    if (goalEl) goalEl.classList.add("input-invalid");
+    setPlanInlineError("终点关节维数应为 " + dof + "，当前 " + goal.length);
+    return false;
+  }
+  if (start.some(function (v) { return !isFinite(v); }) || goal.some(function (v) { return !isFinite(v); })) {
+    setPlanInlineError("起终点含无效数字");
+    return false;
+  }
+  setPlanInlineError("");
+  return true;
+}
+
+let _focusTrap = null;
+function trapFocus(modal) {
+  _focusTrap = modal;
+  const focusables = modal.querySelectorAll(
+    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+  );
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (first && first.focus) first.focus();
+  modal.onkeydown = function (ev) {
+    if (ev.key !== "Tab" || !focusables.length) return;
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  };
+}
+
+async function downloadDemoPack() {
+  setTaskProgress(true, "正在打包演示包…");
+  try {
+    const res = await fetch("/api/plan/export/demo-pack", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try {
+        const err = await res.json();
+        msg = (err && err.message) || msg;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    let fname = "demo_pack.zip";
+    const m = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(cd);
+    if (m && m[1]) fname = m[1].replace(/['"]/g, "");
+    triggerBlobDownload(blob, fname);
+    setStatus("已下载演示包 " + fname, "ok");
+    const st = loadAcceptState();
+    st.video = true;
+    st.plan = true;
+    saveAcceptState(st);
+  } catch (e) {
+    setStatus(e.message || String(e), "err");
+  } finally {
+    setTaskProgress(false);
+  }
+}
+
+function openHelpModal() {
+  const m = document.getElementById("helpModal");
+  if (m) m.hidden = false;
+}
+
+function closeHelpModal() {
+  const m = document.getElementById("helpModal");
+  if (m) m.hidden = true;
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = (el.tagName || "").toLowerCase();
+  return (
+    tag === "input" ||
+    tag === "textarea" ||
+    tag === "select" ||
+    el.isContentEditable
+  );
+}
+
+const COACH_KEY = "arm_planner_coach_v1";
+const COACH_STEPS = [
+  {
+    title: "欢迎使用 Arm Planner",
+    body: "这是本机仿真路径规划工作台：加载机械臂构型、布置障碍、规划避障路径，再三维回放或导出多机位录像。",
+  },
+  {
+    title: "最快路径：点「演示」",
+    body: "顶部「演示」会加载内置构型、放入示例障碍并自动跑一次规划。也可先从构型下拉切换机器人。",
+  },
+  {
+    title: "规划 → 回放 → 录像",
+    body: "Ctrl+Enter 运行规划；三维页可变速播放。需要对外演示时打开「录像」，用「清晰演示」预设导出 MP4。",
+  },
+];
+let coachIndex = 0;
+
+function renderCoachStep() {
+  const step = COACH_STEPS[coachIndex] || COACH_STEPS[0];
+  const title = document.getElementById("coachTitle");
+  const body = document.getElementById("coachBody");
+  const prev = document.getElementById("btnCoachPrev");
+  const next = document.getElementById("btnCoachNext");
+  const dots = document.getElementById("coachStepDot");
+  if (title) title.textContent = step.title;
+  if (body) body.textContent = step.body;
+  if (prev) prev.hidden = coachIndex <= 0;
+  if (next) next.textContent = coachIndex >= COACH_STEPS.length - 1 ? "开始使用" : "下一步";
+  if (dots) {
+    dots.innerHTML = COACH_STEPS.map(function (_, i) {
+      return "<i class=\"" + (i === coachIndex ? "is-on" : "") + "\"></i>";
+    }).join("");
+  }
+}
+
+function openCoachModal() {
+  coachIndex = 0;
+  renderCoachStep();
+  const m = document.getElementById("coachModal");
+  if (m) m.hidden = false;
+}
+
+function closeCoachModal(persist) {
+  const m = document.getElementById("coachModal");
+  if (m) m.hidden = true;
+  if (persist) {
+    try {
+      localStorage.setItem(COACH_KEY, "1");
+    } catch (_) {}
+  }
+}
+
+function maybeShowFirstRunCoach() {
+  try {
+    if (localStorage.getItem(COACH_KEY) === "1") return;
+  } catch (_) {}
+  openCoachModal();
+}
+
+function setActiveProfileBadge(profile) {
+  const badge = document.getElementById("activeProfileBadge");
+  if (!badge) return;
+  if (!profile || !profile.id) {
+    badge.hidden = true;
+    badge.textContent = "";
+    return;
+  }
+  const kind = profile.builtin ? "内置" : "用户";
+  badge.hidden = false;
+  badge.innerHTML =
+    '<span class="badge-kind">' +
+    kind +
+    "</span>" +
+    (profile.label || profile.id);
+}
+
+function applyRecordPreset(name) {
+  const cams = document.querySelectorAll("#recordCameras input[type=checkbox]");
+  const speed = document.getElementById("recordSpeed");
+  const layout = document.getElementById("recordLayout");
+  const want =
+    name === "preview"
+      ? { cams: ["iso", "front"], speed: 1, layout: "grid" }
+      : { cams: ["iso", "front", "side", "top"], speed: 0.5, layout: "grid" };
+  cams.forEach(function (el) {
+    el.checked = want.cams.indexOf(el.value) >= 0;
+  });
+  if (speed) speed.value = String(want.speed);
+  if (layout) layout.value = want.layout;
+  document.querySelectorAll("[data-record-preset]").forEach(function (btn) {
+    btn.classList.toggle("is-active", btn.getAttribute("data-record-preset") === name);
+  });
+  notify(name === "preview" ? "已套用「快速预览」" : "已套用「清晰演示」", "info", 1800);
+}
+
+async function runProductDemo() {
+  const btn = document.getElementById("btnDemo");
+  if (btn) btn.disabled = true;
+  closeHelpModal();
+  setStatus("演示准备中…", "info");
+  try {
+    const prefer = ["elite_cs66", "demo_6r"];
+    let pid = null;
+    for (let i = 0; i < prefer.length; i++) {
+      if (profileCatalog.some(function (p) { return p.id === prefer[i]; })) {
+        pid = prefer[i];
+        break;
+      }
+    }
+    if (!pid && profileCatalog[0]) pid = profileCatalog[0].id;
+    if (!pid) throw new Error("没有可用构型");
+    await loadProfileById(pid, { silent: true });
+    const demoScene = {
+      frame: "world",
+      collision_mode: pid === "elite_cs66" ? "mesh" : "sphere_approx",
+      check_self_collision: pid === "elite_cs66",
+      obstacles: [
+        {
+          id: "table",
+          type: "aabb",
+          enabled: true,
+          xyz: [0.45, 0.1, 0.05],
+          rpy: [0, 0, 0],
+          size: [0.35, 0.4, 0.08],
+        },
+        {
+          id: "pillar",
+          type: "aabb",
+          enabled: true,
+          xyz: [0.28, -0.15, 0.35],
+          rpy: [0, 0, 0],
+          size: [0.1, 0.1, 0.4],
+        },
+      ],
+    };
+    await api("/api/scene?persist=false", {
+      method: "PUT",
+      body: JSON.stringify(demoScene),
+    });
+    await refreshModelScene();
+    const vizTab = document.querySelector('.tab[data-tab="viz"]');
+    if (vizTab) vizTab.click();
+    await runPlan();
+    notify("演示完成 · 可三维回放或打开录像", "ok");
+  } catch (e) {
+    setStatus(e.message || String(e), "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -661,6 +1227,13 @@ async function persistObstaclesFromViz() {
       document.getElementById("sceneBox").textContent = JSON.stringify(saved, null, 2);
       renderSceneCard(saved);
       renderObstacleList(sceneObstaclesToViz(saved));
+      const n = (saved.obstacles && saved.obstacles.length) || 0;
+      setWorkflowSteps(
+        { scene: n > 0 || !!workflowState.plan },
+        n > 0
+          ? "③ 确认起终点后点击「运行规划」"
+          : "② 在三维里添加障碍，或点「演示」自动布置"
+      );
       if (saved.persisted_to) {
         document.getElementById("status").textContent =
           "障碍物已保存到本地 · " + saved.persisted_to;
@@ -675,14 +1248,18 @@ async function persistObstaclesFromViz() {
 }
 
 async function refreshModelScene() {
+  let hasModel = false;
+  let hasScene = false;
   try {
     const model = await api("/api/model");
     document.getElementById("modelBox").textContent = JSON.stringify(model, null, 2);
     renderModelCard(model);
+    hasModel = !!(model && (model.name || model.dof));
   } catch (_) {
     document.getElementById("modelBox").textContent = "未加载";
     renderModelCard(null);
   }
+  let nObs = 0;
   try {
     const scene = await api("/api/scene");
     document.getElementById("sceneBox").textContent = JSON.stringify(scene, null, 2);
@@ -690,11 +1267,24 @@ async function refreshModelScene() {
     const vizObs = sceneObstaclesToViz(scene);
     renderObstacleList(vizObs);
     ArmViz.setObstacles(vizObs, false);
+    nObs = (vizObs && vizObs.length) || 0;
+    // Empty scene ≠ step-2 done; need obstacles (or later plan success)
+    hasScene = nObs > 0 || !!workflowState.plan;
   } catch (_) {
     document.getElementById("sceneBox").textContent = "";
     renderSceneCard(null);
     renderObstacleList([]);
+    hasScene = !!workflowState.plan;
   }
+  setWorkflowSteps(
+    { model: hasModel, scene: hasScene },
+    !hasModel
+      ? "① 选择顶部构型，或点「演示」"
+      : !hasScene
+        ? "② 在三维里添加障碍，或点「演示」自动布置"
+        : "③ 确认起终点后点击「运行规划」"
+  );
+  if (ArmViz.setVizEmpty) ArmViz.setVizEmpty(!hasModel);
 }
 
 const EXTRA_BY_ALGO = {
@@ -975,7 +1565,11 @@ function renderMetricsView(result, extra) {
   const raw = document.getElementById("metricsBox");
   if (!result) {
     host.innerHTML =
-      '<div class="metrics-empty muted">尚无结果 · 运行规划后在此查看摘要</div>';
+      '<div class="metrics-empty">' +
+      '<div class="empty-title">还没有规划结果</div>' +
+      '<p class="empty-desc">选好构型与起终点后，点击「运行规划」或按 Ctrl+Enter。成功后这里会显示耗时、路点与算法摘要。</p>' +
+      '<button type="button" class="btn primary compact" data-action="run-plan">运行规划</button>' +
+      "</div>";
     raw.textContent = "尚无结果";
     return;
   }
@@ -995,6 +1589,7 @@ function renderMetricsView(result, extra) {
   raw.textContent = JSON.stringify(payload, null, 2);
 
   let html = "";
+  html += '<div class="metrics-section summary">';
   html +=
     '<div class="metrics-banner ' +
     (ok ? "ok" : "fail") +
@@ -1013,17 +1608,17 @@ function renderMetricsView(result, extra) {
     "</div>" +
     "</div></div>";
 
-  html += '<div class="metrics-grid">';
+  html += '<div class="subhead">摘要</div><div class="metrics-grid">';
   html += metricCell("路径长度", fmtMetricNum(m.path_length, 4));
   html += metricCell("路点数", fmtMetricNum(m.n_waypoints));
   html += metricCell("树节点", fmtMetricNum(m.n_nodes));
   html += metricCell("迭代次数", fmtMetricNum(m.n_iterations));
   html += metricCell("耗时", fmtMetricNum(m.time_ms, 2) + " ms");
   html += metricCell("算法", result.algorithm || "—");
-  html += "</div>";
+  html += "</div></div>";
 
   if (warns.length) {
-    html += '<div class="metrics-warns"><div class="subhead">警告</div><ul>';
+    html += '<div class="metrics-section warns"><div class="subhead">警告</div><ul class="metrics-warns">';
     warns.forEach(function (w) {
       html += "<li>" + w + "</li>";
     });
@@ -1034,7 +1629,7 @@ function renderMetricsView(result, extra) {
     const selectedAlgo =
       (extra.selectedAlgorithm || (result && result.algorithm) || "").toString();
     html +=
-      '<div class="metrics-compare"><div class="subhead">算法对比' +
+      '<div class="metrics-section compare"><div class="subhead">算法对比' +
       '<span class="subhead-hint">点击行切换查看</span></div>' +
       '<table class="metrics-table"><thead><tr>' +
       "<th>#</th><th>算法</th><th>结果</th><th>耗时 ms</th><th>路点</th><th>路径长</th>" +
@@ -1090,6 +1685,11 @@ function renderMetricsView(result, extra) {
 
   host.innerHTML = html;
   bindCompareRowClicks(extra || null);
+  if (ok) {
+    const st = loadAcceptState();
+    st.plan = true;
+    saveAcceptState(st);
+  }
 }
 
 let lastCompareExtra = null;
@@ -1431,7 +2031,11 @@ function renderTrajectoryView(traj) {
   const host = document.getElementById("trajSummary");
   const box = document.getElementById("trajBox");
   if (!traj) {
-    host.innerHTML = '<div class="metrics-empty muted">尚无时间轨迹</div>';
+    host.innerHTML =
+      '<div class="metrics-empty">' +
+      '<div class="empty-title">尚无时间轨迹</div>' +
+      '<p class="empty-desc">规划成功后会自动生成可播放的时间轨迹；也可在「轨迹生成」里调整速度与加加速度。</p>' +
+      "</div>";
     box.textContent = "";
     setTrajTabEnabled(false);
     setTrajCollisionBadge(0);
@@ -1533,8 +2137,37 @@ function showResult(result, extra) {
     : "规划未成功，无路径。";
   document.getElementById("status").textContent =
     (result.metrics && result.metrics.message) || "";
+  setWorkflowSteps(
+    { plan: ok, traj: false, export: false },
+    ok ? "规划成功 · 正在生成时间轨迹…" : "规划未成功 · 检查起终点或障碍后重试"
+  );
   refreshVizFromLast({ keepCamera: true });
   refreshTrajectoryView().then(function (traj) {
+    const hasTraj = !!(traj && traj.n_samples);
+    setWorkflowSteps(
+      { plan: ok, traj: hasTraj, export: hasTraj },
+      hasTraj
+        ? "轨迹就绪 · 可三维回放，或打开「录像」导出多机位 MP4"
+        : ok
+          ? "路径已有 · 轨迹生成中或未启用"
+          : "规划未成功 · 检查起终点或障碍后重试"
+    );
+    if (hasTraj) {
+      const st = loadAcceptState();
+      st.traj = true;
+      saveAcceptState(st);
+    }
+    if (ok) {
+      const host = document.getElementById("metricsView");
+      if (host && !host.querySelector(".metrics-actions")) {
+        const actions = document.createElement("div");
+        actions.className = "metrics-actions";
+        actions.innerHTML =
+          '<button type="button" class="btn primary compact" data-action="goto-viz">去三维回放</button>' +
+          '<button type="button" class="btn compact" data-action="open-record">打开录像</button>';
+        host.insertBefore(actions, host.firstChild.nextSibling);
+      }
+    }
     if (traj && result && result.success) {
       const host = document.getElementById("metricsView");
       if (host && !host.querySelector(".metric-traj")) {
@@ -1982,14 +2615,19 @@ async function verifyTrajectoryManual() {
 }
 
 async function runPlan() {
+  setPlanInlineError("");
   setPlanning(true);
-  document.getElementById("status").textContent = "规划中…";
+  setStatus("规划中…", "info");
   try {
     await pushTrajDefaults();
     // Pose → IK → joints, then plan in joint space
     await syncQFromPose("start");
     await syncQFromPose("goal");
     drawEndpointPosesLive();
+    if (!validatePlanInputs()) {
+      setStatus("请修正起终点后重试", "warn");
+      return;
+    }
     const body = {
       start: parseVec(document.getElementById("start").value),
       goal: parseVec(document.getElementById("goal").value),
@@ -2000,8 +2638,19 @@ async function runPlan() {
       body: JSON.stringify(body),
     });
     showResult(result);
+    if (result && result.success) {
+      notify(
+        (result.metrics && result.metrics.message) || "规划成功",
+        "ok"
+      );
+    } else {
+      notify(
+        (result && result.metrics && result.metrics.message) || "规划未成功",
+        "warn"
+      );
+    }
   } catch (e) {
-    document.getElementById("status").textContent = e.message || String(e);
+    setStatus(e.message || String(e), "err");
   } finally {
     setPlanning(false);
     refreshHealth();
@@ -2496,10 +3145,18 @@ async function loadProfileById(profileId, opts) {
       body: JSON.stringify({ id: profileId }),
     });
     const profile = (res && res.profile) || meta || { id: profileId };
+    if (meta && meta.builtin != null && profile.builtin == null) {
+      profile.builtin = meta.builtin;
+    }
+    if (meta && meta.label && !profile.label) profile.label = meta.label;
     sel.value = profile.id || profileId;
+    setActiveProfileBadge(profile);
     await refreshModelScene();
     await loadPlanDefaults();
     await refreshHealth();
+    const acc = loadAcceptState();
+    acc.model = true;
+    saveAcceptState(acc);
     if (profile.id === "elite_cs66" && !opts.silent) {
       document.querySelector('.tab[data-tab="viz"]').click();
     }
@@ -2521,12 +3178,34 @@ async function initProfiles() {
   sel.innerHTML = "";
   const data = await api("/api/runtime/profiles");
   profileCatalog = data.profiles || [];
-  profileCatalog.forEach(function (p) {
-    const opt = document.createElement("option");
-    opt.value = p.id;
-    opt.textContent = p.label || p.id;
-    sel.appendChild(opt);
+  const builtins = profileCatalog.filter(function (p) {
+    return !!p.builtin;
   });
+  const users = profileCatalog.filter(function (p) {
+    return !p.builtin;
+  });
+  function fillGroup(label, list) {
+    if (!list.length) return;
+    const g = document.createElement("optgroup");
+    g.label = label;
+    list.forEach(function (p) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label || p.id;
+      g.appendChild(opt);
+    });
+    sel.appendChild(g);
+  }
+  fillGroup("内置构型", builtins);
+  fillGroup("用户构型", users);
+  if (!builtins.length && !users.length) {
+    profileCatalog.forEach(function (p) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label || p.id;
+      sel.appendChild(opt);
+    });
+  }
   const startupId =
     data.startup ||
     data.last ||
@@ -2602,9 +3281,7 @@ document.getElementById("btnRecordOpen").addEventListener("click", function () {
     const src = document.getElementById("playSource");
     const rs = document.getElementById("recordSource");
     if (src && rs) rs.value = src.value;
-    const sp = document.getElementById("playSpeed");
-    const rsp = document.getElementById("recordSpeed");
-    if (sp && rsp) rsp.value = sp.value;
+    // Keep recordSpeed product default (0.5×); do not mirror live play speed.
   }
 });
 
@@ -2619,6 +3296,59 @@ function triggerBlobDownload(blob, fname) {
   URL.revokeObjectURL(url);
 }
 
+function videoDownloadName(kind) {
+  const raw =
+    (lastModel && (lastModel.name || lastModel.id)) ||
+    (document.getElementById("profileSelect") || {}).value ||
+    "arm";
+  const safe = String(raw).replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "") || "arm";
+  const d = new Date();
+  const stamp =
+    d.getFullYear().toString() +
+    String(d.getMonth() + 1).padStart(2, "0") +
+    String(d.getDate()).padStart(2, "0") +
+    "_" +
+    String(d.getHours()).padStart(2, "0") +
+    String(d.getMinutes()).padStart(2, "0");
+  return safe + "_" + stamp + "_" + (kind || "playback") + ".mp4";
+}
+
+async function encodeCanvasCapture(cap) {
+  const b64Frames = [];
+  for (let i = 0; i < cap.frames.length; i++) {
+    const buf = await cap.frames[i].arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let j = 0; j < bytes.length; j += chunk) {
+      bin += String.fromCharCode.apply(
+        null,
+        bytes.subarray(j, Math.min(j + chunk, bytes.length))
+      );
+    }
+    b64Frames.push(btoa(bin));
+  }
+  const res = await fetch("/api/plan/video/from_canvas", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      fps: cap.fps || 24,
+      job_id: "canvas",
+      frames: b64Frames,
+    }),
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const err = await res.json();
+      msg = (err && err.message) || msg;
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  return res;
+}
+
 async function downloadPlanVideo() {
   const cams = Array.from(
     document.querySelectorAll("#recordCameras input[type=checkbox]:checked")
@@ -2626,11 +3356,11 @@ async function downloadPlanVideo() {
     return el.value;
   });
   if (!cams.length) {
-    document.getElementById("status").textContent = "请至少选择一个机位";
+    setStatus("请至少选择一个机位", "warn");
     return;
   }
   if (cams.length > 4) {
-    document.getElementById("status").textContent = "最多 4 个机位";
+    setStatus("最多 4 个机位", "warn");
     return;
   }
   const body = {
@@ -2647,64 +3377,55 @@ async function downloadPlanVideo() {
   };
   const btn = document.getElementById("btnRecordStart");
   btn.disabled = true;
-  document.getElementById("status").textContent = "正在从画布抓取多机位帧…";
+  setStatus("正在从画布抓取多机位帧…", "info");
   try {
-    // Prefer live Three.js canvas (WYSIWYG). Fall back to server mesh render.
     if (ArmViz.capturePlaybackFrames) {
       const srcEl = document.getElementById("recordSource");
       if (srcEl && ArmViz.setPlayMode) ArmViz.setPlayMode(srcEl.value);
-      const cap = await ArmViz.capturePlaybackFrames({
-        cameras: cams,
-        layout: body.layout,
-        speed: body.speed,
-        fps: body.fps,
-        width: body.width,
-        height: body.height,
-        maxDurationS: body.max_duration_s,
-      });
-      if (!cap.frames || !cap.frames.length) throw new Error("画布未产出帧");
-      document.getElementById("status").textContent =
-        "正在编码 " + cap.frames.length + " 帧画布录像…";
-      const b64Frames = [];
-      for (let i = 0; i < cap.frames.length; i++) {
-        const buf = await cap.frames[i].arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let bin = "";
-        const chunk = 0x8000;
-        for (let j = 0; j < bytes.length; j += chunk) {
-          bin += String.fromCharCode.apply(
-            null,
-            bytes.subarray(j, Math.min(j + chunk, bytes.length))
-          );
-        }
-        b64Frames.push(btoa(bin));
-      }
-      const res = await fetch("/api/plan/video/from_canvas", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fps: cap.fps || 24,
-          job_id: "canvas",
-          frames: b64Frames,
-        }),
-      });
-      if (!res.ok) {
-        let msg = res.statusText;
+      let cap = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const err = await res.json();
-          msg = (err && err.message) || msg;
-        } catch (_) {}
-        throw new Error(msg);
+          if (attempt > 0) setStatus("画布抓取重试中…", "info");
+          cap = await ArmViz.capturePlaybackFrames({
+            cameras: cams,
+            layout: body.layout,
+            speed: body.speed,
+            fps: body.fps,
+            width: body.width,
+            height: body.height,
+            maxDurationS: body.max_duration_s,
+          });
+          if (cap && cap.frames && cap.frames.length) break;
+          lastErr = new Error("画布未产出帧");
+          cap = null;
+        } catch (err) {
+          lastErr = err;
+          cap = null;
+        }
       }
-      const outBlob = await res.blob();
-      triggerBlobDownload(outBlob, "canvas_playback.mp4");
-      const dur = res.headers.get("X-Video-Duration-S") || "";
-      document.getElementById("status").textContent =
-        "已下载画布录像" + (dur ? "（约 " + Number(dur).toFixed(1) + "s）" : "");
-      return;
+      if (cap && cap.frames && cap.frames.length) {
+        setStatus("正在编码 " + cap.frames.length + " 帧画布录像…", "info");
+        const res = await encodeCanvasCapture(cap);
+        const outBlob = await res.blob();
+        const fname = videoDownloadName("canvas");
+        triggerBlobDownload(outBlob, fname);
+        const dur = res.headers.get("X-Video-Duration-S") || "";
+        setStatus(
+          "已下载 " + fname + (dur ? "（约 " + Number(dur).toFixed(1) + "s）" : ""),
+          "ok"
+        );
+        setWorkflowSteps({ export: true }, "录像已导出 · 可继续调整场景或重新规划");
+        const stOk = loadAcceptState();
+        stOk.video = true;
+        saveAcceptState(stOk);
+        persistRecordPrefs();
+        return;
+      }
+      notify("画布抓取失败，改用服务端渲染…", "warn");
+      if (lastErr) console.warn(lastErr);
     }
-    document.getElementById("status").textContent = "正在服务端渲染 STL 场景视频…";
+    setStatus("正在服务端渲染 STL 场景视频…", "info");
     const res = await fetch("/api/plan/last/video", {
       method: "POST",
       credentials: "same-origin",
@@ -2720,21 +3441,29 @@ async function downloadPlanVideo() {
       throw new Error(msg);
     }
     const blob = await res.blob();
-    const cd = res.headers.get("Content-Disposition") || "";
-    let fname = "playback.mp4";
-    const m = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(cd);
-    if (m && m[1]) fname = m[1].replace(/['"]/g, "");
+    const fname = videoDownloadName(
+      (res.headers.get("X-Video-Renderer") || "playback").replace(/[^\w\-]+/g, "_")
+    );
     triggerBlobDownload(blob, fname);
     const dur = res.headers.get("X-Video-Duration-S") || "";
-    document.getElementById("status").textContent =
-      "已下载 " + fname + (dur ? "（约 " + Number(dur).toFixed(1) + "s）" : "");
+    setStatus(
+      "已下载 " + fname + (dur ? "（约 " + Number(dur).toFixed(1) + "s）" : ""),
+      "ok"
+    );
+    setWorkflowSteps({ export: true }, "录像已导出 · 可继续调整场景或重新规划");
+    const st = loadAcceptState();
+    st.video = true;
+    saveAcceptState(st);
+    persistRecordPrefs();
   } catch (e) {
-    document.getElementById("status").textContent = e.message || String(e);
+    setStatus(e.message || String(e), "err");
   } finally {
     btn.disabled = false;
+    setTaskProgress(false);
   }
 }
 document.getElementById("btnRecordStart").addEventListener("click", function () {
+  setTaskProgress(true, "录像导出中…");
   downloadPlanVideo().catch(function () {});
 });
 
@@ -2761,10 +3490,114 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
     el.addEventListener("click", closeObstacleEditor);
   });
   document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape" && !document.getElementById("obsModal").hidden) {
-      closeObstacleEditor();
+    const helpOpen = document.getElementById("helpModal") && !document.getElementById("helpModal").hidden;
+    const obsOpen = document.getElementById("obsModal") && !document.getElementById("obsModal").hidden;
+    const coachOpen = document.getElementById("coachModal") && !document.getElementById("coachModal").hidden;
+    const acceptOpen = document.getElementById("acceptModal") && !document.getElementById("acceptModal").hidden;
+    if (ev.key === "Escape") {
+      if (coachOpen) {
+        closeCoachModal(true);
+        return;
+      }
+      if (acceptOpen) {
+        closeAcceptModal();
+        return;
+      }
+      if (helpOpen) {
+        closeHelpModal();
+        return;
+      }
+      if (obsOpen) {
+        closeObstacleEditor();
+        return;
+      }
+    }
+    if (ev.key === "?" && !ev.ctrlKey && !ev.metaKey && !isTypingTarget(ev.target)) {
+      ev.preventDefault();
+      openHelpModal();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      if (!document.getElementById("btnRun").disabled) runPlan();
+      return;
+    }
+    if (isTypingTarget(ev.target) || helpOpen || obsOpen) return;
+    if (ev.code === "Space") {
+      ev.preventDefault();
+      const btn = document.getElementById("btnPause");
+      if (btn) btn.click();
+      return;
+    }
+    if (ev.key === "r" || ev.key === "R") {
+      const btn = document.getElementById("btnReplay");
+      if (btn) btn.click();
     }
   });
+  const btnHelp = document.getElementById("btnHelp");
+  if (btnHelp) btnHelp.addEventListener("click", openHelpModal);
+  document.querySelectorAll("[data-help-close]").forEach(function (el) {
+    el.addEventListener("click", closeHelpModal);
+  });
+  document.addEventListener("click", function (ev) {
+    const t = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+    if (!t) return;
+    const act = t.getAttribute("data-action");
+    if (act === "run-plan" && !document.getElementById("btnRun").disabled) runPlan();
+    if (act === "goto-viz") {
+      const vizTab = document.querySelector('.tab[data-tab="viz"]');
+      if (vizTab) vizTab.click();
+    }
+    if (act === "open-record") {
+      const vizTab = document.querySelector('.tab[data-tab="viz"]');
+      if (vizTab) vizTab.click();
+      const panel = document.getElementById("recordPanel");
+      if (panel) panel.hidden = false;
+      applyRecordPreset("demo");
+    }
+  });
+  const btnDemo = document.getElementById("btnDemo");
+  if (btnDemo) {
+    btnDemo.addEventListener("click", function () {
+      runProductDemo().catch(function () {});
+    });
+  }
+  const btnHelpDemo = document.getElementById("btnHelpDemo");
+  if (btnHelpDemo) {
+    btnHelpDemo.addEventListener("click", function () {
+      runProductDemo().catch(function () {});
+    });
+  }
+  document.querySelectorAll("[data-record-preset]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      applyRecordPreset(btn.getAttribute("data-record-preset"));
+    });
+  });
+  document.querySelectorAll("[data-coach-skip]").forEach(function (el) {
+    el.addEventListener("click", function () {
+      closeCoachModal(true);
+    });
+  });
+  const btnCoachPrev = document.getElementById("btnCoachPrev");
+  const btnCoachNext = document.getElementById("btnCoachNext");
+  if (btnCoachPrev) {
+    btnCoachPrev.addEventListener("click", function () {
+      if (coachIndex > 0) {
+        coachIndex -= 1;
+        renderCoachStep();
+      }
+    });
+  }
+  if (btnCoachNext) {
+    btnCoachNext.addEventListener("click", function () {
+      if (coachIndex >= COACH_STEPS.length - 1) {
+        closeCoachModal(true);
+        return;
+      }
+      coachIndex += 1;
+      renderCoachStep();
+    });
+  }
   ArmViz.setPlaybackSpeed(Number(document.getElementById("playSpeed").value) || 1);
   if (ArmViz.onPlaybackProgress) ArmViz.onPlaybackProgress(updatePlayProgressUi);
   ArmViz.setDrawHeight(document.getElementById("drawHeight").value);
@@ -2814,5 +3647,73 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
       "构型列表加载失败: " + (e.message || String(e));
   }
   // Restore last-used profile (falls back to default); scene user overrides reload with it.
+  restoreUiPrefs();
+  tickFooterClock();
+  setInterval(tickFooterClock, 1000);
   await loadProfileById(startupProfile || "demo_6r", { silent: true });
+  const stAcc = loadAcceptState();
+  if (lastModel && lastModel.name) {
+    stAcc.model = true;
+    saveAcceptState(stAcc);
+  }
+  maybeShowFirstRunCoach();
 })();
+
+document.getElementById("btnTheme").addEventListener("click", function () {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(cur === "light" ? "dark" : "light");
+});
+document.querySelectorAll(".workflow-step").forEach(function (el) {
+  el.addEventListener("click", function () {
+    focusWorkflowStep(el.getAttribute("data-step"));
+  });
+  el.setAttribute("role", "button");
+  el.setAttribute("tabindex", "0");
+  el.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      focusWorkflowStep(el.getAttribute("data-step"));
+    }
+  });
+});
+document.getElementById("btnAccept").addEventListener("click", openAcceptModal);
+document.querySelectorAll("[data-accept-close]").forEach(function (el) {
+  el.addEventListener("click", closeAcceptModal);
+});
+document.getElementById("acceptList") &&
+  document.getElementById("acceptList").addEventListener("change", function (ev) {
+    const t = ev.target;
+    if (!t || !t.getAttribute || !t.getAttribute("data-accept")) return;
+    const st = loadAcceptState();
+    st[t.getAttribute("data-accept")] = !!t.checked;
+    saveAcceptState(st);
+    renderAcceptList();
+  });
+document.getElementById("btnDemoPack").addEventListener("click", function () {
+  downloadDemoPack().catch(function () {});
+});
+document.getElementById("btnTaskCancel").addEventListener("click", async function () {
+  try {
+    await api("/api/plan/cancel", { method: "POST", body: "{}" });
+    setStatus("已请求取消", "warn");
+  } catch (e) {
+    setStatus(e.message || String(e), "err");
+  }
+});
+document.getElementById("playSpeed").addEventListener("change", function () {
+  savePrefs({ playSpeed: Number(document.getElementById("playSpeed").value) || 1 });
+});
+["recordSpeed"].forEach(function (id) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("change", persistRecordPrefs);
+});
+document.querySelectorAll("#recordCameras input").forEach(function (el) {
+  el.addEventListener("change", persistRecordPrefs);
+});
+["start", "goal"].forEach(function (id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener("change", function () {
+    validatePlanInputs();
+  });
+});
