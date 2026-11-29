@@ -26,10 +26,11 @@ teach_pose8_joint_deg: [173.84, -114.826, 114.373, -86.466, 272.31, 0.349]
 # use_mesh=false → OBB envelope (pose=box center, size=extents).
 # use_mesh=true  → EFG-C65 closed-finger STLs in flange frame (FCL/GJK).
 tool:
-  enabled: false
+  # URDF EFG-C65.v3 仅夹爪本体(≈117mm)；指尖在分件 STL 中，须 use_mesh 才看得见
+  enabled: true
   name: cs66_efg_c65
   type: aabb
-  use_mesh: false
+  use_mesh: true
   pose:
     xyz: [0.0157, -0.0080, 0.1838]
     rpy: [0.0, 0.0, 0.0]

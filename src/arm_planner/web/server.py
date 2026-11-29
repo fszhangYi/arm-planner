@@ -988,13 +988,34 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.get("/api/runtime/models-status", tags=["runtime"], summary="外部模型资源状态")
     def models_status() -> dict[str, Any]:
         from arm_planner.paths_models import sensors_arm_models_dir
+        from arm_planner.runtime.assets import SESSION_ASSETS
 
         root = sensors_arm_models_dir()
         return {
             "mounted": root is not None,
             "path": str(root) if root else None,
-            "cs66_urdf": "/models/cs66/cs66.urdf" if root else None,
+            "cs66_urdf": "/models/cs66/cs66.urdf"
+            if root and (root / "cs66" / "cs66.urdf").is_file()
+            else None,
+            "session_asset_roots": SESSION_ASSETS.roots(),
         }
+
+    @app.get(
+        "/api/runtime/assets/{root_id}/{rel_path:path}",
+        tags=["runtime"],
+        summary="读取会话内临时模型资源（load-case / mesh_paths 注册）",
+        response_class=FileResponse,
+    )
+    def runtime_asset(root_id: str, rel_path: str) -> FileResponse:
+        from arm_planner.runtime.assets import SESSION_ASSETS
+
+        try:
+            path = SESSION_ASSETS.resolve(root_id, rel_path)
+        except FileNotFoundError as exc:
+            raise ServiceError("not_found", str(exc), 404) from exc
+        except PermissionError as exc:
+            raise ServiceError("forbidden", str(exc), 403) from exc
+        return FileResponse(path)
 
     @app.post("/api/runtime/apply-config", tags=["runtime"], summary="热切换配置并重启")
     def apply_config(body: PathBody) -> dict[str, Any]:

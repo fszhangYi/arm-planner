@@ -439,7 +439,10 @@ class ToolBody(BaseModel):
     )
     mesh_paths: Optional[list[str]] = Field(
         None,
-        description="可选 STL 文件名列表；空则按 name 用默认 EFG-C65 零件集",
+        description=(
+            "工具 STL 路径列表。内置 CS66 EFG-C65 可省略（用固定零件集）；"
+            "临时机型必须传绝对路径（或已由 robot.yaml 提供）"
+        ),
     )
     mesh_unit: str = Field("m", description="工具 mesh 单位 m|mm")
 

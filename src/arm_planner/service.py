@@ -58,6 +58,28 @@ class PlanningService:
         self.cancel_flag = threading.Event()
         self.planning = False
         self._native_session: Any = None
+        self._case_dir: Optional[str] = None
+
+    def _register_robot_assets(self, robot: DHRobot, *, case_dir: str | Path | None = None) -> None:
+        """Register temp URDF/tool roots for ``/api/runtime/assets`` (no product hardcode)."""
+        from arm_planner.runtime.assets import SESSION_ASSETS
+
+        SESSION_ASSETS.clear()
+        if case_dir:
+            SESSION_ASSETS.register_root(case_dir)
+            self._case_dir = str(Path(case_dir).resolve())
+        else:
+            self._case_dir = None
+        urdf = getattr(robot, "urdf_path", None)
+        if urdf:
+            SESSION_ASSETS.register_root(urdf)
+        pack = getattr(robot, "tool_mesh_pack", None)
+        for g in getattr(pack, "geoms", []) or []:
+            src = getattr(g, "source_path", None)
+            if src:
+                SESSION_ASSETS.register_file(src)
+                if not getattr(g, "public_url", None):
+                    g.public_url = SESSION_ASSETS.public_url(src)
 
     def set_current_profile(self, profile_id: str | None) -> None:
         with self._lock:
@@ -92,6 +114,8 @@ class PlanningService:
 
     def load_robot(self, path: str | Path) -> dict[str, Any]:
         robot = load_robot_yaml(path)
+        case_dir = Path(path).resolve().parent
+        self._register_robot_assets(robot, case_dir=case_dir)
         with self._lock:
             self.robot = robot
         return robot.summary().to_dict()
@@ -149,6 +173,7 @@ class PlanningService:
                 robot.set_tool(data)
             else:
                 raise ServiceError("unsupported", "当前模型不支持工具碰撞配置", 400)
+            self._register_robot_assets(robot, case_dir=self._case_dir)
             if hasattr(robot, "tool_dict"):
                 return robot.tool_dict()
             return robot.tool.to_dict()
@@ -614,15 +639,49 @@ class PlanningService:
         return obstacles
 
     def _viz_meta(self) -> dict[str, Any]:
+        from arm_planner.paths_models import models_public_url, sensors_arm_models_dir
+        from arm_planner.runtime.assets import SESSION_ASSETS
+
         name = getattr(self.robot, "name", "") if self.robot else ""
         urdf = None
-        joint_names = []
+        joint_names: list[str] = []
+        joint_offset_rad: list[float] = []
+        joint_signs: list[float] = []
+        mirror_y = False
         if self.robot is not None:
-            joint_names = list(getattr(self.robot, "joint_names", []) or [])
-            # Elite CS66 meshes come from sensors-arm static models mount.
-            if "cs66" in str(name).lower() or str(name) == "elite_cs66":
-                urdf = "/models/cs66/cs66.urdf"
-        return {"robot_name": name, "urdf": urdf, "joint_names": joint_names}
+            joint_names = list(
+                getattr(self.robot, "viz_joint_names", None)
+                or getattr(self.robot, "joint_names", [])
+                or []
+            )
+            offs = getattr(self.robot, "viz_joint_offset_rad", None)
+            signs = getattr(self.robot, "viz_joint_signs", None)
+            joint_offset_rad = [float(x) for x in offs] if offs else [0.0] * len(joint_names)
+            joint_signs = [float(x) for x in signs] if signs else [1.0] * len(joint_names)
+            mirror_y = bool(getattr(self.robot, "viz_mirror_y", False))
+            # Explicit viz.urdf: public URL, or absolute → builtin CS66 /models, else session assets
+            viz_urdf = getattr(self.robot, "viz_urdf", None)
+            if viz_urdf:
+                s = str(viz_urdf)
+                if s.startswith("/"):
+                    urdf = s
+                else:
+                    urdf = models_public_url(s) or SESSION_ASSETS.public_url(s)
+            if urdf is None:
+                urdf_path = getattr(self.robot, "urdf_path", None)
+                urdf = models_public_url(urdf_path) or SESSION_ASSETS.public_url(urdf_path)
+            # Builtin CS66 fixed URL
+            if urdf is None and sensors_arm_models_dir() is not None:
+                if "cs66" in str(name).lower() or name == "elite_cs66":
+                    urdf = "/models/cs66/cs66.urdf"
+        return {
+            "robot_name": name,
+            "urdf": urdf,
+            "joint_names": joint_names,
+            "joint_offset_rad": joint_offset_rad,
+            "joint_signs": joint_signs,
+            "mirror_y": mirror_y,
+        }
 
     def fk_pose(self, q: list[float]) -> dict[str, Any]:
         from arm_planner.robot.pose_math import pose_from_T

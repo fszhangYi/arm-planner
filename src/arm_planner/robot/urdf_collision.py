@@ -130,9 +130,13 @@ def parse_urdf_collision_meshes(
     root = tree.getroot()
     pack = RobotCollisionPack(root_dir=urdf_dir, mesh_unit=mesh_unit, scale=scale)
 
+    allow_lower = (
+        {str(n).lower() for n in link_allowlist} if link_allowlist is not None else None
+    )
+
     for link in root.findall("link"):
         name = link.get("name") or ""
-        if link_allowlist is not None and name not in link_allowlist:
+        if allow_lower is not None and name.lower() not in allow_lower:
             continue
         for coll in link.findall("collision"):
             geom = coll.find("geometry")
@@ -216,12 +220,18 @@ def parse_urdf_collision_meshes(
                 )
             )
 
+    key_map = {k.lower(): k for k in pack.by_link}
     if chain_link_names is None:
-        # Prefer standard serial names if present
+        # Prefer standard serial names if present (case-insensitive: Link1 vs link1)
         default = ["base_link"] + [f"link{i}" for i in range(1, 7)]
-        chain_link_names = [n for n in default if n in pack.by_link]
+        chain_link_names = [key_map[n.lower()] for n in default if n.lower() in key_map]
         if not chain_link_names:
             chain_link_names = list(pack.by_link.keys())
+    else:
+        # Remap requested names onto actual URDF link keys (case-insensitive).
+        chain_link_names = [
+            key_map.get(str(n).lower(), str(n)) for n in chain_link_names
+        ]
     pack.chain_link_names = list(chain_link_names)
     # Optional FCL BVH cache (true triangle narrowphase).
     try:

@@ -1,4 +1,8 @@
-"""Tool / EOAT collision meshes (flange-fixed STL parts, closed-finger pose)."""
+"""Tool / EOAT collision meshes (flange-fixed STL parts).
+
+Builtin CS66 EFG-C65 parts resolve from the fixed models mount.
+Any other tool (temporary robots) **must** pass explicit ``mesh_paths`` via API/YAML.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +12,12 @@ from typing import Any, Optional, Sequence
 
 import numpy as np
 
-from arm_planner.paths_models import sensors_arm_models_dir
+from arm_planner.paths_models import models_public_url, resolve_cs66_tool_meshes_dir
 from arm_planner.robot.convex import convex_hull_vertices
 from arm_planner.robot.mesh_io import TriangleMesh, load_stl, world_obb_from_local_aabb
 from arm_planner.robot.pose_math import T_from_pose
 
-# Closed-finger EFG-C65 collision parts (authored in flange / gripper_base frame).
+# Closed-finger EFG-C65 collision parts (builtin CS66 only).
 DEFAULT_EFG_C65_MESHES = (
     "efg_c65_base.STL",
     "efg_c65_left_finger_base.STL",
@@ -34,6 +38,8 @@ class ToolMeshGeom:
     half_local: np.ndarray
     convex_local: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), dtype=float))
     fcl_model: Any = None
+    source_path: str | None = None
+    public_url: str | None = None
 
     def world_obb(self, T_world_flange: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         T = T_world_flange @ self.T_flange_geom
@@ -82,22 +88,27 @@ class ToolMeshPack:
             "files": [g.name for g in self.geoms],
             "warnings": list(self.warnings),
             "fcl": any(g.fcl_model is not None for g in self.geoms),
+            "urls": [g.public_url for g in self.geoms if g.public_url],
         }
 
 
-def resolve_tool_mesh_dir() -> Path | None:
-    root = sensors_arm_models_dir()
-    if root is None:
-        return None
-    d = root / "cs66" / "meshes"
-    return d if d.is_dir() else None
+def _is_builtin_efg_tool(name: str) -> bool:
+    key = str(name or "").lower()
+    return "efg" in key or "c65" in key or key in {"cs66_efg_c65", "cs66_efg", ""}
+
+
+def resolve_tool_mesh_dir(name: str | None = None) -> Path | None:
+    """Builtin EFG dir only; temporary tools use absolute mesh_paths."""
+    if _is_builtin_efg_tool(name or ""):
+        return resolve_cs66_tool_meshes_dir()
+    return None
 
 
 def default_mesh_paths_for_tool(name: str) -> list[str]:
-    key = str(name or "").lower()
-    if "efg" in key or "c65" in key or "cs66" in key or key in {"tool", ""}:
+    """Default filenames only for builtin CS66 EFG-C65; others must pass mesh_paths."""
+    if _is_builtin_efg_tool(name):
         return list(DEFAULT_EFG_C65_MESHES)
-    return list(DEFAULT_EFG_C65_MESHES)
+    return []
 
 
 def _build_fcl(geom: ToolMeshGeom) -> None:
@@ -111,6 +122,19 @@ def _build_fcl(geom: ToolMeshGeom) -> None:
         geom.fcl_model = None
 
 
+def _file_public_url(path: Path) -> str | None:
+    # Builtin CS66 under /models/cs66 only; everything else → session assets.
+    url = models_public_url(path)
+    if url:
+        return url
+    try:
+        from arm_planner.runtime.assets import SESSION_ASSETS
+
+        return SESSION_ASSETS.public_url(path)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def load_tool_mesh_pack(
     *,
     name: str = "cs66_efg_c65",
@@ -118,23 +142,33 @@ def load_tool_mesh_pack(
     mesh_unit: str = "m",
     mesh_dir: Optional[str | Path] = None,
 ) -> ToolMeshPack:
-    """Load flange-frame tool STLs (closed fingers). Missing files become warnings."""
+    """Load flange-frame tool STLs. Missing files become warnings."""
     scale = 0.001 if str(mesh_unit).lower() in {"mm", "millimeter", "millimetre"} else 1.0
     pack = ToolMeshPack(mesh_unit=mesh_unit, profile=str(name or "tool"))
-    root = Path(mesh_dir) if mesh_dir else resolve_tool_mesh_dir()
-    if root is None:
-        pack.warnings.append("未找到 CS66 meshes 目录（SENSORS_ARM_MODELS / sensors-arm）")
-        return pack
-    pack.root_dir = str(root)
 
-    names = [str(p) for p in (mesh_paths or default_mesh_paths_for_tool(name)) if str(p).strip()]
+    explicit = [str(p) for p in (mesh_paths or []) if str(p).strip()]
+    names = explicit or default_mesh_paths_for_tool(name)
     if not names:
-        names = list(DEFAULT_EFG_C65_MESHES)
+        pack.warnings.append(
+            "非内置工具须在 API/YAML 提供 tool.mesh_paths（绝对路径或相对 mesh_dir）"
+        )
+        return pack
+
+    root = Path(mesh_dir) if mesh_dir else resolve_tool_mesh_dir(name)
+    if root is not None:
+        pack.root_dir = str(root)
 
     for rel in names:
         path = Path(rel)
         if not path.is_file():
-            path = root / Path(rel).name
+            if root is not None:
+                path = root / Path(rel).name
+                if not path.is_file():
+                    want = Path(rel).name.lower()
+                    for cand in root.iterdir():
+                        if cand.is_file() and cand.name.lower() == want:
+                            path = cand
+                            break
         if not path.is_file():
             pack.warnings.append(f"缺少工具 mesh: {rel}")
             continue
@@ -144,6 +178,14 @@ def load_tool_mesh_pack(
             pack.warnings.append(f"加载失败 {path.name}: {exc}")
             continue
         center, half = mesh.local_aabb()
+        src = str(path.resolve())
+        # Register temp asset root so GUI can fetch non-/models files.
+        try:
+            from arm_planner.runtime.assets import SESSION_ASSETS
+
+            SESSION_ASSETS.register_file(src)
+        except Exception:  # noqa: BLE001
+            pass
         geom = ToolMeshGeom(
             name=path.name,
             mesh=mesh,
@@ -151,6 +193,8 @@ def load_tool_mesh_pack(
             center_local=center,
             half_local=half,
             convex_local=convex_hull_vertices(mesh.vertices),
+            source_path=src,
+            public_url=_file_public_url(path),
         )
         _build_fcl(geom)
         pack.geoms.append(geom)
@@ -171,7 +215,6 @@ def tool_mesh_world_obb_union(
     corners: list[np.ndarray] = []
     for g in pack.geoms:
         c, axes, h = g.world_obb(T_world_flange)
-        # 8 corners of each OBB
         for sx in (-1.0, 1.0):
             for sy in (-1.0, 1.0):
                 for sz in (-1.0, 1.0):

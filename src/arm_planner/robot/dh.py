@@ -67,6 +67,13 @@ class DHRobot:
     tool_mesh_pack: Any = None
     mesh_unit: str = "m"
     urdf_path: str | None = None
+    # Optional URDF chain / GUI viz (from robot.yaml viz: / urdf_link_names)
+    urdf_link_names: list[str] | None = None
+    viz_urdf: str | None = None
+    viz_joint_names: list[str] | None = None
+    viz_joint_offset_rad: list[float] | None = None
+    viz_joint_signs: list[float] | None = None
+    viz_mirror_y: bool = False
 
     @property
     def dof(self) -> int:
@@ -106,16 +113,18 @@ class DHRobot:
 
         path = Path(urdf_path) if urdf_path else None
         if path is None or not path.is_file():
-            path = guess_cs66_urdf() if "cs66" in self.name.lower() or "elite" in self.name.lower() else None
+            # Builtin CS66 only — temporary models must pass urdf_path explicitly.
+            path = guess_cs66_urdf() if "cs66" in self.name.lower() else None
         if path is None or not path.is_file():
             self.warnings.append("urdf collision: no URDF path available")
             return False
         unit = mesh_unit or self.mesh_unit or "m"
-        chain = default_arm_chain_names(self.dof)
+        chain = list(self.urdf_link_names) if self.urdf_link_names else default_arm_chain_names(self.dof)
         allow = set(chain)
         if include_gripper:
             allow |= {
                 "ft_kwr75_link",
+                "gripper_centor_link",
                 "gripper_base_link",
                 "left_finger_link",
                 "right_finger_link",
@@ -125,7 +134,7 @@ class DHRobot:
                 path,
                 mesh_unit=unit,
                 chain_link_names=chain,
-                link_allowlist=allow if not include_gripper else None,
+                link_allowlist=None if include_gripper else allow,
             )
         except Exception as exc:  # noqa: BLE001
             self.warnings.append(f"urdf collision load failed: {exc}")
@@ -281,12 +290,11 @@ class DHRobot:
                 name = str(getattr(g, "name", "") or "")
                 if not name:
                     continue
-                meshes.append(
-                    {
-                        "file": name,
-                        "url": f"/models/cs66/meshes/{name}",
-                    }
-                )
+                url = getattr(g, "public_url", None)
+                if not url:
+                    # Builtin CS66 EFG parts only as last-resort relative URL.
+                    url = f"/models/cs66/meshes/{name}"
+                meshes.append({"file": name, "url": url})
             if meshes:
                 return {
                     "enabled": True,
@@ -434,6 +442,8 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         convention = "mdh"
     else:
         rows = list(data["dh"])
+    viz = data.get("viz") if isinstance(data.get("viz"), dict) else {}
+    link_names = data.get("urdf_link_names")
     robot = DHRobot(
         name=str(data.get("name") or path.stem),
         joint_names=list(data["joint_names"]),
@@ -447,14 +457,28 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         tool=tool_from_dict(data.get("tool")),
         mesh_unit=str(data.get("mesh_unit") or "m"),
         urdf_path=str(data["urdf_path"]) if data.get("urdf_path") else None,
+        urdf_link_names=[str(x) for x in link_names] if isinstance(link_names, list) else None,
+        viz_urdf=str(viz["urdf"]) if viz.get("urdf") else None,
+        viz_joint_names=(
+            [str(x) for x in viz["joint_names"]]
+            if isinstance(viz.get("joint_names"), list)
+            else None
+        ),
+        viz_joint_offset_rad=(
+            [float(x) for x in viz["joint_offset_rad"]]
+            if isinstance(viz.get("joint_offset_rad"), list)
+            else None
+        ),
+        viz_joint_signs=(
+            [float(x) for x in viz["joint_signs"]]
+            if isinstance(viz.get("joint_signs"), list)
+            else None
+        ),
+        viz_mirror_y=bool(viz.get("mirror_y", False)),
     )
-    # Auto-attach CS66 / explicit URDF collision meshes when available.
+    # Auto-attach: explicit urdf_path, or builtin CS66 fixed models.
     auto = bool(data.get("auto_load_collision_mesh", True))
-    if auto and (
-        robot.urdf_path
-        or "cs66" in robot.name.lower()
-        or "elite" in robot.name.lower()
-    ):
+    if auto and (robot.urdf_path or "cs66" in robot.name.lower()):
         robot.attach_urdf_collision(robot.urdf_path, mesh_unit=robot.mesh_unit)
     robot.refresh_tool_meshes()
     return robot

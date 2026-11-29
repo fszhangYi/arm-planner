@@ -22,6 +22,12 @@
   let toolGeomCache = {}; // url -> THREE.BufferGeometry
   let toolMeshLoadToken = 0;
   let urdfRobot = null;
+  let urdfMeta = {
+    joint_names: ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"],
+    joint_offset_rad: [0, 0, 0, 0, 0, 0],
+    joint_signs: [1, 1, 1, 1, 1, 1],
+    mirror_y: false,
+  };
   let hostEl = null;
   let frames = [];
   let pathFrames = [];
@@ -691,17 +697,38 @@
     return true;
   }
 
+  function setUrdfEoatVisible(visible) {
+    // When multi-part tool STLs (EFG fingers/tips) are drawn, hide URDF's
+    // stub gripper body so fingertips are not covered by EFG-C65.v3 only-body mesh.
+    if (!urdfRobot) return;
+    const hideNames = {
+      gripper_centor_link: 1,
+      gripper_center_link: 1,
+      ft_kwr75_link: 1,
+      efg_c65_link: 1,
+    };
+    urdfRobot.traverse(function (obj) {
+      const n = String(obj.name || "").toLowerCase();
+      if (hideNames[n] || hideNames[String(obj.name || "")]) {
+        obj.visible = !!visible;
+      }
+    });
+  }
+
   function drawToolViz(viz, spheresFallback) {
     if (!toolGroup) return;
     if (!viz || !viz.enabled) {
       clearGroup(toolGroup);
       clearToolMeshes();
+      setUrdfEoatVisible(true);
       return;
     }
     if (viz.shape === "meshes" && viz.mode === "mesh" && viz.meshes && viz.meshes.length) {
+      setUrdfEoatVisible(false);
       drawToolMeshes(viz);
       return;
     }
+    setUrdfEoatVisible(true);
     clearToolMeshes();
     clearGroup(toolGroup);
     const mode = "obb";
@@ -865,19 +892,35 @@
     return;
   }
 
+  function resolveUrdfJoint(name) {
+    if (!urdfRobot || !urdfRobot.joints || !name) return null;
+    if (urdfRobot.joints[name]) return urdfRobot.joints[name];
+    const keys = Object.keys(urdfRobot.joints);
+    const low = String(name).toLowerCase();
+    for (let i = 0; i < keys.length; i++) {
+      if (String(keys[i]).toLowerCase() === low) return urdfRobot.joints[keys[i]];
+    }
+    return null;
+  }
+
   function paintUrdfJoints(q) {
     if (!urdfRobot || !urdfRobot.joints || !q) return 0;
-    const names = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"];
+    const names = urdfMeta.joint_names || [];
+    const offs = urdfMeta.joint_offset_rad || [];
+    const signs = urdfMeta.joint_signs || [];
     let n = 0;
     for (let i = 0; i < Math.min(6, q.length, names.length); i++) {
-      const joint = urdfRobot.joints[names[i]];
+      const joint = resolveUrdfJoint(names[i]);
       if (!joint || typeof joint.setJointValue !== "function") continue;
       if (joint.limit && Number(joint.limit.lower) === 0 && Number(joint.limit.upper) === 0) {
         const soft = (363 * Math.PI) / 180;
         joint.limit.lower = -soft;
         joint.limit.upper = soft;
       }
-      joint.setJointValue(Number(q[i]));
+      // sensors-arm Cell A: q_urdf = sign * (q_machine - offset)
+      const off = offs[i] == null ? 0 : Number(offs[i]);
+      const sign = signs[i] == null ? 1 : Number(signs[i]);
+      joint.setJointValue(sign * (Number(q[i]) - off));
       n += 1;
     }
     urdfRobot.updateMatrixWorld(true);
@@ -911,6 +954,9 @@
         if (token !== loadToken) return;
         clearUrdf();
         robot.rotation.x = -Math.PI / 2;
+        // Optional Y-mirror from robot.yaml viz.mirror_y (temporary models).
+        if (urdfMeta.mirror_y) robot.scale.set(1, -1, 1);
+        else robot.scale.set(1, 1, 1);
         robot.traverse(function (obj) {
           if (obj.isMesh) {
             obj.castShadow = false;
@@ -1231,6 +1277,18 @@
 
     if (data && data.obstacles) setObstacles(data.obstacles, false);
     redrawRouteLines();
+
+    if (data) {
+      urdfMeta = {
+        joint_names:
+          data.joint_names && data.joint_names.length
+            ? data.joint_names
+            : ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"],
+        joint_offset_rad: data.joint_offset_rad || [0, 0, 0, 0, 0, 0],
+        joint_signs: data.joint_signs || [1, 1, 1, 1, 1, 1],
+        mirror_y: !!data.mirror_y,
+      };
+    }
 
     if (frames.length) {
       applyFrame(frames[0]);
