@@ -43,6 +43,7 @@
   let hintEl = null;
   let pendingUrdf = null;
   let loadToken = 0;
+  let urdfReadyWaiters = [];
 
   let playbackSpeed = 1;
   let playbackPaused = false;
@@ -53,6 +54,7 @@
   let obstacleList = [];
   let onObstaclesChange = null;
   let onObstaclePick = null;
+  let onPlaybackProgress = null;
   let drawing = false;
   let drawStart = null; // robot xyz
   let pickDown = null;
@@ -142,7 +144,8 @@
     camera = new THREE.PerspectiveCamera(45, w / h, 0.01, 50);
     camera.position.set(1.2, 0.9, 1.4);
 
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    // preserveDrawingBuffer: required for reliable canvas→video readback
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
     container.innerHTML = "";
@@ -270,8 +273,8 @@
       : obs.enabled === false
         ? 0.12
         : isHit
-          ? 0.72
-          : 0.4;
+          ? 0.78
+          : 0.55;
     const color = draft
       ? 0x93c5fd
       : isHit
@@ -852,7 +855,12 @@
     trajLineGroup.visible = showTrajLine;
   }
 
-  function fitCamera(links) {
+  function fitCamera(links, opts) {
+    opts = opts || {};
+    // padding: larger → arm smaller in frame (recording uses ~1.35)
+    const pad = opts.padding != null ? Number(opts.padding) : 0.55;
+    const includeObstacles = opts.includeObstacles !== false;
+    const includeRoutes = !!opts.includeRoutes;
     const box = new THREE.Box3();
     let has = false;
     (links || []).forEach(function (p) {
@@ -867,16 +875,58 @@
       box.expandByObject(toolGroup);
       has = true;
     }
+    if (includeObstacles && obstacleGroup && obstacleGroup.children.length) {
+      box.expandByObject(obstacleGroup);
+      has = true;
+    }
+    // Explicit obstacle AABBs (in case meshes not yet in group)
+    if (includeObstacles && obstacleList && obstacleList.length) {
+      obstacleList.forEach(function (obs) {
+        if (obs && obs.enabled === false) return;
+        const xyz = obs.xyz || [0, 0, 0];
+        const p = robotToThree(xyz[0], xyz[1], xyz[2]);
+        box.expandByPoint(p);
+        if (obs.type === "sphere") {
+          const r = Math.max(Number(obs.radius) || 0.05, 0.01);
+          box.expandByPoint(p.clone().add(new THREE.Vector3(r, r, r)));
+          box.expandByPoint(p.clone().add(new THREE.Vector3(-r, -r, -r)));
+        } else {
+          const size = obs.size || [0.1, 0.1, 0.1];
+          const hx = 0.5 * Math.max(Number(size[0]) || 0.1, 0.01);
+          const hy = 0.5 * Math.max(Number(size[1]) || 0.1, 0.01);
+          const hz = 0.5 * Math.max(Number(size[2]) || 0.1, 0.01);
+          // robot (x,y,z) → three (x,z,-y)
+          box.expandByPoint(robotToThree(xyz[0] + hx, xyz[1] + hy, xyz[2] + hz));
+          box.expandByPoint(robotToThree(xyz[0] - hx, xyz[1] - hy, xyz[2] - hz));
+        }
+        has = true;
+      });
+    }
+    if (includeRoutes) {
+      if (pathGroup && pathGroup.children.length) {
+        box.expandByObject(pathGroup);
+        has = true;
+      }
+      if (trajLineGroup && trajLineGroup.children.length) {
+        box.expandByObject(trajLineGroup);
+        has = true;
+      }
+    }
     if (!has || box.isEmpty()) return;
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
     box.getCenter(center);
-    const radius = Math.max(size.length() * 0.55, 0.6);
+    const radius = Math.max(size.length() * Math.max(pad, 0.35), 0.85);
     controls.target.copy(center);
-    camera.position.set(center.x + radius, center.y + radius * 0.75, center.z + radius);
+    // Slightly farther / higher so workspace + obstacles stay in frame
+    camera.position.set(
+      center.x + radius * 1.2,
+      center.y + radius * 0.95,
+      center.z + radius * 1.2
+    );
     camera.near = Math.max(0.01, radius / 100);
-    camera.far = Math.max(50, radius * 20);
+    camera.far = Math.max(50, radius * 25);
     camera.updateProjectionMatrix();
     controls.update();
     cameraFitted = true;
@@ -935,13 +985,65 @@
     }
   }
 
+  function notifyUrdfReady() {
+    const waiters = urdfReadyWaiters.slice();
+    urdfReadyWaiters = [];
+    waiters.forEach(function (fn) {
+      try {
+        fn();
+      } catch (_) {}
+    });
+  }
+
+  function whenUrdfReady(timeoutMs) {
+    timeoutMs = timeoutMs == null ? 12000 : timeoutMs;
+    if (urdfRobot) return Promise.resolve(true);
+    if (!pendingUrdf) return Promise.resolve(false);
+    return new Promise(function (resolve) {
+      let done = false;
+      const finish = function (ok) {
+        if (done) return;
+        done = true;
+        resolve(!!ok);
+      };
+      urdfReadyWaiters.push(function () {
+        finish(true);
+      });
+      setTimeout(function () {
+        finish(!!urdfRobot);
+      }, timeoutMs);
+    });
+  }
+
+  function whenToolMeshReady(timeoutMs) {
+    timeoutMs = timeoutMs == null ? 8000 : timeoutMs;
+    return new Promise(function (resolve) {
+      const t0 = Date.now();
+      (function tick() {
+        if (toolMeshRoot && toolMeshRoot.children && toolMeshRoot.children.length) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() - t0 >= timeoutMs) {
+          resolve(!!(toolMeshRoot && toolMeshRoot.children && toolMeshRoot.children.length));
+          return;
+        }
+        setTimeout(tick, 120);
+      })();
+    });
+  }
+
   function loadUrdf(url) {
     if (!url) return;
     if (typeof URDFLoader === "undefined") {
       setHint("URDFLoader 未加载，使用连杆近似显示");
+      notifyUrdfReady();
       return;
     }
-    if (pendingUrdf === url && urdfRobot) return;
+    if (pendingUrdf === url && urdfRobot) {
+      notifyUrdfReady();
+      return;
+    }
     pendingUrdf = url;
     const token = ++loadToken;
     setHint("加载 URDF: " + url + " …");
@@ -973,6 +1075,7 @@
         scene.add(urdfRobot);
         stickGroup.visible = false;
         setHint("已加载网格 " + pathOnly + " · 拖拽旋转 / 滚轮缩放");
+        notifyUrdfReady();
         if (frames.length) {
           paintUrdfJoints(frames[0].q);
           if (!userLockedView && !cameraFitted) fitCamera(frames[0].links);
@@ -983,6 +1086,7 @@
         if (token !== loadToken) return;
         setHint("URDF 失败，改用连杆显示: " + (err && err.message ? err.message : err));
         stickGroup.visible = true;
+        notifyUrdfReady();
       }
     );
   }
@@ -1236,6 +1340,54 @@
     playbackPaused = !!paused;
   }
 
+  function restartPlayback() {
+    frameIndex = 0;
+    playTime = 0;
+    lastTick = 0;
+    lastAnimWall = 0;
+    if (frames[0]) applyFrame(frames[0]);
+    emitPlaybackProgress();
+  }
+
+  function getPlaybackProgress() {
+    const timed =
+      playMode === "trajectory" &&
+      trajFrames.length > 1 &&
+      trajFrames[0].t != null;
+    let progress = 0;
+    let t = 0;
+    let duration = 0;
+    if (timed) {
+      duration = trajDuration > 1e-9 ? trajDuration : Number(trajFrames[trajFrames.length - 1].t) || 0;
+      t = playTime;
+      progress = duration > 1e-9 ? Math.min(1, Math.max(0, playTime / duration)) : 0;
+    } else if (frames.length > 1) {
+      duration = frames.length;
+      t = frameIndex;
+      progress = frameIndex / (frames.length - 1);
+    } else if (frames.length === 1) {
+      progress = 1;
+      duration = 1;
+    }
+    return {
+      progress: progress,
+      t: t,
+      duration: duration,
+      paused: playbackPaused,
+      source: playMode,
+      nFrames: frames.length,
+      timed: timed,
+    };
+  }
+
+  function emitPlaybackProgress() {
+    if (typeof onPlaybackProgress === "function") {
+      try {
+        onPlaybackProgress(getPlaybackProgress());
+      } catch (_) {}
+    }
+  }
+
   function showTrajectory(data, opts) {
     // Legacy single-list API — treat as path preview + play source.
     opts = opts || {};
@@ -1308,7 +1460,13 @@
       const keep =
         !forceFit &&
         (opts.keepCamera === true || userLockedView || cameraFitted);
-      if (!keep) fitCamera(frames[0].links);
+      if (!keep) {
+        fitCamera(frames[0].links, {
+          includeObstacles: true,
+          includeRoutes: true,
+          padding: opts.fitPadding != null ? opts.fitPadding : 0.7,
+        });
+      }
 
       const nPath = pathFrames.length;
       const nTraj = trajFrames.length;
@@ -1373,9 +1531,294 @@
         frameIndex = (frameIndex + 1) % frames.length;
         applyFrame(frames[frameIndex]);
       }
+      emitPlaybackProgress();
     }
     if (controls) controls.update();
     if (renderer && scene && camera) renderer.render(scene, camera);
+  }
+
+  const CAM_PRESETS = {
+    // Relative to the fitted canvas view (offset azim deg / elev deg / dist scale)
+    iso: { dAzim: 0, dElev: 0, distScale: 1 },
+    front: { dAzim: -90, dElev: -8, distScale: 1.05 },
+    side: { dAzim: 90, dElev: -8, distScale: 1.05 },
+    top: { dAzim: 0, dElev: 55, distScale: 1.15 },
+    rear: { dAzim: 180, dElev: -8, distScale: 1.05 },
+  };
+
+  function setCameraFromBase(base, cam, target) {
+    if (!camera || !controls || !base) return;
+    const t = target || base.target.clone();
+    const dAzim = ((cam.dAzim != null ? cam.dAzim : 0) * Math.PI) / 180;
+    const dElev = ((cam.dElev != null ? cam.dElev : 0) * Math.PI) / 180;
+    const scale = cam.distScale != null ? cam.distScale : 1;
+    let elev = base.elev + dElev;
+    // keep away from poles
+    const lim = Math.PI / 2 - 0.08;
+    if (elev > lim) elev = lim;
+    if (elev < -lim) elev = -lim;
+    const azim = base.azim + dAzim;
+    const dist = Math.max(0.2, base.dist * scale);
+    camera.position.set(
+      t.x + dist * Math.cos(elev) * Math.sin(azim),
+      t.y + dist * Math.sin(elev),
+      t.z + dist * Math.cos(elev) * Math.cos(azim)
+    );
+    controls.target.copy(t);
+    camera.lookAt(t);
+    controls.update();
+  }
+
+  function snapshotCameraBase() {
+    if (!camera || !controls) return null;
+    const t = controls.target.clone();
+    const offset = camera.position.clone().sub(t);
+    const dist = Math.max(offset.length(), 0.2);
+    const elev = Math.asin(Math.max(-1, Math.min(1, offset.y / dist)));
+    const azim = Math.atan2(offset.x, offset.z);
+    return { target: t, dist: dist, elev: elev, azim: azim };
+  }
+
+  /**
+   * Offline multi-cam capture of the live Three.js canvas (true WYSIWYG).
+   * Returns Promise<{frames: Blob[], width, height, fps}> JPEG blobs for encode API.
+   */
+  function capturePlaybackFrames(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve, reject) {
+      if (!renderer || !camera || !frames.length) {
+        reject(new Error("画布未就绪或无播放帧"));
+        return;
+      }
+      const camIds = (opts.cameras && opts.cameras.length ? opts.cameras : ["iso"]).slice(0, 4);
+      const cams = camIds.map(function (id) {
+        if (typeof id === "string") return { id: id, ...(CAM_PRESETS[id] || CAM_PRESETS.iso) };
+        return Object.assign({ id: "cam" }, CAM_PRESETS.iso, id);
+      });
+      const fps = Math.max(1, Number(opts.fps) || 24);
+      const speed = Math.max(0.05, Number(opts.speed) || 1);
+      const layout = opts.layout === "sequence" ? "sequence" : "grid";
+      const wasPaused = playbackPaused;
+      setPaused(true);
+
+      const savedPos = camera.position.clone();
+      const savedTarget = controls.target.clone();
+
+      // Build sample list (mirrors server sampling)
+      const timed =
+        playMode === "trajectory" &&
+        trajFrames.length > 1 &&
+        trajFrames[0].t != null;
+      const srcFrames = frames;
+      let samples = [];
+      if (timed) {
+        const dur = trajDuration > 1e-9 ? trajDuration : Number(trajFrames[trajFrames.length - 1].t) || 1;
+        const wall = dur / speed;
+        const n = Math.max(2, Math.min(Math.floor((opts.maxDurationS || 60) * fps), Math.floor(wall * fps) + 1));
+        for (let i = 0; i < n; i++) {
+          const t = (dur * i) / (n - 1);
+          samples.push(findFrameByTime(trajFrames, t) || srcFrames[0]);
+        }
+      } else {
+        const step = Math.max(1, Math.round(speed));
+        for (let i = 0; i < srcFrames.length; i += step) samples.push(srcFrames[i]);
+        if (samples[samples.length - 1] !== srcFrames[srcFrames.length - 1]) {
+          samples.push(srcFrames[srcFrames.length - 1]);
+        }
+      }
+      if (!samples.length) samples = [srcFrames[0]];
+
+      const rows = cams.length <= 1 ? 1 : cams.length === 2 ? 1 : 2;
+      const cols = cams.length <= 1 ? 1 : cams.length === 2 ? 2 : 2;
+      // Higher default output + supersample for sharper panels
+      const outTargetW = Math.max(960, Number(opts.width) || 1920);
+      const outTargetH = Math.max(540, Number(opts.height) || 1080);
+      const pw = Math.max(480, Math.floor(outTargetW / cols));
+      const ph = Math.max(360, Math.floor(outTargetH / rows));
+      const outW = layout === "grid" ? pw * cols : pw;
+      const outH = layout === "grid" ? ph * rows : ph;
+      // 1.5× supersample: sharper than 1×, much faster than 2× for multicam
+      const ss = Math.max(1, Math.min(2, Number(opts.supersample) || 1.5));
+      const canvas2d = document.createElement("canvas");
+      canvas2d.width = outW;
+      canvas2d.height = outH;
+      const ctx = canvas2d.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      const frameBlobs = [];
+
+      const savedBg = scene.background ? scene.background.clone() : null;
+      const savedPR = renderer.getPixelRatio ? renderer.getPixelRatio() : 1;
+      const savedClear = renderer.getClearColor
+        ? renderer.getClearColor(new THREE.Color())
+        : null;
+      const boostLights = [];
+      const matBackup = [];
+      // Mid capture exposure (~halfway between prior dark ~116 and bright ~149)
+      const captureBg = 0x526882;
+      scene.background = new THREE.Color(captureBg);
+      if (renderer.setClearColor) renderer.setClearColor(captureBg, 1);
+      renderer.setPixelRatio(Math.min(2, Math.max(savedPR, 1.75)));
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x64748b, 1.0);
+      const fill = new THREE.DirectionalLight(0xffffff, 0.9);
+      fill.position.set(-1.4, 1.6, -1.0);
+      const key2 = new THREE.DirectionalLight(0xfffaf0, 0.8);
+      key2.position.set(0.6, 2.4, 1.8);
+      const amb2 = new THREE.AmbientLight(0xffffff, 0.55);
+      [hemi, fill, key2, amb2].forEach(function (L) {
+        scene.add(L);
+        boostLights.push(L);
+      });
+      // Lift mesh materials so grey STL is readable on video players
+      scene.traverse(function (obj) {
+        if (!obj.isMesh || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach(function (m) {
+          if (!m) return;
+          matBackup.push({
+            m: m,
+            color: m.color ? m.color.clone() : null,
+            emissive: m.emissive ? m.emissive.clone() : null,
+            emissiveIntensity: m.emissiveIntensity,
+            metalness: m.metalness,
+            roughness: m.roughness,
+          });
+          if (m.color) m.color.offsetHSL(0, 0, 0.07);
+          if (m.emissive) {
+            m.emissive.setHex(0x1a2030);
+            if (m.emissiveIntensity != null) m.emissiveIntensity = Math.max(m.emissiveIntensity || 0, 0.22);
+          }
+          if (m.metalness != null) m.metalness = Math.min(m.metalness, 0.25);
+          if (m.roughness != null) m.roughness = Math.max(m.roughness || 0.4, 0.55);
+          m.needsUpdate = true;
+        });
+      });
+
+      function readPanel() {
+        renderer.setSize(pw * ss, ph * ss, false);
+        camera.aspect = pw / ph;
+        camera.updateProjectionMatrix();
+        if (controls) controls.update();
+        renderer.render(scene, camera);
+        return renderer.domElement;
+      }
+
+      function finish() {
+        boostLights.forEach(function (L) {
+          scene.remove(L);
+          if (L.dispose) L.dispose();
+        });
+        matBackup.forEach(function (b) {
+          if (b.color && b.m.color) b.m.color.copy(b.color);
+          if (b.emissive && b.m.emissive) b.m.emissive.copy(b.emissive);
+          if (b.emissiveIntensity != null) b.m.emissiveIntensity = b.emissiveIntensity;
+          if (b.metalness != null) b.m.metalness = b.metalness;
+          if (b.roughness != null) b.m.roughness = b.roughness;
+          b.m.needsUpdate = true;
+        });
+        if (savedBg) scene.background = savedBg;
+        else scene.background = new THREE.Color(0x080c14);
+        if (savedClear && renderer.setClearColor) renderer.setClearColor(savedClear, 1);
+        renderer.setPixelRatio(savedPR);
+        camera.position.copy(savedPos);
+        controls.target.copy(savedTarget);
+        resize();
+        setPaused(wasPaused);
+        resolve({ frames: frameBlobs, width: outW, height: outH, fps: fps });
+      }
+
+      // Fit once — pull back so arm is smaller and obstacles stay visible.
+      if (samples[0] && samples[0].links) {
+        try {
+          fitCamera(samples[0].links, {
+            // Keep obstacles in frame but don't shrink the arm into a speck
+            padding: opts.padding != null ? opts.padding : 1.05,
+            includeObstacles: true,
+            includeRoutes: true,
+          });
+        } catch (_) {}
+      }
+      const camBase = snapshotCameraBase();
+
+      function blobFromComposite(drawFn, then) {
+        drawFn();
+        // PNG keeps edges/meshes sharper than JPEG for encode→MP4
+        canvas2d.toBlob(
+          function (blob) {
+            if (blob) frameBlobs.push(blob);
+            then();
+          },
+          "image/png"
+        );
+      }
+
+      const panelBg = "#526882";
+
+      if (layout === "sequence") {
+        let ci = 0;
+        function nextCam() {
+          if (ci >= cams.length) {
+            finish();
+            return;
+          }
+          const cam = cams[ci];
+          let si = 0;
+          function nextSample() {
+            if (si >= samples.length) {
+              ci += 1;
+              setTimeout(nextCam, 0);
+              return;
+            }
+            applyFrame(samples[si]);
+            requestAnimationFrame(function () {
+              blobFromComposite(
+                function () {
+                  setCameraFromBase(camBase, cam, camBase && camBase.target);
+                  ctx.fillStyle = panelBg;
+                  ctx.fillRect(0, 0, outW, outH);
+                  ctx.drawImage(readPanel(), 0, 0, pw, ph);
+                },
+                function () {
+                  si += 1;
+                  setTimeout(nextSample, 0);
+                }
+              );
+            });
+          }
+          nextSample();
+        }
+        nextCam();
+      } else {
+        let fi = 0;
+        function nextFrame() {
+          if (fi >= samples.length) {
+            finish();
+            return;
+          }
+          applyFrame(samples[fi]);
+          requestAnimationFrame(function () {
+            blobFromComposite(
+              function () {
+                ctx.fillStyle = panelBg;
+                ctx.fillRect(0, 0, outW, outH);
+                cams.forEach(function (cam, ci) {
+                  setCameraFromBase(camBase, cam, camBase && camBase.target);
+                  const panel = readPanel();
+                  const r = Math.floor(ci / cols);
+                  const c = ci % cols;
+                  ctx.drawImage(panel, c * pw, r * ph, pw, ph);
+                });
+              },
+              function () {
+                fi += 1;
+                setTimeout(nextFrame, 0);
+              }
+            );
+          });
+        }
+        nextFrame();
+      }
+    });
   }
 
   global.ArmViz = {
@@ -1392,6 +1835,11 @@
     loadUrdf: loadUrdf,
     setPlaybackSpeed: setPlaybackSpeed,
     setPaused: setPaused,
+    restartPlayback: restartPlayback,
+    getPlaybackProgress: getPlaybackProgress,
+    capturePlaybackFrames: capturePlaybackFrames,
+    whenUrdfReady: whenUrdfReady,
+    whenToolMeshReady: whenToolMeshReady,
     setDrawMode: setDrawMode,
     setDrawHeight: setDrawHeight,
     setObstacles: setObstacles,
@@ -1403,15 +1851,18 @@
     updateObstacle: updateObstacle,
     ensureToolInView: ensureToolInView,
     resetViewLock: resetViewLock,
-    fitCameraToCurrent: function () {
+    fitCameraToCurrent: function (opts) {
       const fr = frames[frameIndex] || frames[0];
-      fitCamera(fr && fr.links);
+      fitCamera(fr && fr.links, opts);
     },
     onObstaclesChange: function (fn) {
       onObstaclesChange = fn;
     },
     onObstaclePick: function (fn) {
       onObstaclePick = fn;
+    },
+    onPlaybackProgress: function (fn) {
+      onPlaybackProgress = fn;
     },
   };
 })(window);

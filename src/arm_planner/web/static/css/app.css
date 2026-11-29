@@ -442,6 +442,41 @@ input, select {
   color: var(--text);
 }
 .btn.compact { padding: 5px 12px; border-radius: 8px; }
+.viz-toolbar .play-progress-wrap progress {
+  width: 96px;
+  height: 10px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.viz-toolbar .play-progress-wrap #playProgressLabel {
+  min-width: 3.2em;
+}
+.record-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(8, 12, 20, 0.45);
+}
+.record-panel[hidden] {
+  display: none !important;
+}
+.record-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.record-panel .inline-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.record-hint {
+  margin: 0;
+  font-size: 12px;
+}
 a.btn {
   display: inline-flex; align-items: center; justify-content: center;
   text-decoration: none; box-sizing: border-box;

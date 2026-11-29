@@ -440,6 +440,7 @@
               <button id="btnPause" class="btn compact" type="button">
                 <img class="icon" src="/icons/pause.png" alt="" />暂停
               </button>
+              <button id="btnReplay" class="btn compact" type="button" title="从头重播">重播</button>
               <label class="inline">
                 <span class="inline-label">播放源</span>
                 <select id="playSource" title="轨迹=真实时间运动；路径=按路点步进">
@@ -457,6 +458,11 @@
                   <span>轨迹</span>
                 </label>
               </span>
+              <label class="inline play-progress-wrap" title="播放进度">
+                <span class="inline-label">进度</span>
+                <progress id="playProgress" max="100" value="0"></progress>
+                <span id="playProgressLabel" class="mono">0%</span>
+              </label>
             </div>
             <div class="viz-toolbar-row">
               <label class="inline">
@@ -471,6 +477,41 @@
                 <span class="inline-label">高度 z</span>
                 <input id="drawHeight" type="number" min="0.02" max="1.2" step="0.02" value="0.12" />
               </label>
+              <button id="btnRecordOpen" class="btn compact" type="button" title="多机位离线录像 MP4">录像</button>
+            </div>
+            <div id="recordPanel" class="record-panel" hidden>
+              <div class="record-panel-row">
+                <span class="inline-label">机位</span>
+                <span id="recordCameras" class="viz-check-group">
+                  <label class="inline check"><input type="checkbox" value="iso" checked /><span>iso</span></label>
+                  <label class="inline check"><input type="checkbox" value="front" checked /><span>front</span></label>
+                  <label class="inline check"><input type="checkbox" value="side" checked /><span>side</span></label>
+                  <label class="inline check"><input type="checkbox" value="top" /><span>top</span></label>
+                  <label class="inline check"><input type="checkbox" value="rear" /><span>rear</span></label>
+                </span>
+              </div>
+              <div class="record-panel-row">
+                <label class="inline">
+                  <span class="inline-label">布局</span>
+                  <select id="recordLayout">
+                    <option value="grid" selected>分屏 grid</option>
+                    <option value="sequence">依次 sequence</option>
+                  </select>
+                </label>
+                <label class="inline">
+                  <span class="inline-label">源</span>
+                  <select id="recordSource">
+                    <option value="trajectory" selected>轨迹</option>
+                    <option value="path">路径</option>
+                  </select>
+                </label>
+                <label class="inline">
+                  <span class="inline-label">倍速</span>
+                  <input id="recordSpeed" type="number" min="0.25" max="8" step="0.25" value="1" />
+                </label>
+                <button id="btnRecordStart" class="btn compact primary" type="button">开始录像并下载</button>
+              </div>
+              <p class="muted record-hint">GUI 优先抓取 Three.js 画布帧编码 MP4；API 可用 POST /api/plan/last/video（同资产 STL 离屏渲染）</p>
             </div>
           </div>
           <div class="viz-stage">
@@ -556,7 +597,7 @@
   </div>
 
   <script src="/js/api.js?v=20261127c"></script>
-  <script src="/js/viz3d.js?v=20261127c"></script>
+  <script src="/js/viz3d.js?v=20261129ab"></script>
   <script src="/js/app.js?v=20261127c"></script>
 </body>
 </html>

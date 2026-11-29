@@ -17,10 +17,16 @@ def _pose_from_dict(data: dict[str, Any] | None) -> Pose:
 
 
 def obstacle_from_dict(data: dict[str, Any]) -> Obstacle:
+    # Accept both pose:{xyz,rpy} and top-level xyz/rpy (GUI / canvas payloads).
+    pose_data = dict(data.get("pose") or {})
+    if data.get("xyz") is not None:
+        pose_data["xyz"] = data["xyz"]
+    if data.get("rpy") is not None:
+        pose_data["rpy"] = data["rpy"]
     return Obstacle(
         id=str(data["id"]),
         type=data.get("type", "aabb"),
-        pose=_pose_from_dict(data.get("pose")),
+        pose=_pose_from_dict(pose_data),
         radius=float(data["radius"]) if data.get("radius") is not None else None,
         size=[float(x) for x in data["size"]] if data.get("size") is not None else None,
         mesh_path=data.get("mesh_path"),

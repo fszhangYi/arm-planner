@@ -51,6 +51,7 @@ from arm_planner.web.api_models import (
     TrajectoryGenerateBody,
     TrajectoryParamsBody,
     TrajectoryVerifyBody,
+    VideoRecordBody,
     WorkspaceVizOut,
 )
 from arm_planner.web.deps import get_service, set_service
@@ -106,10 +107,12 @@ API_DESCRIPTION = (
     "4. `GET /api/plan/last` / `GET /api/plan/last/trajectory`\n"
     "5. 画布：`GET /api/plan/last/workspace_viz` "
     "（或分别取 `trajectory_fk` / `timed_trajectory_fk`）\n"
-    "6. （可选）`POST /api/plan/trajectory` 用新参数重生成；"
+    "6. （可选）多机位录像：`POST /api/plan/last/video` "
+    "（参数 source/speed/cameras/layout…，响应为 MP4 文件下载）\n"
+    "7. （可选）`POST /api/plan/trajectory` 用新参数重生成；"
     "`POST /api/plan/compare` + `POST /api/plan/compare/select` 切换结果\n"
-    "7. （可选）`POST /api/execution/preview` 或 `export`：命令契约\n"
-    "8. 跟踪（本服务不连臂；客户端读 30004 / 写 reverse）：\n"
+    "9. （可选）`POST /api/execution/preview` 或 `export`：命令契约\n"
+    "10. 跟踪（本服务不连臂；客户端读 30004 / 写 reverse）：\n"
     "   - **拉（2）**：`POST /api/execution/export` → "
     "`POST /api/execution/sessions/analyze`\n"
     "   - **推（4）**：`POST /api/execution/sessions` → "
@@ -234,6 +237,9 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/plan/compare/select",
                     "/api/plan/export/png",
                     "/api/plan/export/json",
+                    "GET /api/plan/video/cameras",
+                    "POST /api/plan/last/video",
+                    "POST /api/plan/last/video/meta",
                 ],
                 "trajectory": [
                     "GET|PUT /api/plan/trajectory/defaults",
@@ -277,6 +283,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "POST /api/plan/run",
                 "GET /api/plan/last/trajectory",
                 "GET /api/plan/last/workspace_viz",
+                "POST /api/plan/last/video（多机位 MP4 下载）",
             ],
         }
 
@@ -750,6 +757,152 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             include_samples=body.include_samples,
         )
 
+    @app.get(
+        "/api/plan/video/cameras",
+        tags=["plan"],
+        summary="录像机位预设",
+        description="返回 iso/front/side/top/rear 等机位 elev/azim/dist。",
+    )
+    def video_cameras() -> dict[str, Any]:
+        from arm_planner.viz.video_export import list_camera_presets
+
+        return {"ok": True, "cameras": list_camera_presets()}
+
+    @app.post(
+        "/api/plan/last/video/meta",
+        tags=["plan"],
+        summary="多机位录像（元数据，不下载）",
+        description=(
+            "按最近规划的路径或时间轨迹离线渲染 MP4，写入 exports 目录，"
+            "返回 path / duration / cameras 等元数据（文件不作为响应体）。"
+        ),
+        response_model=None,
+    )
+    def record_video_meta(body: VideoRecordBody, request: Request) -> dict[str, Any]:
+        return get_service().record_playback_video(
+            source=body.source,
+            speed=body.speed,
+            fps=body.fps,
+            width=body.width,
+            height=body.height,
+            cameras=body.cameras,
+            layout=body.layout,
+            show_path=body.show_path,
+            show_traj=body.show_traj,
+            max_duration_s=body.max_duration_s,
+            job_id=body.job_id,
+            base_url=str(request.base_url).rstrip("/"),
+            prefer_canvas=True,
+        )
+
+    @app.post(
+        "/api/plan/last/video",
+        tags=["plan"],
+        summary="多机位录像并下载 MP4",
+        description=(
+            "参数：source(trajectory|path)、speed、fps、width/height、"
+            "cameras（预设名或自定义 elev/azim/dist，最多 4）、"
+            "layout(grid|sequence)、show_path/show_traj、max_duration_s。"
+            "成功时响应体为 video/mp4 附件。"
+        ),
+        response_model=None,
+        responses={
+            200: {
+                "content": {"video/mp4": {}},
+                "description": "MP4 视频文件",
+            }
+        },
+    )
+    def record_video_download(body: VideoRecordBody, request: Request) -> FileResponse:
+        meta = get_service().record_playback_video(
+            source=body.source,
+            speed=body.speed,
+            fps=body.fps,
+            width=body.width,
+            height=body.height,
+            cameras=body.cameras,
+            layout=body.layout,
+            show_path=body.show_path,
+            show_traj=body.show_traj,
+            max_duration_s=body.max_duration_s,
+            job_id=body.job_id,
+            base_url=str(request.base_url).rstrip("/"),
+            prefer_canvas=True,
+        )
+        path = Path(meta["path"])
+        if not path.is_file():
+            raise ServiceError("export_failed", "视频文件未生成", 500)
+        fname = path.name
+        return FileResponse(
+            path,
+            media_type="video/mp4",
+            filename=fname,
+            headers={
+                "X-Video-Job-Id": str(meta.get("job_id") or ""),
+                "X-Video-Duration-S": str(meta.get("duration_s") or ""),
+                "X-Video-Cameras": ",".join(meta.get("cameras") or []),
+                "X-Video-Renderer": str(meta.get("renderer") or "pyvista_mesh"),
+            },
+        )
+
+    @app.post(
+        "/api/plan/video/from_canvas",
+        tags=["plan"],
+        summary="将画布抓取的 JPEG 帧编码为 MP4",
+        description=(
+            "JSON：{fps, job_id?, frames:[base64 JPEG...]}。"
+            "用于 GUI 对 Three.js 画布所见即所得录像后下载。"
+        ),
+        response_model=None,
+        responses={200: {"content": {"video/mp4": {}}, "description": "MP4"}},
+    )
+    def video_from_canvas(body: dict[str, Any]) -> FileResponse:
+        import base64
+
+        import numpy as np
+
+        from arm_planner.viz.video_export import encode_rgb_frames_to_video
+
+        frames_b64 = body.get("frames") or []
+        if not isinstance(frames_b64, list) or not frames_b64:
+            raise ServiceError("bad_request", "缺少画布帧 frames[]", 400)
+        fps = float(body.get("fps") or 24)
+        job_id = str(body.get("job_id") or "canvas")
+        try:
+            import cv2
+        except ImportError as exc:
+            raise ServiceError("export_failed", "需要 opencv-python", 500) from exc
+        rgb_list: list[Any] = []
+        for item in frames_b64:
+            if not isinstance(item, str) or not item:
+                continue
+            raw_s = item.split(",", 1)[-1] if item.startswith("data:") else item
+            try:
+                raw = base64.b64decode(raw_s)
+            except Exception:
+                continue
+            arr = np.frombuffer(raw, dtype=np.uint8)
+            bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if bgr is None:
+                continue
+            rgb_list.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        if not rgb_list:
+            raise ServiceError("bad_request", "无法解码画布帧", 400)
+        try:
+            meta = encode_rgb_frames_to_video(rgb_list, fps=fps, job_id=job_id)
+        except Exception as exc:  # noqa: BLE001
+            raise ServiceError("export_failed", str(exc), 500) from exc
+        path = Path(meta["path"])
+        return FileResponse(
+            path,
+            media_type="video/mp4",
+            filename=path.name,
+            headers={
+                "X-Video-Duration-S": str(meta.get("duration_s") or ""),
+                "X-Video-Renderer": "canvas",
+            },
+        )
+
     # ---- model ----
     @app.get("/api/model", tags=["model"], summary="当前机械臂摘要")
     def get_model() -> dict[str, Any]:
@@ -1041,9 +1194,13 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def gui_index() -> FileResponse:
         return FileResponse(static_dir / "index.html")
 
+    @app.get("/render/video.html", include_in_schema=False)
+    def render_video_page() -> FileResponse:
+        return FileResponse(static_dir / "render" / "video.html")
+
     # Static assets only — do NOT mount at "/" or Swagger (/docs) gets swallowed.
     if static_dir.is_dir():
-        for name in ("css", "js", "icons", "vendor"):
+        for name in ("css", "js", "icons", "vendor", "render"):
             folder = static_dir / name
             if folder.is_dir():
                 app.mount(f"/{name}", StaticFiles(directory=str(folder)), name=name)

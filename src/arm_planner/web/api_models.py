@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -213,9 +213,26 @@ class ObstacleBody(BaseModel):
     pose: dict[str, Any] = Field(
         default_factory=lambda: {"xyz": [0, 0, 0], "rpy": [0, 0, 0]}
     )
+    # Flat aliases (canvas/GUI often sends xyz/rpy at top level)
+    xyz: Optional[list[float]] = Field(None, description="等价于 pose.xyz")
+    rpy: Optional[list[float]] = Field(None, description="等价于 pose.rpy")
     size: Optional[list[float]] = Field(None, description="aabb 尺寸 [sx,sy,sz] m")
     radius: Optional[float] = Field(None, description="sphere 半径 m")
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def _merge_flat_pose(self) -> "ObstacleBody":
+        pose = dict(self.pose or {})
+        if self.xyz is not None:
+            pose["xyz"] = list(self.xyz)
+        if self.rpy is not None:
+            pose["rpy"] = list(self.rpy)
+        if "xyz" not in pose:
+            pose["xyz"] = [0.0, 0.0, 0.0]
+        if "rpy" not in pose:
+            pose["rpy"] = [0.0, 0.0, 0.0]
+        self.pose = pose
+        return self
 
 
 class SceneBody(BaseModel):
@@ -535,6 +552,52 @@ class TimedTrajectoryOut(BaseModel):
     samples: Optional[list[TrajectorySampleOut]] = Field(
         None, description="include_samples=false 时可能省略"
     )
+
+
+class VideoRecordBody(BaseModel):
+    """多机位离线录像：根据最近规划路径/时间轨迹渲染 MP4。"""
+
+    source: str = Field(
+        "trajectory",
+        description="trajectory=按真实时间采样；path=按路点步进",
+    )
+    speed: float = Field(1.0, gt=0.05, le=8.0, description="播放倍速（相对真实时间/路点节奏）")
+    fps: float = Field(24.0, ge=1, le=60, description="输出帧率")
+    width: int = Field(1920, ge=320, le=3840, description="输出宽度；多机位时为整幅分屏宽")
+    height: int = Field(1080, ge=240, le=2160, description="输出高度；多机位时为整幅分屏高")
+    cameras: Optional[list[Any]] = Field(
+        None,
+        description='机位列表：预设名 "iso"|"front"|"side"|"top"|"rear"，或 {id,elev,azim,dist}；最多 4 个',
+        examples=[["iso", "front", "side", "top"]],
+    )
+    layout: str = Field(
+        "grid",
+        description="grid=同帧多机位分屏；sequence=各机位依次完整播放",
+    )
+    show_path: bool = Field(True, description="叠加路径折线")
+    show_traj: bool = Field(True, description="叠加时间轨迹折线")
+    max_duration_s: float = Field(
+        60.0, gt=0, le=300, description="视频最长秒数（防超长编码）"
+    )
+    job_id: Optional[str] = Field(None, description="可选，须与最近规划 job_id 一致")
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "source": "trajectory",
+                    "speed": 1.0,
+                    "fps": 24,
+                    "width": 1280,
+                    "height": 720,
+                    "cameras": ["iso", "front", "side", "top"],
+                    "layout": "grid",
+                    "show_path": True,
+                    "show_traj": True,
+                }
+            ]
+        }
+    }
 
 
 class WorkspaceVizOut(BaseModel):

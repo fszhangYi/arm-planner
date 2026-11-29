@@ -1621,3 +1621,115 @@ class PlanningService:
         }
         out.update(self._viz_meta())
         return out
+
+    def record_playback_video(
+        self,
+        *,
+        source: str = "trajectory",
+        speed: float = 1.0,
+        fps: float = 24.0,
+        width: int = 1280,
+        height: int = 720,
+        cameras: Optional[list[Any]] = None,
+        layout: str = "grid",
+        show_path: bool = True,
+        show_traj: bool = True,
+        max_duration_s: float = 60.0,
+        job_id: Optional[str] = None,
+        base_url: Optional[str] = None,
+        prefer_canvas: bool = True,
+    ) -> dict[str, Any]:
+        """Render multi-camera MP4 of last path/trajectory; returns export meta + path.
+
+        Prefer capturing the real Three.js canvas (same as GUI) via PyQt WebEngine;
+        fall back to pyvista STL offline render when canvas capture is unavailable.
+        """
+        from arm_planner.paths import ensure_user_dirs
+        from arm_planner.viz.video_export import export_playback_video
+
+        viz = self.workspace_viz()
+        if job_id and job_id != viz.get("job_id"):
+            raise ServiceError("not_found", "job_id 不匹配最近结果", 404)
+
+        src = "path" if str(source).lower() == "path" else "trajectory"
+        path_frames = list(viz.get("path_frames") or [])
+        traj_frames = list(viz.get("traj_frames") or [])
+        if src == "trajectory" and traj_frames:
+            frames = traj_frames
+        elif path_frames:
+            frames = path_frames
+        else:
+            frames = traj_frames
+        if not frames:
+            raise ServiceError("not_found", "无可录像的路径/轨迹帧", 404)
+
+        jid = str(viz.get("job_id") or "video")
+        exports = ensure_user_dirs()["exports"]
+        out_mp4 = Path(exports) / f"{jid}_playback.mp4"
+
+        canvas_err: Optional[str] = None
+        if prefer_canvas and base_url:
+            try:
+                from arm_planner.viz.canvas_capture import try_capture_canvas_video
+
+                meta = try_capture_canvas_video(
+                    base_url=base_url,
+                    out_path=out_mp4,
+                    source=src,
+                    speed=speed,
+                    fps=fps,
+                    width=width,
+                    height=height,
+                    cameras=cameras,
+                    layout=layout,
+                    show_path=show_path,
+                    show_traj=show_traj,
+                    max_duration_s=max_duration_s,
+                    job_id=jid,
+                )
+                if meta is not None:
+                    meta["ok"] = True
+                    meta["job_id"] = jid
+                    meta["source"] = src
+                    meta["cameras"] = [
+                        c if isinstance(c, str) else str((c or {}).get("id") or "cam")
+                        for c in (cameras or ["iso"])
+                    ][:4]
+                    meta["layout"] = layout
+                    meta["speed"] = float(speed)
+                    return meta
+            except Exception as exc:  # noqa: BLE001
+                canvas_err = str(exc)
+
+        with self._lock:
+            robot = self.robot
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        try:
+            meta = export_playback_video(
+                robot=robot,
+                frames=frames,
+                obstacles=list(viz.get("obstacles") or []),
+                path_frames=path_frames,
+                traj_frames=traj_frames,
+                source=src,
+                speed=speed,
+                fps=fps,
+                width=width,
+                height=height,
+                cameras=cameras,
+                layout=layout,
+                show_path=show_path,
+                show_traj=show_traj,
+                max_duration_s=max_duration_s,
+                job_id=jid,
+                out_path=out_mp4,
+            )
+        except ValueError as exc:
+            raise ServiceError("bad_request", str(exc), 400) from exc
+        except RuntimeError as exc:
+            raise ServiceError("export_failed", str(exc), 500) from exc
+        meta["ok"] = True
+        if canvas_err:
+            meta["canvas_fallback_reason"] = canvas_err[:500]
+        return meta

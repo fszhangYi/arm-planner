@@ -2557,6 +2557,25 @@ document.getElementById("btnPause").addEventListener("click", function () {
   ArmViz.setPaused(paused);
   document.getElementById("btnPause").textContent = paused ? "继续" : "暂停";
 });
+document.getElementById("btnReplay").addEventListener("click", function () {
+  if (ArmViz.restartPlayback) ArmViz.restartPlayback();
+  paused = false;
+  ArmViz.setPaused(false);
+  document.getElementById("btnPause").textContent = "暂停";
+});
+function updatePlayProgressUi(info) {
+  const bar = document.getElementById("playProgress");
+  const lab = document.getElementById("playProgressLabel");
+  if (!bar || !lab || !info) return;
+  const pct = Math.max(0, Math.min(100, 100 * (info.progress || 0)));
+  bar.value = pct;
+  if (info.timed) {
+    lab.textContent =
+      (info.t || 0).toFixed(2) + "s / " + (info.duration || 0).toFixed(2) + "s";
+  } else {
+    lab.textContent = pct.toFixed(0) + "%";
+  }
+}
 document.getElementById("drawMode").addEventListener("change", function () {
   ArmViz.setDrawMode(document.getElementById("drawMode").value);
 });
@@ -2575,6 +2594,149 @@ const playSourceEl = document.getElementById("playSource");
 if (playSourceEl) {
   playSourceEl.addEventListener("change", syncVizRouteControls);
 }
+
+document.getElementById("btnRecordOpen").addEventListener("click", function () {
+  const panel = document.getElementById("recordPanel");
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) {
+    const src = document.getElementById("playSource");
+    const rs = document.getElementById("recordSource");
+    if (src && rs) rs.value = src.value;
+    const sp = document.getElementById("playSpeed");
+    const rsp = document.getElementById("recordSpeed");
+    if (sp && rsp) rsp.value = sp.value;
+  }
+});
+
+function triggerBlobDownload(blob, fname) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fname || "playback.mp4";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function downloadPlanVideo() {
+  const cams = Array.from(
+    document.querySelectorAll("#recordCameras input[type=checkbox]:checked")
+  ).map(function (el) {
+    return el.value;
+  });
+  if (!cams.length) {
+    document.getElementById("status").textContent = "请至少选择一个机位";
+    return;
+  }
+  if (cams.length > 4) {
+    document.getElementById("status").textContent = "最多 4 个机位";
+    return;
+  }
+  const body = {
+    source: document.getElementById("recordSource").value || "trajectory",
+    speed: Number(document.getElementById("recordSpeed").value) || 1,
+    fps: 24,
+    width: 1920,
+    height: 1080,
+    cameras: cams,
+    layout: document.getElementById("recordLayout").value || "grid",
+    show_path: !!(document.getElementById("showPathLine") && document.getElementById("showPathLine").checked),
+    show_traj: !!(document.getElementById("showTrajLine") && document.getElementById("showTrajLine").checked),
+    max_duration_s: 60,
+  };
+  const btn = document.getElementById("btnRecordStart");
+  btn.disabled = true;
+  document.getElementById("status").textContent = "正在从画布抓取多机位帧…";
+  try {
+    // Prefer live Three.js canvas (WYSIWYG). Fall back to server mesh render.
+    if (ArmViz.capturePlaybackFrames) {
+      const srcEl = document.getElementById("recordSource");
+      if (srcEl && ArmViz.setPlayMode) ArmViz.setPlayMode(srcEl.value);
+      const cap = await ArmViz.capturePlaybackFrames({
+        cameras: cams,
+        layout: body.layout,
+        speed: body.speed,
+        fps: body.fps,
+        width: body.width,
+        height: body.height,
+        maxDurationS: body.max_duration_s,
+      });
+      if (!cap.frames || !cap.frames.length) throw new Error("画布未产出帧");
+      document.getElementById("status").textContent =
+        "正在编码 " + cap.frames.length + " 帧画布录像…";
+      const b64Frames = [];
+      for (let i = 0; i < cap.frames.length; i++) {
+        const buf = await cap.frames[i].arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        const chunk = 0x8000;
+        for (let j = 0; j < bytes.length; j += chunk) {
+          bin += String.fromCharCode.apply(
+            null,
+            bytes.subarray(j, Math.min(j + chunk, bytes.length))
+          );
+        }
+        b64Frames.push(btoa(bin));
+      }
+      const res = await fetch("/api/plan/video/from_canvas", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fps: cap.fps || 24,
+          job_id: "canvas",
+          frames: b64Frames,
+        }),
+      });
+      if (!res.ok) {
+        let msg = res.statusText;
+        try {
+          const err = await res.json();
+          msg = (err && err.message) || msg;
+        } catch (_) {}
+        throw new Error(msg);
+      }
+      const outBlob = await res.blob();
+      triggerBlobDownload(outBlob, "canvas_playback.mp4");
+      const dur = res.headers.get("X-Video-Duration-S") || "";
+      document.getElementById("status").textContent =
+        "已下载画布录像" + (dur ? "（约 " + Number(dur).toFixed(1) + "s）" : "");
+      return;
+    }
+    document.getElementById("status").textContent = "正在服务端渲染 STL 场景视频…";
+    const res = await fetch("/api/plan/last/video", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try {
+        const err = await res.json();
+        msg = (err && err.message) || msg;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get("Content-Disposition") || "";
+    let fname = "playback.mp4";
+    const m = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(cd);
+    if (m && m[1]) fname = m[1].replace(/['"]/g, "");
+    triggerBlobDownload(blob, fname);
+    const dur = res.headers.get("X-Video-Duration-S") || "";
+    document.getElementById("status").textContent =
+      "已下载 " + fname + (dur ? "（约 " + Number(dur).toFixed(1) + "s）" : "");
+  } catch (e) {
+    document.getElementById("status").textContent = e.message || String(e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+document.getElementById("btnRecordStart").addEventListener("click", function () {
+  downloadPlanVideo().catch(function () {});
+});
 
 (async function boot() {
   ArmViz.init(document.getElementById("vizHost"), document.getElementById("vizHint"));
@@ -2604,6 +2766,7 @@ if (playSourceEl) {
     }
   });
   ArmViz.setPlaybackSpeed(Number(document.getElementById("playSpeed").value) || 1);
+  if (ArmViz.onPlaybackProgress) ArmViz.onPlaybackProgress(updatePlayProgressUi);
   ArmViz.setDrawHeight(document.getElementById("drawHeight").value);
   const toolUseMeshEl = document.getElementById("toolUseMesh");
   if (toolUseMeshEl) {

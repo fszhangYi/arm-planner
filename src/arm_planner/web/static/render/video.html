@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>arm-planner video capture</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #526882; overflow: hidden; }
+    #vizHost { width: 100vw; height: 100vh; }
+    #status {
+      position: fixed; left: 12px; top: 10px; z-index: 5;
+      color: #e2e8f0; font: 13px/1.4 Consolas, monospace;
+      background: rgba(8,12,20,0.65); padding: 6px 10px; border-radius: 8px;
+    }
+  </style>
+  <script src="/vendor/three.min.js"></script>
+  <script src="/vendor/OrbitControls.js"></script>
+  <script src="/vendor/STLLoader.js"></script>
+  <script src="/vendor/URDFLoader.js"></script>
+  <script src="/js/viz3d.js?v=20261129ae"></script>
+</head>
+<body>
+  <div id="status">preparing canvas capture…</div>
+  <div id="vizHost"></div>
+  <script src="/js/video_render.js?v=20261129ae"></script>
+</body>
+</html>
