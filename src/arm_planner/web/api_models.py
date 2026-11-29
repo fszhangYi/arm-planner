@@ -161,6 +161,13 @@ class CreateRobotProfileBody(BaseModel):
     )
     activate: bool = Field(True, description="创建成功后立即 load-profile 激活")
     overwrite: bool = Field(False, description="覆盖已存在的同名用户构型")
+    adapter: Optional[dict[str, Any]] = Field(
+        None,
+        description=(
+            "可选：创建时一并上传执行 adapter 绑定"
+            "（adapter_id 须为已注册 id，另可带 robot_ip / primary_port 等；不接受可执行代码）"
+        ),
+    )
 
     model_config = {
         "json_schema_extra": {
@@ -269,10 +276,30 @@ class TrajectoryVerifyBody(BaseModel):
     )
 
 
-class AdapterPreviewBody(BaseModel):
+class ProfileAdapterBody(BaseModel):
+    """User-uploaded execution adapter binding for one robot profile (not plugin code)."""
+
     adapter_id: str = Field(
-        "cs66_servoj",
-        description="执行适配器 id：cs66_servoj | cs66_trajectory",
+        ...,
+        description="已注册 adapter：cs66_servoj | cs66_trajectory",
+    )
+    robot_ip: Optional[str] = Field(None, description="控臂客户端使用的机器人 IP（写入契约，服务端不连臂）")
+    primary_port: Optional[int] = Field(
+        None, ge=1, le=65535, description="主端口，默认 30001"
+    )
+    servoj_time: Optional[float] = Field(None, gt=0)
+    stream_max_rad_s: Optional[float] = Field(None, gt=0)
+    blend_radius: Optional[float] = Field(None, ge=0)
+    waypoint_stride: Optional[int] = Field(None, ge=1)
+    joint_offset_rad: Optional[list[float]] = None
+    joint_signs: Optional[list[float]] = None
+    notes: Optional[str] = None
+
+
+class AdapterPreviewBody(BaseModel):
+    adapter_id: Optional[str] = Field(
+        None,
+        description="省略则用当前构型已上传的 adapter，否则 cs66_servoj",
     )
     include_commands: bool = Field(
         True, description="是否返回命令流抽样（头+尾）；false 仅摘要"
@@ -298,9 +325,9 @@ class AdapterPreviewBody(BaseModel):
 
 
 class ExecutionPlayBody(BaseModel):
-    adapter_id: str = Field(
-        "cs66_servoj",
-        description="执行适配器 id：cs66_servoj | cs66_trajectory",
+    adapter_id: Optional[str] = Field(
+        None,
+        description="省略则用当前构型已上传的 adapter，否则 cs66_servoj",
     )
     dry_run: bool = Field(
         True, description="true=Mock 试运行（默认）；false=真机（尚未接线）"
@@ -327,7 +354,9 @@ class ExecutionStopBody(BaseModel):
 
 
 class ExecutionExportBody(BaseModel):
-    adapter_id: str = Field("cs66_servoj")
+    adapter_id: Optional[str] = Field(
+        None, description="省略则用当前构型已上传的 adapter，否则 cs66_servoj"
+    )
     servoj_time: Optional[float] = Field(None, gt=0)
     blend_radius: Optional[float] = Field(None, ge=0)
     waypoint_stride: Optional[int] = Field(None, ge=1)
@@ -349,7 +378,9 @@ class TelemetryFrame(BaseModel):
 class ExecutionAnalyzeBody(BaseModel):
     """拉模式：客户端交卷。"""
 
-    adapter_id: str = Field("cs66_servoj")
+    adapter_id: Optional[str] = Field(
+        None, description="省略则用当前构型已上传的 adapter，否则 cs66_servoj"
+    )
     measured: list[dict[str, Any]] = Field(
         ..., description="完整实测帧列表（至少含 t + q_rad）"
     )
@@ -369,7 +400,9 @@ class ExecutionAnalyzeBody(BaseModel):
 class ExecutionSessionOpenBody(BaseModel):
     """推模式：开会话。"""
 
-    adapter_id: str = Field("cs66_servoj")
+    adapter_id: Optional[str] = Field(
+        None, description="省略则用当前构型已上传的 adapter，否则 cs66_servoj"
+    )
     include_commands: bool = Field(True)
     e_max_deg: Optional[float] = Field(3.0, gt=0)
     lag_max_s: Optional[float] = Field(0.2, ge=0)

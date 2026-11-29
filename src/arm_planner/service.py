@@ -1014,13 +1014,47 @@ class PlanningService:
 
     def _execution_adapters(self) -> dict[str, Any]:
         """id → adapter instance (preview-capable; live gated per adapter)."""
-        from arm_planner.adapters.cs66_servoj import Cs66ServojAdapter
-        from arm_planner.adapters.cs66_trajectory import Cs66TrajectoryAdapter
+        from arm_planner.adapters.registry import build_adapter, known_adapter_ids
 
-        return {
-            Cs66ServojAdapter.id: Cs66ServojAdapter(),
-            Cs66TrajectoryAdapter.id: Cs66TrajectoryAdapter(),
-        }
+        return {aid: build_adapter(aid) for aid in known_adapter_ids()}
+
+    def profile_adapter_binding(self) -> Optional[dict[str, Any]]:
+        from arm_planner.runtime.profiles import get_profile_meta
+
+        pid = self.current_profile_id
+        if not pid:
+            return None
+        meta = get_profile_meta(pid) or {}
+        raw = meta.get("adapter")
+        return raw if isinstance(raw, dict) and raw.get("adapter_id") else None
+
+    def materialize_execution_adapter(
+        self,
+        adapter_id: Optional[str] = None,
+        **opts: Any,
+    ) -> Any:
+        """Build adapter: explicit id, else uploaded profile binding, else cs66_servoj."""
+        from arm_planner.adapters.registry import build_adapter, known_adapter_ids
+
+        binding = self.profile_adapter_binding() or {}
+        requested = str(adapter_id).strip() if adapter_id else ""
+        aid = requested or str(binding.get("adapter_id") or "cs66_servoj")
+        known = known_adapter_ids()
+        if aid not in known:
+            raise ServiceError(
+                "not_found",
+                f"未知 adapter：{aid}；可选 {known}",
+                404,
+            )
+        merged: dict[str, Any] = {}
+        if (not requested) or binding.get("adapter_id") == aid:
+            for key, value in binding.items():
+                if key != "adapter_id" and value is not None:
+                    merged[key] = value
+        for key, value in opts.items():
+            if value is not None:
+                merged[key] = value
+        return build_adapter(aid, **merged)
 
     def list_execution_adapters(self) -> dict[str, Any]:
         from arm_planner.adapters.execution import adapter_catalog_entry
@@ -1028,11 +1062,16 @@ class PlanningService:
         items = [
             adapter_catalog_entry(a) for a in self._execution_adapters().values()
         ]
-        return {"adapters": items, "default": "cs66_servoj"}
+        binding = self.profile_adapter_binding()
+        out: dict[str, Any] = {"adapters": items, "default": "cs66_servoj"}
+        if binding:
+            out["profile_adapter"] = binding
+            out["default"] = str(binding.get("adapter_id") or out["default"])
+        return out
 
     def preview_execution_adapter(
         self,
-        adapter_id: str = "cs66_servoj",
+        adapter_id: Optional[str] = None,
         *,
         include_commands: bool = True,
         max_commands: int = 80,
@@ -1051,38 +1090,13 @@ class PlanningService:
                 "尚无时间轨迹可翻译（请先规划成功并生成轨迹）",
                 404,
             )
-        adapters = self._execution_adapters()
-        aid = str(adapter_id or "cs66_servoj").strip() or "cs66_servoj"
-        adapter = adapters.get(aid)
-        if adapter is None:
-            raise ServiceError(
-                "not_found",
-                f"未知 adapter：{aid}；可选 {list(adapters)}",
-                404,
-            )
-        # Allow preview-time override of stream params without mutating defaults.
-        if aid == "cs66_servoj" and (
-            servoj_time is not None or stream_max_rad_s is not None
-        ):
-            from arm_planner.adapters.cs66_servoj import Cs66ServojAdapter
-
-            kwargs: dict[str, Any] = {}
-            if servoj_time is not None:
-                kwargs["servoj_time"] = float(servoj_time)
-            if stream_max_rad_s is not None:
-                kwargs["stream_max_rad_s"] = float(stream_max_rad_s)
-            adapter = Cs66ServojAdapter(**kwargs)
-        elif aid == "cs66_trajectory" and (
-            blend_radius is not None or waypoint_stride is not None
-        ):
-            from arm_planner.adapters.cs66_trajectory import Cs66TrajectoryAdapter
-
-            kwargs = {}
-            if blend_radius is not None:
-                kwargs["blend_radius"] = float(blend_radius)
-            if waypoint_stride is not None:
-                kwargs["waypoint_stride"] = int(waypoint_stride)
-            adapter = Cs66TrajectoryAdapter(**kwargs)
+        adapter = self.materialize_execution_adapter(
+            adapter_id,
+            servoj_time=servoj_time,
+            stream_max_rad_s=stream_max_rad_s,
+            blend_radius=blend_radius,
+            waypoint_stride=waypoint_stride,
+        )
         try:
             return adapter.translate(
                 traj,
@@ -1144,7 +1158,7 @@ class PlanningService:
         try:
             status = session.start(
                 commands=commands,
-                adapter_id=str(adapter_id or "cs66_servoj"),
+                adapter_id=str((preview or {}).get("adapter_id") or adapter_id or "cs66_servoj"),
                 dry_run=True,
                 thresholds=thresholds,
                 mock=mock,

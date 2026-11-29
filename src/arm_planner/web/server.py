@@ -43,6 +43,7 @@ from arm_planner.web.api_models import (
     PlanRunBody,
     PoseBody,
     PreviewBody,
+    ProfileAdapterBody,
     ProfileBody,
     SceneBody,
     SceneWriteOut,
@@ -264,6 +265,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 ],
                 "runtime": [
                     "GET|POST /api/runtime/profiles",
+                    "PUT|GET /api/runtime/profiles/{id}/adapter",
+                    "GET /api/runtime/adapter",
                     "DELETE /api/runtime/profiles/{id}",
                     "/api/runtime/load-profile",
                     "/api/runtime/load-case",
@@ -1088,6 +1091,81 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             raise ServiceError("forbidden", str(exc), 403) from exc
         except FileNotFoundError as exc:
             raise ServiceError("unknown_profile", str(exc), 404) from exc
+
+    def _adapter_view(profile_id: str, stored: dict[str, Any]) -> dict[str, Any]:
+        from arm_planner.adapters.registry import describe_adapter
+
+        opts = {k: v for k, v in stored.items() if k != "adapter_id"}
+        resolved = describe_adapter(str(stored["adapter_id"]), **opts)
+        return {
+            "ok": True,
+            "profile_id": profile_id,
+            "adapter": stored,
+            "resolved": resolved,
+        }
+
+    @app.put(
+        "/api/runtime/profiles/{profile_id}/adapter",
+        tags=["runtime"],
+        summary="为用户构型上传 adapter 绑定",
+        description=(
+            "把已注册的 execution adapter（及 robot_ip / primary_port 等参数）写到该用户构型。"
+            "不接受可执行插件。随后省略 adapter_id 的 /api/execution/* 会使用这份绑定。"
+            "内置构型不可写。"
+        ),
+    )
+    def put_profile_adapter(profile_id: str, body: ProfileAdapterBody) -> dict[str, Any]:
+        from arm_planner.runtime.profiles import set_user_profile_adapter
+
+        try:
+            saved = set_user_profile_adapter(profile_id, body.model_dump())
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        except PermissionError as exc:
+            raise ServiceError("forbidden", str(exc), 403) from exc
+        except FileNotFoundError as exc:
+            raise ServiceError("unknown_profile", str(exc), 404) from exc
+        return _adapter_view(saved["profile_id"], saved["adapter"])
+
+    @app.get(
+        "/api/runtime/profiles/{profile_id}/adapter",
+        tags=["runtime"],
+        summary="读取用户构型已上传的 adapter",
+    )
+    def get_profile_adapter(profile_id: str) -> dict[str, Any]:
+        from arm_planner.runtime.profiles import get_profile_meta
+
+        meta = get_profile_meta(profile_id)
+        if meta is None:
+            raise ServiceError("unknown_profile", f"未知构型: {profile_id}", 404)
+        stored = meta.get("adapter")
+        if not isinstance(stored, dict) or not stored.get("adapter_id"):
+            raise ServiceError(
+                "not_found",
+                f"构型 {profile_id} 尚未上传 adapter",
+                404,
+            )
+        return _adapter_view(profile_id, stored)
+
+    @app.get(
+        "/api/runtime/adapter",
+        tags=["runtime"],
+        summary="当前已加载构型的 adapter 绑定",
+    )
+    def get_active_adapter() -> dict[str, Any]:
+        svc = get_service()
+        pid = svc.current_profile_id
+        if not pid:
+            raise ServiceError("model_not_loaded", "尚未加载构型", 400)
+        binding = svc.profile_adapter_binding()
+        if not binding:
+            return {
+                "ok": True,
+                "profile_id": pid,
+                "adapter": None,
+                "resolved": None,
+            }
+        return _adapter_view(pid, binding)
 
     @app.post(
         "/api/scene/reset",

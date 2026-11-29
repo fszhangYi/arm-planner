@@ -76,6 +76,7 @@ def _read_meta(meta_path: Path, fallback_id: str) -> dict[str, Any]:
         "created_at": data.get("created_at"),
         "updated_at": data.get("updated_at"),
         "path": str(meta_path.parent),
+        "adapter": data.get("adapter") if isinstance(data.get("adapter"), dict) else None,
     }
 
 
@@ -298,6 +299,10 @@ def create_user_profile(body: dict[str, Any], *, overwrite: bool = False) -> dic
     if not isinstance(plan, dict):
         plan = default_plan_defaults()
 
+    adapter = body.get("adapter")
+    if isinstance(adapter, dict) and adapter.get("adapter_id"):
+        meta["adapter"] = normalize_profile_adapter(adapter)
+
     _dump_yaml(dest / "robot.yaml", robot_data)
     _dump_yaml(dest / "scene.yaml", scene)
     _dump_yaml(dest / "plan_defaults.yaml", plan)
@@ -321,6 +326,56 @@ def create_user_profile(body: dict[str, Any], *, overwrite: bool = False) -> dic
         "meta": str(dest / "meta.yaml"),
     }
     return out
+
+
+def normalize_profile_adapter(spec: dict[str, Any]) -> dict[str, Any]:
+    """Validate a user-uploaded adapter binding (registered id + options, not code)."""
+    from arm_planner.adapters.registry import ADAPTER_OPT_KEYS, known_adapter_ids
+
+    if not isinstance(spec, dict):
+        raise ValueError("adapter 须为 object")
+    aid = str(spec.get("adapter_id") or "").strip()
+    known = known_adapter_ids()
+    if aid not in known:
+        raise ValueError(f"未知 adapter：{aid or '(空)'}；可选 {known}")
+    stored: dict[str, Any] = {"adapter_id": aid}
+    for key in ADAPTER_OPT_KEYS:
+        if key not in spec or spec.get(key) is None:
+            continue
+        stored[key] = spec[key]
+    if "primary_port" in stored:
+        port = int(stored["primary_port"])
+        if port < 1 or port > 65535:
+            raise ValueError("primary_port 超出 1–65535")
+        stored["primary_port"] = port
+    if "robot_ip" in stored:
+        stored["robot_ip"] = str(stored["robot_ip"]).strip()
+        if not stored["robot_ip"]:
+            raise ValueError("robot_ip 不能为空")
+    return stored
+
+
+def set_user_profile_adapter(profile_id: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """Attach an adapter binding to an existing user profile (meta.yaml)."""
+    pid = validate_profile_id(profile_id)
+    if pid in _RESERVED:
+        raise PermissionError(f"不能为内置构型指定 adapter: {pid}")
+    dest = user_profile_dir(pid)
+    if not (dest / "robot.yaml").exists():
+        raise FileNotFoundError(f"用户构型不存在: {pid}")
+    stored = normalize_profile_adapter(spec)
+    meta_path = dest / "meta.yaml"
+    data: dict[str, Any] = {}
+    if meta_path.exists():
+        with meta_path.open("r", encoding="utf-8") as f:
+            loaded = yaml.safe_load(f) or {}
+        if isinstance(loaded, dict):
+            data = loaded
+    data["adapter"] = stored
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    data.setdefault("id", pid)
+    _dump_yaml(meta_path, data)
+    return {"profile_id": pid, "adapter": stored}
 
 
 def delete_user_profile(profile_id: str) -> dict[str, Any]:
