@@ -50,7 +50,7 @@ python -m arm_planner plan --start 0,0,0,0,0,0 --goal -0.6,0.3,0.2,-0.2,0.4,0.1 
 4. `GET /api/plan/last` · `GET /api/plan/last/trajectory`
 5. （可选）`POST /api/plan/last/video` 下载 MP4；`POST /api/plan/export/demo-pack` 演示包 ZIP
 
-客户端案例包（自带 mesh，不依赖服务端硬编码）：见 `../arm-client/config/cases/README.md`（`elite_ec616` / `cs66_client`）。
+客户端 API 验证控制台（`:7051`）：见同级 [`../arm-client`](../arm-client)（[`产品化计划.md`](../arm-client/产品化计划.md)、[`易用性改善计划.md`](../arm-client/易用性改善计划.md)）。案例包：`../arm-client/config/cases/README.md`（`elite_ec616` / `cs66_client`）。
 
 ## CS66 内置试跑
 
