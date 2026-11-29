@@ -37,25 +37,48 @@ function setWorkflowSteps(patch, hint) {
   }
 }
 
+function pulseEl(el, ms) {
+  if (!el) return;
+  el.classList.add("is-pulse");
+  setTimeout(function () {
+    el.classList.remove("is-pulse");
+  }, ms || 1800);
+}
+
+function openRecordPanel(opts) {
+  const vizTab = document.querySelector('.tab[data-tab="viz"]');
+  if (vizTab) vizTab.click();
+  const panel = document.getElementById("recordPanel");
+  if (panel) panel.hidden = false;
+  const btn = document.getElementById("btnRecordOpen");
+  if (btn) {
+    btn.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    btn.focus();
+    pulseEl(btn);
+    pulseEl(panel);
+  }
+  if (opts && opts.preset) applyRecordPreset(opts.preset);
+}
+
 function focusWorkflowStep(step) {
   const map = {
     model: "#profileSelect",
     scene: "#obstacleList",
     plan: ".plan-actions-card",
-    traj: '.tab[data-tab="traj"]',
+    traj: "#btnPause",
     export: "#btnRecordOpen",
   };
-  if (step === "traj" || step === "export") {
+  if (step === "traj") {
     const vizTab = document.querySelector('.tab[data-tab="viz"]');
-    if (step === "traj") {
-      const t = document.querySelector('.tab[data-tab="traj"]');
-      if (t && !t.disabled) t.click();
-      else if (vizTab) vizTab.click();
-    } else if (vizTab) {
-      vizTab.click();
-      const panel = document.getElementById("recordPanel");
-      if (panel) panel.hidden = false;
-    }
+    if (vizTab) vizTab.click();
+  } else if (step === "export") {
+    openRecordPanel();
+  } else if (step === "scene") {
+    const vizTab = document.querySelector('.tab[data-tab="viz"]');
+    if (vizTab) vizTab.click();
+  } else if (step === "plan") {
+    const metricsTab = document.querySelector('.tab[data-tab="metrics"]');
+    // stay on current result tab; just scroll plan card
   }
   const sel = map[step];
   const el = sel ? document.querySelector(sel) : null;
@@ -66,7 +89,6 @@ function focusWorkflowStep(step) {
     const profileSel = document.getElementById("profileSelect");
     if (profileSel) {
       profileSel.focus();
-      // Chromium: open native list; fallback click for other engines
       try {
         if (typeof profileSel.showPicker === "function") profileSel.showPicker();
         else profileSel.click();
@@ -76,12 +98,11 @@ function focusWorkflowStep(step) {
         } catch (__) {}
       }
     }
-  } else if (el && el.focus) {
+  } else if (step !== "export" && el && el.focus) {
     try {
       el.focus();
     } catch (_) {}
   }
-  // Allow revisiting earlier steps visually without clearing completion
   document.querySelectorAll(".workflow-step").forEach(function (node) {
     node.classList.toggle("is-active", node.getAttribute("data-step") === step);
   });
@@ -190,7 +211,8 @@ function drawEndpointPosesLive() {
 function setStatus(text, kind) {
   const el = document.getElementById("status");
   if (el) el.textContent = text || "";
-  if (text && kind) notify(text, kind);
+  // U2-1: only toast success / error / warn — progress "info" stays in status line
+  if (text && kind && kind !== "info") notify(text, kind);
 }
 
 function notify(message, kind, ms) {
@@ -352,10 +374,11 @@ function persistRecordPrefs() {
 
 const ACCEPT_ITEMS = [
   { id: "model", title: "模型加载", desc: "内置或客户端案例构型可加载，FK/网格可见" },
-  { id: "scene", title: "场景与障碍", desc: "可添加障碍并参与碰撞检测" },
+  { id: "scene", title: "场景与障碍", desc: "可添加障碍（也可空场景规划）" },
   { id: "plan", title: "路径规划", desc: "规划成功并显示路点/指标" },
   { id: "traj", title: "时间轨迹", desc: "自动生成轨迹且可三维回放" },
-  { id: "video", title: "多机位录像", desc: "可导出 MP4（画布或服务端）" },
+  { id: "video", title: "多机位录像", desc: "已导出 MP4（画布或服务端）" },
+  { id: "demo_pack", title: "演示包 ZIP", desc: "已导出含结果的演示压缩包" },
   { id: "api", title: "HTTP API", desc: "Swagger /docs 可调用主要接口" },
 ];
 
@@ -509,10 +532,12 @@ async function downloadDemoPack() {
     if (m && m[1]) fname = m[1].replace(/['"]/g, "");
     triggerBlobDownload(blob, fname);
     setStatus("已下载演示包 " + fname, "ok");
+    setWorkflowSteps({ export: true }, "演示包已导出 · 可继续录像或调整场景");
     const st = loadAcceptState();
-    st.video = true;
-    st.plan = true;
+    // ZIP ≠ 录像；只记交付包，不冒充 video/plan
+    st.demo_pack = true;
     saveAcceptState(st);
+    if (typeof renderAcceptList === "function") renderAcceptList();
   } catch (e) {
     setStatus(e.message || String(e), "err");
   } finally {
@@ -577,7 +602,9 @@ function renderCoachStep() {
 }
 
 function openCoachModal() {
-  coachIndex = 0;
+  // If model already loaded at boot, skip the "pick profile" emphasis page
+  coachIndex = workflowState.model ? 1 : 0;
+  if (coachIndex >= COACH_STEPS.length) coachIndex = COACH_STEPS.length - 1;
   renderCoachStep();
   const m = document.getElementById("coachModal");
   if (m) m.hidden = false;
@@ -590,6 +617,11 @@ function closeCoachModal(persist) {
     try {
       localStorage.setItem(COACH_KEY, "1");
     } catch (_) {}
+    const demo = document.getElementById("btnDemo");
+    if (demo) {
+      demo.focus();
+      pulseEl(demo);
+    }
   }
 }
 
@@ -684,12 +716,22 @@ async function runProductDemo() {
     const vizTab = document.querySelector('.tab[data-tab="viz"]');
     if (vizTab) vizTab.click();
     await runPlan();
-    notify("演示完成 · 可三维回放或打开录像", "ok");
+    openRecordPanel({ preset: "demo" });
+    notify("演示完成 · 可回放；已打开「录像」可导出 MP4", "ok", 4200);
   } catch (e) {
     setStatus(e.message || String(e), "err");
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+function skipSceneStep() {
+  setWorkflowSteps(
+    { scene: true },
+    "③ 空场景已确认 · 确认起终点后点击「运行规划」"
+  );
+  focusWorkflowStep("plan");
+  notify("已跳过障碍布置（空场景规划）", "ok", 2200);
 }
 
 let sceneSyncLock = false;
@@ -1228,12 +1270,12 @@ async function persistObstaclesFromViz() {
       renderSceneCard(saved);
       renderObstacleList(sceneObstaclesToViz(saved));
       const n = (saved.obstacles && saved.obstacles.length) || 0;
-      setWorkflowSteps(
-        { scene: n > 0 || !!workflowState.plan },
-        n > 0
-          ? "③ 确认起终点后点击「运行规划」"
-          : "② 在三维里添加障碍，或点「演示」自动布置"
-      );
+      if (n > 0) {
+        setWorkflowSteps(
+          { scene: true },
+          "③ 确认起终点后点击「运行规划」"
+        );
+      }
       if (saved.persisted_to) {
         document.getElementById("status").textContent =
           "障碍物已保存到本地 · " + saved.persisted_to;
@@ -1268,21 +1310,23 @@ async function refreshModelScene() {
     renderObstacleList(vizObs);
     ArmViz.setObstacles(vizObs, false);
     nObs = (vizObs && vizObs.length) || 0;
-    // Empty scene ≠ step-2 done; need obstacles (or later plan success)
-    hasScene = nObs > 0 || !!workflowState.plan;
+    // Empty scene is legal; mark scene done if obstacles exist, skipped, or already planned
+    hasScene = nObs > 0 || !!workflowState.scene || !!workflowState.plan;
   } catch (_) {
     document.getElementById("sceneBox").textContent = "";
     renderSceneCard(null);
     renderObstacleList([]);
-    hasScene = !!workflowState.plan;
+    hasScene = !!workflowState.scene || !!workflowState.plan;
   }
   setWorkflowSteps(
     { model: hasModel, scene: hasScene },
     !hasModel
       ? "① 选择顶部构型，或点「演示」"
       : !hasScene
-        ? "② 在三维里添加障碍，或点「演示」自动布置"
-        : "③ 确认起终点后点击「运行规划」"
+        ? "② 障碍可选：三维绘制，或点「跳过（空场景）」直接规划"
+        : !workflowState.plan
+          ? "③ 确认起终点后点击「运行规划」"
+          : null
   );
   if (ArmViz.setVizEmpty) ArmViz.setVizEmpty(!hasModel);
 }
@@ -1467,11 +1511,12 @@ async function syncQFromPose(which) {
   });
   document.getElementById(which === "start" ? "start" : "goal").value = fmtVec(res.q, 4);
   if (!res.ok) {
-    document.getElementById("status").textContent =
+    const msg =
       (which === "start" ? "起点" : "终点") +
       " IK 未完全收敛 (residual=" +
       Number(res.residual).toFixed(4) +
       ")，已用近似关节角";
+    setStatus(msg, "warn");
   }
   return res;
 }
@@ -2118,8 +2163,9 @@ async function refreshTrajectoryView() {
     const traj = await api("/api/plan/last/trajectory?include_samples=true");
     renderTrajectoryView(traj);
     return traj;
-  } catch (_) {
+  } catch (e) {
     renderTrajectoryView(null);
+    setStatus("轨迹刷新失败: " + (e.message || String(e)), "warn");
     return null;
   }
 }
@@ -2138,16 +2184,16 @@ function showResult(result, extra) {
   document.getElementById("status").textContent =
     (result.metrics && result.metrics.message) || "";
   setWorkflowSteps(
-    { plan: ok, traj: false, export: false },
+    { scene: ok || workflowState.scene, plan: ok, traj: false },
     ok ? "规划成功 · 正在生成时间轨迹…" : "规划未成功 · 检查起终点或障碍后重试"
   );
   refreshVizFromLast({ keepCamera: true });
   refreshTrajectoryView().then(function (traj) {
     const hasTraj = !!(traj && traj.n_samples);
     setWorkflowSteps(
-      { plan: ok, traj: hasTraj, export: hasTraj },
+      { scene: ok || workflowState.scene, plan: ok, traj: hasTraj },
       hasTraj
-        ? "轨迹就绪 · 可三维回放，或打开「录像」导出多机位 MP4"
+        ? "④ 轨迹就绪 · 点步骤「轨迹」回放，或「导出」打开录像"
         : ok
           ? "路径已有 · 轨迹生成中或未启用"
           : "规划未成功 · 检查起终点或障碍后重试"
@@ -2755,6 +2801,12 @@ const btnFast = document.getElementById("btnPresetFast");
 const btnBal = document.getElementById("btnPresetBalanced");
 if (btnFast) btnFast.addEventListener("click", function () { applyPlanPreset("fast"); });
 if (btnBal) btnBal.addEventListener("click", function () { applyPlanPreset("balanced"); });
+document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
+  el.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+});
 
 document.getElementById("btnRun").addEventListener("click", runPlan);
 document.getElementById("btnCancel").addEventListener("click", async function () {
@@ -3545,17 +3597,16 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
     const act = t.getAttribute("data-action");
     if (act === "run-plan" && !document.getElementById("btnRun").disabled) runPlan();
     if (act === "goto-viz") {
-      const vizTab = document.querySelector('.tab[data-tab="viz"]');
-      if (vizTab) vizTab.click();
+      focusWorkflowStep("traj");
     }
     if (act === "open-record") {
-      const vizTab = document.querySelector('.tab[data-tab="viz"]');
-      if (vizTab) vizTab.click();
-      const panel = document.getElementById("recordPanel");
-      if (panel) panel.hidden = false;
-      applyRecordPreset("demo");
+      openRecordPanel({ preset: "demo" });
     }
   });
+  const btnSkipScene = document.getElementById("btnSkipScene");
+  if (btnSkipScene) {
+    btnSkipScene.addEventListener("click", skipSceneStep);
+  }
   const btnDemo = document.getElementById("btnDemo");
   if (btnDemo) {
     btnDemo.addEventListener("click", function () {

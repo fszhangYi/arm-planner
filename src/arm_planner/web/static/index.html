@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261129p7" />
+  <link rel="stylesheet" href="/css/app.css?v=20261129u1" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -59,7 +59,7 @@
       <section class="panel side-panel">
         <h2><img class="icon" src="/icons/model.png" alt="" />模型 / 场景</h2>
 
-        <div class="subhead"><img class="icon icon-sm" src="/icons/model.png" alt="" />Robot</div>
+        <div class="subhead"><img class="icon icon-sm" src="/icons/model.png" alt="" />机器人</div>
         <div id="modelCard" class="info-card">
           <div class="info-title" id="modelName">未加载</div>
           <div class="chip-row" id="modelChips"></div>
@@ -144,7 +144,12 @@
         <div id="sceneCard" class="info-card">
           <div class="chip-row" id="sceneChips"></div>
         </div>
-        <div class="subhead">障碍物</div>
+        <div class="subhead">障碍物
+          <span class="preset-row">
+            <button type="button" id="btnSkipScene" class="btn compact" title="空场景也可规划，标记场景步完成并跳到规划">跳过（空场景）</button>
+          </span>
+        </div>
+        <p class="muted scene-hint">障碍可选。三维页用「球/盒障碍」绘制，或保持空场景直接规划。</p>
         <div id="obstacleList" class="obs-list"></div>
 
         <details class="adv">
@@ -167,50 +172,50 @@
         <label>算法
           <select id="algorithm"></select>
         </label>
-        <div class="subhead">起点 Pose（xyz m · rpy deg）</div>
+        <div class="subhead">起点位姿（位置 m · 姿态 °）</div>
         <div class="vec-field" data-vec="startXyz">
           <div class="vec-head">
-            <span>start xyz</span>
+            <span>位置 xyz</span>
             <button type="button" class="btn compact" data-copy-vec="startXyz">复制</button>
           </div>
           <div class="vec-inputs">
-            <input id="startX" class="mono" type="number" step="any" value="0" aria-label="start x" />
-            <input id="startY" class="mono" type="number" step="any" value="0" aria-label="start y" />
-            <input id="startZ" class="mono" type="number" step="any" value="0" aria-label="start z" />
+            <input id="startX" class="mono" type="number" step="any" value="0" aria-label="起点 x" />
+            <input id="startY" class="mono" type="number" step="any" value="0" aria-label="起点 y" />
+            <input id="startZ" class="mono" type="number" step="any" value="0" aria-label="起点 z" />
           </div>
         </div>
         <div class="vec-field" data-vec="startRpy">
           <div class="vec-head">
-            <span>start rpy</span>
+            <span>姿态 rpy</span>
             <button type="button" class="btn compact" data-copy-vec="startRpy">复制</button>
           </div>
           <div class="vec-inputs">
-            <input id="startRx" class="mono" type="number" step="any" value="0" aria-label="start roll" />
-            <input id="startRy" class="mono" type="number" step="any" value="0" aria-label="start pitch" />
-            <input id="startRz" class="mono" type="number" step="any" value="0" aria-label="start yaw" />
+            <input id="startRx" class="mono" type="number" step="any" value="0" aria-label="起点 roll" />
+            <input id="startRy" class="mono" type="number" step="any" value="0" aria-label="起点 pitch" />
+            <input id="startRz" class="mono" type="number" step="any" value="0" aria-label="起点 yaw" />
           </div>
         </div>
-        <div class="subhead">终点 Pose（xyz m · rpy deg）</div>
+        <div class="subhead">终点位姿（位置 m · 姿态 °）</div>
         <div class="vec-field" data-vec="goalXyz">
           <div class="vec-head">
-            <span>goal xyz</span>
+            <span>位置 xyz</span>
             <button type="button" class="btn compact" data-copy-vec="goalXyz">复制</button>
           </div>
           <div class="vec-inputs">
-            <input id="goalX" class="mono" type="number" step="any" value="0" aria-label="goal x" />
-            <input id="goalY" class="mono" type="number" step="any" value="0" aria-label="goal y" />
-            <input id="goalZ" class="mono" type="number" step="any" value="0" aria-label="goal z" />
+            <input id="goalX" class="mono" type="number" step="any" value="0" aria-label="终点 x" />
+            <input id="goalY" class="mono" type="number" step="any" value="0" aria-label="终点 y" />
+            <input id="goalZ" class="mono" type="number" step="any" value="0" aria-label="终点 z" />
           </div>
         </div>
         <div class="vec-field" data-vec="goalRpy">
           <div class="vec-head">
-            <span>goal rpy</span>
+            <span>姿态 rpy</span>
             <button type="button" class="btn compact" data-copy-vec="goalRpy">复制</button>
           </div>
           <div class="vec-inputs">
-            <input id="goalRx" class="mono" type="number" step="any" value="0" aria-label="goal roll" />
-            <input id="goalRy" class="mono" type="number" step="any" value="0" aria-label="goal pitch" />
-            <input id="goalRz" class="mono" type="number" step="any" value="0" aria-label="goal yaw" />
+            <input id="goalRx" class="mono" type="number" step="any" value="0" aria-label="终点 roll" />
+            <input id="goalRy" class="mono" type="number" step="any" value="0" aria-label="终点 pitch" />
+            <input id="goalRz" class="mono" type="number" step="any" value="0" aria-label="终点 yaw" />
           </div>
         </div>
         <details class="adv">
@@ -223,32 +228,34 @@
           </label>
         </details>
 
-        <div class="subhead">通用规划参数
-          <span class="preset-row">
-            <button type="button" id="btnPresetFast" class="btn compact" title="bi_rrt + 默认质量分辨率（不降碰撞精度，靠索引/剪枝加速）">Bi-RRT</button>
-            <button type="button" id="btnPresetBalanced" class="btn compact" title="恢复 plan_defaults 质量参数">默认</button>
-          </span>
-        </div>
-        <div class="param-grid">
-          <label>seed
-            <input id="seed" type="number" value="42" />
-          </label>
-          <label>max_iterations
-            <input id="maxIter" type="number" value="8000" min="100" step="100" />
-          </label>
-          <label>step_size
-            <input id="stepSize" type="number" value="0.18" min="0.01" step="0.01" />
-          </label>
-          <label>goal_tolerance
-            <input id="goalTol" type="number" value="0.10" min="0.01" step="0.01" />
-          </label>
-          <label>collision_resolution
-            <input id="collRes" type="number" value="0.08" min="0.01" step="0.01" />
-          </label>
-          <label>timeout_s
-            <input id="timeoutS" type="number" value="30" min="1" step="1" />
-          </label>
-        </div>
+        <details class="adv" id="planParams">
+          <summary>通用规划参数
+            <span class="preset-row" data-stop-toggle>
+              <button type="button" id="btnPresetFast" class="btn compact" title="bi_rrt + 默认质量分辨率（不降碰撞精度，靠索引/剪枝加速）">Bi-RRT</button>
+              <button type="button" id="btnPresetBalanced" class="btn compact" title="恢复 plan_defaults 质量参数">默认</button>
+            </span>
+          </summary>
+          <div class="param-grid">
+            <label>seed
+              <input id="seed" type="number" value="42" />
+            </label>
+            <label>max_iterations
+              <input id="maxIter" type="number" value="8000" min="100" step="100" />
+            </label>
+            <label>step_size
+              <input id="stepSize" type="number" value="0.18" min="0.01" step="0.01" />
+            </label>
+            <label>goal_tolerance
+              <input id="goalTol" type="number" value="0.10" min="0.01" step="0.01" />
+            </label>
+            <label>collision_resolution
+              <input id="collRes" type="number" value="0.08" min="0.01" step="0.01" />
+            </label>
+            <label>timeout_s
+              <input id="timeoutS" type="number" value="30" min="1" step="1" />
+            </label>
+          </div>
+        </details>
 
         <details class="adv" id="trajParams">
           <summary>轨迹生成（路径 → 时间轨迹）</summary>
@@ -330,19 +337,24 @@
             </button>
           </div>
           <div class="row plan-actions secondary">
-            <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
-              <img class="icon" src="/icons/compare.png" alt="" />对比
-            </button>
-            <button id="btnExport" class="btn ghost" title="导出当前画布为 PNG">
-              <img class="icon" src="/icons/export.png" alt="" />导出 PNG
-            </button>
-            <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
-              <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
-            </button>
-            <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成执行命令流（不连真机）">
-              <img class="icon" src="/icons/adapter.png" alt="" />Adapter 预览
+            <button id="btnExport" class="btn ghost" title="将当前三维画布保存为 PNG 图片">
+              <img class="icon" src="/icons/export.png" alt="" />保存路径图 PNG
             </button>
           </div>
+          <details class="adv plan-advanced">
+            <summary>高级：对比 / 复核 / 下发预览</summary>
+            <div class="row plan-actions secondary">
+              <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
+                <img class="icon" src="/icons/compare.png" alt="" />算法对比
+              </button>
+              <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
+                <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
+              </button>
+              <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成执行命令流（不连真机）">
+                <img class="icon" src="/icons/adapter.png" alt="" />下发预览
+              </button>
+            </div>
+          </details>
           <p id="planInlineErr" class="field-error" hidden></p>
           <p id="status" class="status-line muted" role="status"></p>
           <div id="taskProgress" class="task-progress" hidden>
@@ -364,8 +376,8 @@
           <button class="tab is-disabled" data-tab="path" disabled title="规划未成功，无路径可查看">
             <img class="icon icon-sm" src="/icons/path.png" alt="" />路径
           </button>
-          <button class="tab is-disabled" data-tab="traj" disabled title="尚无时间轨迹">
-            <img class="icon icon-sm" src="/icons/traj.png" alt="" />轨迹
+          <button class="tab is-disabled" data-tab="traj" disabled title="尚无时间轨迹数据">
+            <img class="icon icon-sm" src="/icons/traj.png" alt="" />轨迹数据
             <span id="trajCollisionBadge" class="tab-badge" hidden></span>
           </button>
           <button class="tab active" data-tab="viz">
@@ -447,7 +459,7 @@
             <div id="execMonReport" class="muted exec-mon-report"></div>
           </div>
           <div id="execSummary" class="metrics-view exec-summary">
-            <div class="metrics-empty muted">尚无 Adapter 翻译 · 规划出轨迹后点「Adapter 预览」</div>
+            <div class="metrics-empty muted">尚无下发命令流 · 规划出轨迹后在「高级」里点「下发预览」</div>
           </div>
           <details class="adv exec-raw">
             <summary>原始 JSON</summary>
@@ -510,9 +522,10 @@
                 <span class="inline-label">高度 z</span>
                 <input id="drawHeight" type="number" min="0.02" max="1.2" step="0.02" value="0.12" />
               </label>
-              <button id="btnRecordOpen" class="btn compact" type="button" title="多机位离线录像 MP4">录像</button>
+              <button id="btnRecordOpen" class="btn compact" type="button" title="导出多机位 MP4 录像">录像</button>
             </div>
             <div id="recordPanel" class="record-panel" hidden>
+              <div class="record-panel-head">导出多机位 MP4</div>
               <div class="record-panel-row record-presets">
                 <span class="inline-label">预设</span>
                 <button type="button" class="btn compact" data-record-preset="demo">清晰演示</button>
@@ -645,12 +658,13 @@
           </ul>
         </div>
         <div class="help-block">
-          <div class="subhead">推荐流程</div>
+          <div class="subhead">推荐流程（五步）</div>
           <ol class="help-list numbered">
-            <li>点「演示」或顶部选择构型</li>
-            <li>三维里放置障碍，确认起终点</li>
-            <li>运行规划 → 自动生成时间轨迹</li>
-            <li>三维回放，需要时多机位录像</li>
+            <li>模型：点「演示」或选择构型</li>
+            <li>场景：障碍可选；空场景可「跳过」</li>
+            <li>规划：确认起终点 → 运行（Ctrl+Enter）</li>
+            <li>轨迹：三维回放变速观看</li>
+            <li>导出：打开「录像」导出多机位 MP4</li>
           </ol>
         </div>
       </div>
@@ -730,7 +744,7 @@
   </div>
 
   <script src="/js/api.js?v=20261129p5"></script>
-  <script src="/js/viz3d.js?v=20261129p7"></script>
-  <script src="/js/app.js?v=20261129p7"></script>
+  <script src="/js/viz3d.js?v=20261129u1"></script>
+  <script src="/js/app.js?v=20261129u1"></script>
 </body>
 </html>
