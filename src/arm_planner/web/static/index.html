@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261129u3" />
+  <link rel="stylesheet" href="/css/app.css?v=20261129r2" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -445,10 +445,12 @@
               <img class="icon" src="/icons/stop.png" alt="" />停止
             </button>
           </div>
+          <p id="execProfileBinding" class="muted exec-profile-binding" hidden></p>
           <p class="muted exec-mode-hint">
             真机：客户端拉契约执行并记录 →
             <code>POST /api/execution/sessions/analyze</code>
             ；或开推送会话上行 telemetry。本页 Mock 仅演示对照 UI。
+            省略请求里的 adapter_id 时使用当前构型已上传的绑定。
           </p>
           <div id="execMonitor" class="exec-monitor" hidden>
             <div class="exec-monitor-row">

@@ -644,7 +644,7 @@ function maybeShowFirstRunCoach() {
   openCoachModal();
 }
 
-function setActiveProfileBadge(profile) {
+function setActiveProfileBadge(profile, adapterHint) {
   const badge = document.getElementById("activeProfileBadge");
   if (!badge) return;
   if (!profile || !profile.id) {
@@ -653,12 +653,56 @@ function setActiveProfileBadge(profile) {
     return;
   }
   const kind = profile.builtin ? "内置" : "用户";
+  const extra = adapterHint
+    ? '<span class="badge-adapter">' + adapterHint + "</span>"
+    : "";
   badge.hidden = false;
   badge.innerHTML =
     '<span class="badge-kind">' +
     kind +
     "</span>" +
-    (profile.label || profile.id);
+    (profile.label || profile.id) +
+    extra;
+}
+
+async function refreshProfileAdapterBinding(profile) {
+  const hint = document.getElementById("execProfileBinding");
+  const sel = document.getElementById("execAdapterId");
+  let adapterHint = "";
+  try {
+    const list = await api("/api/execution/adapters");
+    const binding = (list && list.profile_adapter) || null;
+    const def = (list && list.default) || "cs66_servoj";
+    if (sel && def && Array.from(sel.options).some(function (o) {
+      return o.value === def;
+    })) {
+      sel.value = def;
+      if (typeof syncExecAdapterFields === "function") syncExecAdapterFields();
+    }
+    if (binding && binding.adapter_id) {
+      const ip = binding.robot_ip || "";
+      const port = binding.primary_port != null ? ":" + binding.primary_port : "";
+      adapterHint = binding.adapter_id;
+      if (hint) {
+        hint.hidden = false;
+        hint.textContent =
+          "构型已上传 adapter：" +
+          binding.adapter_id +
+          (ip ? " · " + ip + port : "") +
+          "（下发时可省略 adapter_id）";
+      }
+    } else if (hint) {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  } catch (_) {
+    if (hint) {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  }
+  if (profile) setActiveProfileBadge(profile, adapterHint);
+  return adapterHint;
 }
 
 function applyRecordPreset(name) {
@@ -3448,6 +3492,7 @@ async function loadProfileById(profileId, opts) {
     if (meta && meta.label && !profile.label) profile.label = meta.label;
     sel.value = profile.id || profileId;
     setActiveProfileBadge(profile);
+    await refreshProfileAdapterBinding(profile);
     await refreshModelScene();
     await loadPlanDefaults();
     await refreshHealth();
