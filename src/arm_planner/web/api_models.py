@@ -279,6 +279,48 @@ class TrajectoryVerifyBody(BaseModel):
     )
 
 
+class TrajectoryExecutabilityBody(BaseModel):
+    """R3 L1：对最近 TimedTrajectory 做 vel/acc/jerk/软限位检查（可覆盖限幅）。"""
+
+    v_lim: Optional[float | list[float]] = Field(
+        None, description="速度上限 rad/s；省略则用轨迹 v_max"
+    )
+    a_lim: Optional[float | list[float]] = Field(
+        None, description="加速度上限 rad/s²；省略则用轨迹 a_max"
+    )
+    j_lim: Optional[float] = Field(
+        None,
+        ge=0,
+        description="加加速度上限 rad/s³；省略则用轨迹 j_max；传入则默认 strict_jerk",
+    )
+    tol_frac: float = Field(
+        0.02, ge=0, le=0.5, description="相对限幅容差（峰值可超 limit*(1+tol)）"
+    )
+    strict_jerk: Optional[bool] = Field(
+        None,
+        description="true=jerk 超限计 fault；false=仅 warning；省略则随是否传 j_lim",
+    )
+
+
+class ExecutionExecutabilityBody(BaseModel):
+    """R3 L1+L2：带 adapter 方言（默认 ec616_tt）的可执行性检查。"""
+
+    adapter_id: Optional[str] = Field(
+        None, description="省略则用构型绑定 / ec616_tt"
+    )
+    include_tt: bool = Field(
+        True, description="true 时额外按 tt_t 重采样检查 Δq / 流速率"
+    )
+    v_lim: Optional[float | list[float]] = None
+    a_lim: Optional[float | list[float]] = None
+    j_lim: Optional[float] = Field(None, ge=0)
+    tol_frac: float = Field(0.02, ge=0, le=0.5)
+    strict_jerk: Optional[bool] = None
+    tt_t: Optional[float] = Field(None, gt=0)
+    max_delta_deg: Optional[float] = Field(None, gt=0)
+    stream_max_rad_s: Optional[float] = Field(None, gt=0)
+
+
 class ProfileAdapterBody(BaseModel):
     """User-uploaded execution adapter binding for one robot profile (not plugin code)."""
 
@@ -378,9 +420,14 @@ class ExecutionExportBody(BaseModel):
     servoj_time: Optional[float] = Field(None, gt=0)
     tt_t: Optional[float] = Field(None, gt=0)
     max_delta_deg: Optional[float] = Field(None, gt=0)
+    stream_max_rad_s: Optional[float] = Field(None, gt=0)
     blend_radius: Optional[float] = Field(None, ge=0)
     waypoint_stride: Optional[int] = Field(None, ge=1)
     max_commands: int = Field(20000, ge=8, le=50000)
+    require_executable: bool = Field(
+        False,
+        description="R3：true 时先跑可执行性检查；失败 → 409，不交付 commands",
+    )
 
 
 class TelemetryFrame(BaseModel):
@@ -601,6 +648,10 @@ class TimedTrajectoryOut(BaseModel):
     collision_verify: Optional[dict[str, Any]] = Field(
         None,
         description="路径→轨迹后的碰撞复核结果（生成时自动；也可 POST .../trajectory/verify）",
+    )
+    executability: Optional[dict[str, Any]] = Field(
+        None,
+        description="R3 可执行性报告（生成时自动 L1；也可 POST .../executability）",
     )
     samples: Optional[list[TrajectorySampleOut]] = Field(
         None, description="include_samples=false 时可能省略"

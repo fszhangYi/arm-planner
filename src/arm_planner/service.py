@@ -30,11 +30,19 @@ from arm_planner.types import (
 
 
 class ServiceError(Exception):
-    def __init__(self, code: str, message: str, http_status: int = 400) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        http_status: int = 400,
+        *,
+        detail: Optional[dict[str, Any]] = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.http_status = http_status
+        self.detail = dict(detail or {})
 
 
 class PlanningService:
@@ -48,6 +56,7 @@ class PlanningService:
         self.last_compare: Optional[CompareResult] = None
         self.last_trajectory: Optional[TimedTrajectory] = None
         self.last_trajectory_verify: Optional[dict[str, Any]] = None
+        self.last_executability: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
         # Planning compute backend: python (default) | native (C++ extension)
@@ -383,6 +392,7 @@ class PlanningService:
                     self.last_result = result
                     self.last_trajectory = None
                     self.last_trajectory_verify = None
+                    self.last_executability = None
                 if result.success and result.path and len(result.path) >= 2:
                     try:
                         traj = self.generate_trajectory(result=result, auto_verify=True)
@@ -493,6 +503,7 @@ class PlanningService:
                 self.last_result = result
                 self.last_trajectory = None
                 self.last_trajectory_verify = None
+                self.last_executability = None
             # Step 3: path → timed trajectory + auto collision verify.
             if result.success and result.path and len(result.path) >= 2:
                 try:
@@ -560,6 +571,7 @@ class PlanningService:
             self.last_result = best
             self.last_trajectory = None
             self.last_trajectory_verify = None
+            self.last_executability = None
         if best.success and best.path and len(best.path) >= 2:
             try:
                 self.generate_trajectory(result=best, auto_verify=True)
@@ -600,6 +612,7 @@ class PlanningService:
             self.last_result = chosen
             self.last_trajectory = None
             self.last_trajectory_verify = None
+            self.last_executability = None
         if chosen.success and chosen.path and len(chosen.path) >= 2:
             try:
                 self.generate_trajectory(result=chosen, auto_verify=True)
@@ -853,6 +866,7 @@ class PlanningService:
         with self._lock:
             self.last_trajectory = traj
             self.last_trajectory_verify = None
+            self.last_executability = None
 
         if auto_verify:
             # Default: verify what playback uses (timed samples + edges between them).
@@ -882,17 +896,41 @@ class PlanningService:
                 for w in (traj.warnings or [])
                 if not str(w).startswith("轨迹碰撞复核")
             ] + [note]
+            # R3 L1 auto: vel/acc/jerk + soft limits (no TT dialect yet).
+            exec_rep = self.check_trajectory_executability(
+                include_tt=False,
+                store=True,
+                triggered_by="auto",
+            )
+            if exec_rep.get("ok"):
+                enote = (
+                    f"可执行性 L1 通过：peak|qd|="
+                    f"{(exec_rep.get('peaks') or {}).get('qd_max_rad_s')} rad/s"
+                )
+            else:
+                codes = sorted(
+                    {str(f.get('code')) for f in (exec_rep.get('faults') or []) if f.get('code')}
+                )
+                enote = f"可执行性 L1 未通过：{','.join(codes) or 'faults'}"
+            traj.warnings = [
+                w
+                for w in (traj.warnings or [])
+                if not str(w).startswith("可执行性 L1")
+            ] + [enote]
         return traj
 
     def get_last_trajectory(self, include_samples: bool = True) -> dict[str, Any]:
         with self._lock:
             traj = self.last_trajectory
             verify = self.last_trajectory_verify
+            exec_rep = self.last_executability
         if traj is None:
             raise ServiceError("not_found", "尚无时间轨迹（请先规划成功或调用生成接口）", 404)
         out = traj.to_dict(include_samples=include_samples)
         if "collision_verify" not in out and verify is not None:
             out["collision_verify"] = dict(verify)
+        if "executability" not in out and exec_rep is not None:
+            out["executability"] = dict(exec_rep)
         return out
 
     def get_last_trajectory_verify(self) -> dict[str, Any]:
@@ -911,6 +949,109 @@ class PlanningService:
                 404,
             )
         return {"ok": True, "collision_verify": dict(verify)}
+
+    def check_trajectory_executability(
+        self,
+        *,
+        v_lim: float | list[float] | None = None,
+        a_lim: float | list[float] | None = None,
+        j_lim: float | None = None,
+        tol_frac: float = 0.02,
+        strict_jerk: Optional[bool] = None,
+        include_tt: bool = False,
+        adapter_id: Optional[str] = None,
+        tt_t: Optional[float] = None,
+        max_delta_deg: Optional[float] = None,
+        stream_max_rad_s: Optional[float] = None,
+        store: bool = True,
+        triggered_by: str = "manual",
+    ) -> dict[str, Any]:
+        """R3: vel/acc/jerk (+ optional EC TT) executability on last trajectory."""
+        from arm_planner.trajectory.executability import check_executability
+
+        with self._lock:
+            traj = self.last_trajectory
+            robot = self.robot
+        if traj is None or not traj.samples:
+            raise ServiceError("not_found", "尚无时间轨迹可做可执行性检查", 404)
+
+        q_min = list(robot.q_min) if robot is not None else None
+        q_max = list(robot.q_max) if robot is not None else None
+
+        # Explicit j_lim in request → hard-fail jerk; else warn-only (trapezoid spikes).
+        if strict_jerk is None:
+            strict_jerk = j_lim is not None
+
+        aid = adapter_id
+        tt_kwargs: dict[str, Any] = {
+            "tt_t": 0.008,
+            "max_delta_deg": 2.0,
+            "stream_max_rad_s": 0.5,
+            "joint_offset_rad": [0.0] * 6,
+            "joint_signs": [1.0] * 6,
+        }
+        if include_tt:
+            adapter = self.materialize_execution_adapter(
+                adapter_id or "ec616_tt",
+                tt_t=tt_t,
+                max_delta_deg=max_delta_deg,
+                stream_max_rad_s=stream_max_rad_s,
+            )
+            aid = getattr(adapter, "id", aid or "ec616_tt")
+            tt_kwargs = {
+                "tt_t": float(getattr(adapter, "tt_t", 0.008)),
+                "max_delta_deg": float(getattr(adapter, "max_delta_deg", 2.0)),
+                "stream_max_rad_s": float(getattr(adapter, "stream_max_rad_s", 0.5)),
+                "joint_offset_rad": list(
+                    getattr(adapter, "joint_offset_rad", None) or [0.0] * 6
+                ),
+                "joint_signs": list(
+                    getattr(adapter, "joint_signs", None) or [1.0] * 6
+                ),
+            }
+            if tt_t is not None:
+                tt_kwargs["tt_t"] = float(tt_t)
+            if max_delta_deg is not None:
+                tt_kwargs["max_delta_deg"] = float(max_delta_deg)
+            if stream_max_rad_s is not None:
+                tt_kwargs["stream_max_rad_s"] = float(stream_max_rad_s)
+
+        report = check_executability(
+            traj,
+            q_min=q_min,
+            q_max=q_max,
+            v_lim=v_lim,
+            a_lim=a_lim,
+            j_lim=j_lim,
+            tol_frac=tol_frac,
+            strict_jerk=bool(strict_jerk),
+            include_tt=include_tt,
+            adapter_id=aid,
+            **tt_kwargs,
+        )
+        report["triggered_by"] = triggered_by
+        report["auto"] = triggered_by == "auto"
+        if store:
+            with self._lock:
+                self.last_executability = report
+                if self.last_trajectory is not None:
+                    self.last_trajectory.executability = report
+        return report
+
+    def get_last_executability(self) -> dict[str, Any]:
+        """Return cached R3 executability report without re-running."""
+        with self._lock:
+            rep = self.last_executability
+            traj = self.last_trajectory
+        if rep is None and traj is not None and isinstance(traj.executability, dict):
+            rep = dict(traj.executability)
+        if rep is None:
+            raise ServiceError(
+                "not_found",
+                "尚无可执行性检查结果（请先生成轨迹或 POST …/executability）",
+                404,
+            )
+        return dict(rep)
 
     def export_plan_json(
         self,
@@ -1217,12 +1358,44 @@ class PlanningService:
         servoj_time: Optional[float] = None,
         tt_t: Optional[float] = None,
         max_delta_deg: Optional[float] = None,
+        stream_max_rad_s: Optional[float] = None,
         blend_radius: Optional[float] = None,
         waypoint_stride: Optional[int] = None,
         max_commands: int = 20000,
+        require_executable: bool = False,
     ) -> dict[str, Any]:
         """Pull-mode: export nominal command contract for the arm client."""
         from arm_planner.adapters.tracking import nominal_from_commands
+
+        exec_rep = None
+        if require_executable:
+            binding = self.profile_adapter_binding() or {}
+            aid = str(adapter_id or binding.get("adapter_id") or "").strip()
+            include_tt = aid == "ec616_tt"
+            exec_rep = self.check_trajectory_executability(
+                include_tt=include_tt,
+                adapter_id=aid or None,
+                tt_t=tt_t,
+                max_delta_deg=max_delta_deg,
+                stream_max_rad_s=stream_max_rad_s,
+                store=True,
+                triggered_by="export_gate",
+            )
+            if not exec_rep.get("ok"):
+                codes = sorted(
+                    {
+                        str(f.get("code"))
+                        for f in (exec_rep.get("faults") or [])
+                        if f.get("code")
+                    }
+                )
+                raise ServiceError(
+                    "not_executable",
+                    "轨迹未通过可执行性检查："
+                    + (",".join(codes) if codes else "见 executability"),
+                    409,
+                    detail={"executability": exec_rep},
+                )
 
         preview = self.preview_execution_adapter(
             adapter_id,
@@ -1231,6 +1404,7 @@ class PlanningService:
             servoj_time=servoj_time,
             tt_t=tt_t,
             max_delta_deg=max_delta_deg,
+            stream_max_rad_s=stream_max_rad_s,
             blend_radius=blend_radius,
             waypoint_stride=waypoint_stride,
         )
@@ -1238,7 +1412,8 @@ class PlanningService:
         nominal = nominal_from_commands(commands)
         with self._lock:
             traj = self.last_trajectory
-        return {
+            cached_exec = self.last_executability
+        out: dict[str, Any] = {
             "ok": True,
             "mode": "pull_export",
             "adapter_id": adapter_id,
@@ -1254,6 +1429,16 @@ class PlanningService:
                 "再 POST /api/execution/sessions/analyze 交卷"
             ),
         }
+        if exec_rep is not None:
+            out["executability"] = exec_rep
+            out["require_executable"] = True
+        elif cached_exec is not None:
+            out["executability"] = {
+                "ok": cached_exec.get("ok"),
+                "n_faults": cached_exec.get("n_faults"),
+                "cached": True,
+            }
+        return out
 
     def analyze_execution_session(
         self,

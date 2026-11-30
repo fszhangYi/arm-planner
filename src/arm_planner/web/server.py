@@ -29,6 +29,7 @@ from arm_planner.web.api_models import (
     CompareSelectBody,
     CreateRobotProfileBody,
     ExecutionAnalyzeBody,
+    ExecutionExecutabilityBody,
     ExecutionExportBody,
     ExecutionPlayBody,
     ExecutionSessionCompleteBody,
@@ -49,6 +50,7 @@ from arm_planner.web.api_models import (
     SceneWriteOut,
     TimedTrajectoryOut,
     ToolBody,
+    TrajectoryExecutabilityBody,
     TrajectoryGenerateBody,
     TrajectoryParamsBody,
     TrajectoryVerifyBody,
@@ -134,7 +136,7 @@ def _error_response(exc: ServiceError) -> JSONResponse:
             "message": exc.message,
             "authRequired": exc.code == "auth_required",
             "loginPath": "/login",
-            "detail": {},
+            "detail": dict(getattr(exc, "detail", None) or {}),
         },
     )
 
@@ -247,12 +249,14 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "POST /api/plan/trajectory",
                     "GET /api/plan/last/trajectory",
                     "GET|POST /api/plan/last/trajectory/verify",
+                    "GET|POST /api/plan/last/trajectory/executability",
                     "GET /api/plan/last/timed_trajectory_fk",
                 ],
                 "execution": [
                     "GET /api/execution/adapters",
                     "POST /api/execution/preview",
                     "POST /api/execution/export",
+                    "POST /api/execution/executability",
                     "POST /api/execution/sessions/analyze",
                     "POST /api/execution/sessions",
                     "POST /api/execution/sessions/{id}/telemetry",
@@ -473,6 +477,38 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         )
 
     @app.get(
+        "/api/plan/last/trajectory/executability",
+        tags=["trajectory"],
+        summary="读取最近一次可执行性检查（R3）",
+        description="不重新检测；返回缓存。尚无结果时 404。",
+    )
+    def plan_trajectory_executability_get() -> dict[str, Any]:
+        return get_service().get_last_executability()
+
+    @app.post(
+        "/api/plan/last/trajectory/executability",
+        tags=["trajectory"],
+        summary="名义层可执行性检查（R3 L1）",
+        description=(
+            "对最近 TimedTrajectory 检查软限位与 peak |qd|/|qdd|/jerk。"
+            "可在 body 覆盖 v_lim/a_lim/j_lim 做收紧单测。"
+        ),
+    )
+    def plan_trajectory_executability_post(
+        body: TrajectoryExecutabilityBody,
+    ) -> dict[str, Any]:
+        return get_service().check_trajectory_executability(
+            v_lim=body.v_lim,
+            a_lim=body.a_lim,
+            j_lim=body.j_lim,
+            tol_frac=body.tol_frac,
+            strict_jerk=body.strict_jerk,
+            include_tt=False,
+            store=True,
+            triggered_by="manual",
+        )
+
+    @app.get(
         "/api/execution/adapters",
         tags=["execution"],
         summary="可用执行适配器",
@@ -517,9 +553,36 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             servoj_time=body.servoj_time,
             tt_t=getattr(body, "tt_t", None),
             max_delta_deg=getattr(body, "max_delta_deg", None),
+            stream_max_rad_s=getattr(body, "stream_max_rad_s", None),
             blend_radius=body.blend_radius,
             waypoint_stride=body.waypoint_stride,
             max_commands=body.max_commands,
+            require_executable=bool(getattr(body, "require_executable", False)),
+        )
+
+    @app.post(
+        "/api/execution/executability",
+        tags=["execution"],
+        summary="方言可执行性检查（R3 L1+L2）",
+        description=(
+            "对最近轨迹做名义限幅检查，并可按 adapter（默认 ec616_tt）"
+            "重采样检查 TT Δq / 流速率。供 arm-client 单测；服务端不连臂。"
+        ),
+    )
+    def execution_executability(body: ExecutionExecutabilityBody) -> dict[str, Any]:
+        return get_service().check_trajectory_executability(
+            v_lim=body.v_lim,
+            a_lim=body.a_lim,
+            j_lim=body.j_lim,
+            tol_frac=body.tol_frac,
+            strict_jerk=body.strict_jerk,
+            include_tt=bool(body.include_tt),
+            adapter_id=body.adapter_id,
+            tt_t=body.tt_t,
+            max_delta_deg=body.max_delta_deg,
+            stream_max_rad_s=body.stream_max_rad_s,
+            store=True,
+            triggered_by="manual",
         )
 
     @app.post(

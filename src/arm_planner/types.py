@@ -294,6 +294,8 @@ class TimedTrajectory:
     continuity: str = "coast"
     # Collision recheck after densify/timing (path samples ≠ traj samples).
     collision_verify: Optional[dict[str, Any]] = None
+    # R3: vel/acc/jerk (+ optional TT) executability report.
+    executability: Optional[dict[str, Any]] = None
 
     def to_dict(self, include_samples: bool = True) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -314,6 +316,8 @@ class TimedTrajectory:
         }
         if self.collision_verify is not None:
             out["collision_verify"] = dict(self.collision_verify)
+        if self.executability is not None:
+            out["executability"] = dict(self.executability)
         if include_samples:
             out["samples"] = [s.to_dict() for s in self.samples]
         return out
