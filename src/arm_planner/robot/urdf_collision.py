@@ -253,11 +253,15 @@ def parse_urdf_collision_meshes(
 
 
 def guess_cs66_urdf() -> Path | None:
-    from arm_planner.paths_models import models_mount_dir, sensors_arm_models_dir
+    from arm_planner.paths_models import models_mount_dir, resolve_cs66_models_dir
 
-    for root in (models_mount_dir(), sensors_arm_models_dir()):
-        if root is None:
-            continue
+    d = resolve_cs66_models_dir()
+    if d is not None:
+        p = d / "cs66.urdf"
+        if p.is_file():
+            return p
+    root = models_mount_dir()
+    if root is not None:
         p = root / "cs66" / "cs66.urdf"
         if p.is_file():
             return p

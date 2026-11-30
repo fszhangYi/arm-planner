@@ -1,10 +1,8 @@
 """Builtin model discovery and ``/models`` mount root (CS66 + EC616).
 
-- **CS66**: still discovered from sensors-arm (or ``SENSORS_ARM_MODELS``).
-- **EC616**: packaged under ``config/models/ec616`` in this repo.
-
-Temporary robots outside these builtins must supply absolute ``urdf_path`` /
-``tool.mesh_paths`` / ``viz`` via API or YAML (session assets).
+Both **CS66** and **EC616** ship under ``config/models/`` in this repo.
+Optional override: ``SENSORS_ARM_MODELS`` or a local sensors-arm checkout
+(used only as fallback when a packaged tree is incomplete).
 """
 
 from __future__ import annotations
@@ -15,13 +13,14 @@ from pathlib import Path
 
 
 def packaged_models_dir() -> Path:
-    """Repo-packaged models (``config/models``), e.g. builtin EC616."""
+    """Repo-packaged models (``config/models``): ``cs66/`` + ``ec616/``."""
     from arm_planner.paths import config_dir
 
     return config_dir() / "models"
 
 
-def _candidate_models_dirs() -> list[Path]:
+def _candidate_external_models_dirs() -> list[Path]:
+    """Optional external overlays (legacy sensors-arm); never required."""
     env = os.environ.get("SENSORS_ARM_MODELS", "").strip()
     out: list[Path] = []
     if env:
@@ -62,10 +61,10 @@ def _score_cs66_models_dir(p: Path) -> int:
 
 
 def sensors_arm_models_dir() -> Path | None:
-    """Locate sensors-arm static/models for **builtin CS66** URDF + meshes."""
+    """Legacy external models root (sensors-arm); prefer packaged when complete."""
     best: Path | None = None
     best_score = 0
-    for p in _candidate_models_dirs():
+    for p in _candidate_external_models_dirs():
         if not p or not p.is_dir():
             continue
         s = _score_cs66_models_dir(p)
@@ -75,16 +74,30 @@ def sensors_arm_models_dir() -> Path | None:
     return best if best_score > 0 else None
 
 
+def resolve_cs66_models_dir() -> Path | None:
+    """Packaged CS66 models directory (``config/models/cs66``), else external."""
+    d = packaged_models_dir() / "cs66"
+    if (d / "cs66.urdf").is_file():
+        return d
+    sensors = sensors_arm_models_dir()
+    if sensors is not None:
+        d2 = sensors / "cs66"
+        if (d2 / "cs66.urdf").is_file():
+            return d2
+    return None
+
+
 def resolve_cs66_tool_meshes_dir() -> Path | None:
     """Builtin CS66 EFG-C65 mesh directory."""
-    for p in _candidate_models_dirs():
-        d = p / "cs66" / "meshes"
-        if (d / "efg_c65_base.STL").is_file():
-            return d
-    for p in _candidate_models_dirs():
-        d = p / "cs66" / "meshes"
-        if d.is_dir():
-            return d
+    d = resolve_cs66_models_dir()
+    if d is not None:
+        meshes = d / "meshes"
+        if (meshes / "efg_c65_base.STL").is_file() or meshes.is_dir():
+            return meshes
+    for p in _candidate_external_models_dirs():
+        meshes = p / "cs66" / "meshes"
+        if (meshes / "efg_c65_base.STL").is_file():
+            return meshes
     return None
 
 
@@ -117,29 +130,37 @@ def _link_or_copy_tree(src: Path, dst: Path) -> None:
 
 
 def models_mount_dir() -> Path | None:
-    """Directory mounted at ``/models`` containing ``cs66/`` and/or ``ec616/``."""
+    """Directory mounted at ``/models`` containing ``cs66/`` and/or ``ec616/``.
+
+    Prefers packaged ``config/models`` when both builtins are present so a fresh
+    clone works without sensors-arm.
+    """
     from arm_planner.paths import local_app_dir
 
     packaged = packaged_models_dir()
-    sensors = sensors_arm_models_dir()
     has_ec = (packaged / "ec616" / "ec616.urdf").is_file()
-    has_cs = sensors is not None and (sensors / "cs66" / "cs66.urdf").is_file()
-    if not has_ec and not has_cs:
-        return None
+    has_cs = (packaged / "cs66" / "cs66.urdf").is_file()
 
-    # Fast path: sensors root already has both (unlikely for ec616)
-    if has_cs and has_ec and sensors is not None:
-        if (sensors / "ec616" / "ec616.urdf").is_file():
-            return sensors
+    if has_ec and has_cs:
+        return packaged
 
-    overlay = local_app_dir() / "models_mount"
-    overlay.mkdir(parents=True, exist_ok=True)
-    if has_cs and sensors is not None:
+    sensors = sensors_arm_models_dir()
+    if not has_cs and sensors is not None and (sensors / "cs66" / "cs66.urdf").is_file():
+        # Fill missing CS66 from external; keep EC616 from package when present.
+        overlay = local_app_dir() / "models_mount"
+        overlay.mkdir(parents=True, exist_ok=True)
         _link_or_copy_tree(sensors / "cs66", overlay / "cs66")
-    if has_ec:
-        _link_or_copy_tree(packaged / "ec616", overlay / "ec616")
-    if any(overlay.iterdir()):
-        return overlay
+        if has_ec:
+            _link_or_copy_tree(packaged / "ec616", overlay / "ec616")
+        if any(overlay.iterdir()):
+            return overlay
+
+    if has_ec or has_cs:
+        return packaged
+
+    # Last resort: pure external root that already has both.
+    if sensors is not None and (sensors / "cs66" / "cs66.urdf").is_file():
+        return sensors
     return None
 
 
@@ -157,7 +178,11 @@ def models_public_url(abs_path: str | Path | None) -> str | None:
         rel = Path(abs_path).resolve().relative_to(root.resolve())
     except ValueError:
         # Also accept packaged / sensors absolute paths before overlay copy
-        for candidate in (packaged_models_dir(), sensors_arm_models_dir()):
+        candidates = [packaged_models_dir(), sensors_arm_models_dir()]
+        cs66 = resolve_cs66_models_dir()
+        if cs66 is not None:
+            candidates.append(cs66.parent)
+        for candidate in candidates:
             if candidate is None or not candidate.is_dir():
                 continue
             try:

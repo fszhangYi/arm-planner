@@ -1035,7 +1035,7 @@ class PlanningService:
         return obstacles
 
     def _viz_meta(self) -> dict[str, Any]:
-        from arm_planner.paths_models import models_public_url, sensors_arm_models_dir
+        from arm_planner.paths_models import models_public_url
         from arm_planner.runtime.assets import SESSION_ASSETS
 
         name = getattr(self.robot, "name", "") if self.robot else ""
@@ -1081,7 +1081,9 @@ class PlanningService:
                     ):
                         urdf = "/models/ec616/ec616.urdf"
                 elif "cs66" in key or name == "elite_cs66":
-                    if sensors_arm_models_dir() is not None or (
+                    from arm_planner.paths_models import resolve_cs66_models_dir
+
+                    if resolve_cs66_models_dir() is not None or (
                         mount and (mount / "cs66" / "cs66.urdf").is_file()
                     ):
                         urdf = "/models/cs66/cs66.urdf"
