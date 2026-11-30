@@ -833,6 +833,61 @@ a.btn {
 }
 .r5-report.is-on { color: var(--text); border-color: rgba(61, 214, 198, 0.35); }
 .r5-report.is-off { color: var(--muted); }
+.plan-section {
+  margin: 10px 0 14px;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--border);
+}
+.plan-section:first-of-type,
+#planPanel > .plan-section:first-child {
+  border-top: none;
+  margin-top: 4px;
+  padding-top: 0;
+}
+.plan-section-title {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+.plan-section-hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.param-cluster .adv + .adv {
+  margin-top: 4px;
+}
+.plan-section-demo {
+  opacity: 0.92;
+  border-top-style: dashed;
+}
+.pipe-card {
+  margin: 8px 0 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: rgba(61, 214, 198, 0.04);
+}
+.pipe-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.pipe-steps {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.pipe-steps li { margin: 2px 0; }
+.pipe-steps strong { color: var(--text); }
+.plan-actions-hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
 .cmp-swatch {
   display: inline-block;
   padding: 0 4px;

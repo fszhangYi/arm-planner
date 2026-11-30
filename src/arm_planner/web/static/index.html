@@ -231,235 +231,268 @@
           </label>
         </details>
 
-        <details class="adv" id="planParams">
-          <summary>通用规划参数
-            <span class="preset-row" data-stop-toggle>
-              <button type="button" id="btnPresetFast" class="btn compact" title="bi_rrt + 默认质量分辨率（不降碰撞精度，靠索引/剪枝加速）">Bi-RRT</button>
-              <button type="button" id="btnPresetBalanced" class="btn compact" title="恢复 plan_defaults 质量参数">默认</button>
-            </span>
-          </summary>
-          <div class="param-grid">
-            <label>seed
-              <input id="seed" type="number" value="42" />
-            </label>
-            <label>max_iterations
-              <input id="maxIter" type="number" value="8000" min="100" step="100" />
-            </label>
-            <label>step_size
-              <input id="stepSize" type="number" value="0.18" min="0.01" step="0.01" />
-            </label>
-            <label>goal_tolerance
-              <input id="goalTol" type="number" value="0.10" min="0.01" step="0.01" />
-            </label>
-            <label>collision_resolution
-              <input id="collRes" type="number" value="0.08" min="0.01" step="0.01" />
-            </label>
-            <label>timeout_s
-              <input id="timeoutS" type="number" value="30" min="1" step="1" />
-            </label>
-          </div>
-        </details>
-
-        <details class="adv" id="trajParams">
-          <summary>轨迹生成（路径 → 时间轨迹）</summary>
-          <div class="param-grid">
-            <label>v_max (rad/s)
-              <input id="trajVmax" type="number" value="1.0" min="0.05" step="0.05" title="关节速度上限" />
-            </label>
-            <label>a_max (rad/s²)
-              <input id="trajAmax" type="number" value="2.0" min="0.05" step="0.05" title="关节加速度上限" />
-            </label>
-            <label>j_max (rad/s³)
-              <input id="trajJmax" type="number" value="15" min="0" step="1" title="0=梯形；>0 启用 S 曲线（限制 jerk）" />
-            </label>
-            <label>speed_scale
-              <input id="trajScale" type="number" value="1.0" min="0.1" max="2" step="0.05" title="整体变速，不影响路径形状" />
-            </label>
-            <label>dt (s)
-              <input id="trajDt" type="number" value="0.02" min="0.005" step="0.005" />
-            </label>
-            <label>densify_step (rad)
-              <input id="trajDensify" type="number" value="0.12" min="0.02" step="0.02" />
-            </label>
-            <label>continuity
-              <select id="trajContinuity" title="coast 连续通过中间点；stop 每段停靠">
-                <option value="coast" selected>coast（连续，推荐）</option>
-                <option value="stop">stop（分段停靠）</option>
-              </select>
-            </label>
-            <label>method
-              <select id="trajMethod">
-                <option value="trapezoid">trapezoid</option>
-                <option value="scurve" selected>scurve</option>
-              </select>
-            </label>
-          </div>
-          <p class="muted" style="margin:6px 0 0">规划成功后自动生成时间轨迹，并对<strong>播放用 timed 采样及其邻接段</strong>做碰撞复核（折线几何不变，但采样点集合与规划边检不同）。「复核碰撞」可手动再查。</p>
-        </details>
-
-        <details class="adv" id="r5r9Compare" open>
-          <summary><span class="adv-title">R5 / R9 路径对比演示</span></summary>
-          <p class="muted r5-hint">
-            EC616 <strong>错位双墙</strong>：同种子连跑三路并叠画 —
-            <span class="cmp-swatch cmp-base">灰·基线折线</span>、
-            <span class="cmp-swatch cmp-r5">青·仅 R5</span>、
-            <span class="cmp-swatch cmp-r9">琥珀·R5+R9</span>。
-            一眼对比路点数 / 长度 / 折角；点行可选中赋时回放。
-          </p>
-          <div class="btn-stack">
-            <button type="button" id="btnOptimizeCompare" class="btn compact" title="恢复演示场景+起终点，同种子跑基线/R5/R5+R9">
-              一键对比（叠画）
-            </button>
-            <button type="button" id="btnR5DemoPose" class="btn ghost compact" title="只写入演示起终点">
-              载入演示起终点
-            </button>
-            <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复双墙演示场景">
-              恢复演示场景
-            </button>
-            <button type="button" id="btnR5TeachPose" class="btn ghost compact" title="恢复构型默认示教起终点">
-              恢复示教起终点
-            </button>
-            <button type="button" id="btnClearCompare" class="btn ghost compact">清除叠画</button>
-          </div>
-          <div class="r5-checks" style="margin-top:8px">
-            <label class="check"><input id="cmpShowBaseline" type="checkbox" checked /> 显示基线</label>
-            <label class="check"><input id="cmpShowR5" type="checkbox" checked /> 显示 R5</label>
-            <label class="check"><input id="cmpShowR5R9" type="checkbox" checked /> 显示 R5+R9</label>
-          </div>
-          <div id="optimizeCompareTable" class="cmp-table muted">尚未对比。点「一键对比」。</div>
-        </details>
-
-        <details class="adv" id="r5Params">
-          <summary><span class="adv-title">R5 参数（单次规划）</span></summary>
-          <p class="muted r5-hint">普通「运行规划」时生效的 path_optimize 细项。</p>
-          <div class="r5-checks">
-            <label class="check"><input id="r5Enable" type="checkbox" checked /> 启用 path_optimize</label>
-            <label class="check"><input id="r5Shortcut" type="checkbox" checked /> 短路增强</label>
-            <label class="check"><input id="r5Smooth" type="checkbox" checked /> 碰撞约束光滑</label>
-            <label class="check"><input id="r5Clearance" type="checkbox" checked /> 势场拉远</label>
-          </div>
-          <div class="param-grid" style="margin-top:8px">
-            <label>shortcut_rounds
-              <input id="r5ShortcutRounds" type="number" value="64" min="0" step="8" />
-            </label>
-            <label>smooth_passes
-              <input id="r5SmoothPasses" type="number" value="4" min="0" step="1" />
-            </label>
-            <label>clearance_passes
-              <input id="r5ClearancePasses" type="number" value="2" min="0" step="1" />
-            </label>
-          </div>
-          <div id="r5ReportBox" class="r5-report muted">单次规划后显示 R5 指标。</div>
-        </details>
-
-        <details class="adv" id="r9Params">
-          <summary><span class="adv-title">R9 参数（单次规划）</span></summary>
-          <p class="muted r5-hint">普通「运行规划」时的 traj_optimize；对比演示自带 R9 设定。</p>
-          <div class="r5-checks">
-            <label class="check"><input id="r9Enable" type="checkbox" /> 启用 traj_optimize</label>
-          </div>
-          <div class="param-grid" style="margin-top:8px">
-            <label>n_points
-              <input id="r9NPoints" type="number" value="48" min="8" step="4" />
-            </label>
-            <label>max_iters
-              <input id="r9MaxIters" type="number" value="40" min="1" step="5" />
-            </label>
-            <label>w_obstacle
-              <input id="r9WObs" type="number" value="12" min="0" step="0.5" />
-            </label>
-            <label>obstacle_ε (m)
-              <input id="r9Eps" type="number" value="0.10" min="0.01" step="0.01" />
-            </label>
-          </div>
-          <div id="r9ReportBox" class="r5-report muted">单次规划后显示 R9 代价。</div>
-        </details>
-
-        <details class="adv" id="r6Params">
-          <summary><span class="adv-title">R6 标定与模型核对（TCP / viz / 惯性）</span></summary>
-          <p class="muted r5-hint">
-            不重新发明 URDF/TCP：用已有模型做 FK↔实测对比、读写 viz 偏移，并审计 URDF 惯性是否可用于动力学。
-          </p>
-          <div class="btn-stack">
-            <button type="button" id="btnR6Refresh" class="btn compact">刷新标定快照</button>
-            <button type="button" id="btnR6FkCheck" class="btn ghost compact" title="用当前起点 q 与 Pose 栏位姿做 FK 核对">
-              FK 核对（起点）
-            </button>
-            <button type="button" id="btnR6Persist" class="btn ghost compact">持久化 viz+TCP</button>
-          </div>
-          <div id="r6ReportBox" class="r5-report muted">加载构型后可刷新 R6 快照。</div>
-        </details>
-
-        <details class="adv" id="extraParams">
-          <summary>算法专属参数 <span id="extraAlgoHint" class="muted"></span></summary>
-          <div class="param-grid" id="extraParamGrid">
-            <label data-extra="goal_bias">goal_bias
-              <input id="goalBias" type="number" value="0.25" min="0" max="1" step="0.05" />
-            </label>
-            <label data-extra="rewire_radius">rewire_radius
-              <input id="rewireRadius" type="number" value="0.45" min="0.05" step="0.05" />
-            </label>
-            <label data-extra="apf_weight">apf_weight
-              <input id="apfWeight" type="number" value="0.35" min="0" step="0.05" />
-            </label>
-            <label data-extra="k_att">k_att
-              <input id="kAtt" type="number" value="1.0" min="0" step="0.1" />
-            </label>
-            <label data-extra="k_rep">k_rep
-              <input id="kRep" type="number" value="0.4" min="0" step="0.05" />
-            </label>
-            <label data-extra="rho0">rho0
-              <input id="rho0" type="number" value="0.35" min="0.05" step="0.05" />
-            </label>
-            <label data-extra="n_samples">n_samples
-              <input id="nSamples" type="number" value="400" min="50" step="50" />
-            </label>
-            <label data-extra="k_neighbors">k_neighbors
-              <input id="kNeighbors" type="number" value="10" min="2" step="1" />
-            </label>
-            <label data-extra="grid_resolution">grid_resolution
-              <input id="gridRes" type="number" value="0.15" min="0.02" step="0.01" />
-            </label>
-          </div>
-        </details>
-
-        <div class="plan-actions-card">
-          <div class="row plan-actions">
-            <button id="btnRun" class="btn primary">
-              <img class="icon" src="/icons/run.png" alt="" />运行规划
-            </button>
-            <button id="btnCancel" class="btn" disabled>
-              <img class="icon" src="/icons/cancel.png" alt="" />取消
-            </button>
-          </div>
-          <div class="row plan-actions secondary">
-            <button id="btnExport" class="btn ghost" title="将当前三维画布保存为 PNG 图片">
-              <img class="icon" src="/icons/export.png" alt="" />保存路径图 PNG
-            </button>
-          </div>
-          <details class="adv plan-advanced">
-            <summary>高级：对比 / 复核 / 下发预览</summary>
-            <div class="row plan-actions secondary">
-              <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
-                <img class="icon" src="/icons/compare.png" alt="" />算法对比
+        <div class="plan-section">
+          <div class="subhead plan-section-title">构型核对</div>
+          <p class="muted plan-section-hint">与左栏构型配套；规划前可核对 FK / TCP / viz，日常可折叠。</p>
+          <details class="adv" id="r6Params">
+            <summary><span class="adv-title">R6 标定与模型核对（TCP / viz / 惯性）</span></summary>
+            <p class="muted r5-hint">
+              不重新发明 URDF/TCP：用已有模型做 FK↔实测对比、读写 viz 偏移，并审计 URDF 惯性是否可用于动力学。
+            </p>
+            <div class="btn-stack">
+              <button type="button" id="btnR6Refresh" class="btn compact">刷新标定快照</button>
+              <button type="button" id="btnR6FkCheck" class="btn ghost compact" title="用当前起点 q 与 Pose 栏位姿做 FK 核对">
+                FK 核对（起点）
               </button>
-              <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
-                <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
-              </button>
-              <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成执行命令流（不连真机）">
-                <img class="icon" src="/icons/adapter.png" alt="" />下发预览
-              </button>
+              <button type="button" id="btnR6Persist" class="btn ghost compact">持久化 viz+TCP</button>
+            </div>
+            <div id="r6ReportBox" class="r5-report muted">加载构型后可刷新 R6 快照。</div>
+          </details>
+        </div>
+
+        <div class="plan-section param-cluster">
+          <div class="subhead plan-section-title">规划参数</div>
+          <p class="muted plan-section-hint">通用项 + 当前算法专属项；一并作用于「运行规划」。</p>
+          <details class="adv" id="planParams">
+            <summary>通用规划参数
+              <span class="preset-row" data-stop-toggle>
+                <button type="button" id="btnPresetFast" class="btn compact" title="bi_rrt + 默认质量分辨率（不降碰撞精度，靠索引/剪枝加速）">Bi-RRT</button>
+                <button type="button" id="btnPresetBalanced" class="btn compact" title="恢复 plan_defaults 质量参数">默认</button>
+              </span>
+            </summary>
+            <div class="param-grid">
+              <label>seed
+                <input id="seed" type="number" value="42" />
+              </label>
+              <label>max_iterations
+                <input id="maxIter" type="number" value="8000" min="100" step="100" />
+              </label>
+              <label>step_size
+                <input id="stepSize" type="number" value="0.18" min="0.01" step="0.01" />
+              </label>
+              <label>goal_tolerance
+                <input id="goalTol" type="number" value="0.10" min="0.01" step="0.01" />
+              </label>
+              <label>collision_resolution
+                <input id="collRes" type="number" value="0.08" min="0.01" step="0.01" />
+              </label>
+              <label>timeout_s
+                <input id="timeoutS" type="number" value="30" min="1" step="1" />
+              </label>
             </div>
           </details>
-          <p id="planInlineErr" class="field-error" hidden></p>
-          <p id="status" class="status-line muted" role="status"></p>
-          <div id="taskProgress" class="task-progress" hidden>
-            <div class="task-progress-track"><div id="taskProgressBar" class="task-progress-bar"></div></div>
-            <div class="task-progress-row">
-              <span id="taskProgressLabel" class="muted">处理中…</span>
-              <button type="button" id="btnTaskCancel" class="btn compact danger">取消</button>
+          <details class="adv" id="extraParams">
+            <summary>算法专属参数 <span id="extraAlgoHint" class="muted"></span></summary>
+            <div class="param-grid" id="extraParamGrid">
+              <label data-extra="goal_bias">goal_bias
+                <input id="goalBias" type="number" value="0.25" min="0" max="1" step="0.05" />
+              </label>
+              <label data-extra="rewire_radius">rewire_radius
+                <input id="rewireRadius" type="number" value="0.45" min="0.05" step="0.05" />
+              </label>
+              <label data-extra="apf_weight">apf_weight
+                <input id="apfWeight" type="number" value="0.35" min="0" step="0.05" />
+              </label>
+              <label data-extra="k_att">k_att
+                <input id="kAtt" type="number" value="1.0" min="0" step="0.1" />
+              </label>
+              <label data-extra="k_rep">k_rep
+                <input id="kRep" type="number" value="0.4" min="0" step="0.05" />
+              </label>
+              <label data-extra="rho0">rho0
+                <input id="rho0" type="number" value="0.35" min="0.05" step="0.05" />
+              </label>
+              <label data-extra="n_samples">n_samples
+                <input id="nSamples" type="number" value="400" min="50" step="50" />
+              </label>
+              <label data-extra="k_neighbors">k_neighbors
+                <input id="kNeighbors" type="number" value="10" min="2" step="1" />
+              </label>
+              <label data-extra="grid_resolution">grid_resolution
+                <input id="gridRes" type="number" value="0.15" min="0.02" step="0.01" />
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <div class="plan-section">
+          <div class="subhead plan-section-title">运行流水线</div>
+          <div class="pipe-card" id="planPipeHint" aria-label="规划流水线说明">
+            <div class="pipe-title">本栏怎么用</div>
+            <ol class="pipe-steps">
+              <li><strong>上面</strong>：起终点 →（可选）R6 核对 → 通用/算法参数。</li>
+              <li><strong>这里</strong>：①R5 / ①′R9 改路径 → ②赋时；点「运行规划」跑<strong>一路</strong>。</li>
+              <li><strong>栏底</strong>：旁路三路叠画，仅演示对比，不经过「运行规划」。</li>
+            </ol>
+          </div>
+
+          <details class="adv" id="r5Params" open>
+            <summary><span class="adv-title">① 路径优化 · R5</span></summary>
+            <p class="muted r5-hint">
+              改<strong>折线几何</strong>（短路/光滑/势场），在赋时之前。只影响「运行规划」那一路。
+            </p>
+            <div class="r5-checks">
+              <label class="check"><input id="r5Enable" type="checkbox" checked /> 启用 R5 path_optimize</label>
+              <label class="check"><input id="r5Shortcut" type="checkbox" checked /> 短路增强</label>
+              <label class="check"><input id="r5Smooth" type="checkbox" checked /> 碰撞约束光滑</label>
+              <label class="check"><input id="r5Clearance" type="checkbox" checked /> 势场拉远</label>
+            </div>
+            <div class="param-grid" style="margin-top:8px">
+              <label>shortcut_rounds
+                <input id="r5ShortcutRounds" type="number" value="64" min="0" step="8" />
+              </label>
+              <label>smooth_passes
+                <input id="r5SmoothPasses" type="number" value="4" min="0" step="1" />
+              </label>
+              <label>clearance_passes
+                <input id="r5ClearancePasses" type="number" value="2" min="0" step="1" />
+              </label>
+            </div>
+            <div id="r5ReportBox" class="r5-report muted">运行规划后显示 R5 指标。</div>
+          </details>
+
+          <details class="adv" id="r9Params">
+            <summary><span class="adv-title">①′ 路径优化 · R9</span></summary>
+            <p class="muted r5-hint">
+              R5 之后的 CHOMP-lite（光滑+障碍势）。默认关；勾选后才进入「运行规划」。栏底旁路演示自带 R9，不依赖此开关。
+            </p>
+            <div class="r5-checks">
+              <label class="check"><input id="r9Enable" type="checkbox" /> 启用 R9 traj_optimize</label>
+            </div>
+            <div class="param-grid" style="margin-top:8px">
+              <label>n_points
+                <input id="r9NPoints" type="number" value="48" min="8" step="4" />
+              </label>
+              <label>max_iters
+                <input id="r9MaxIters" type="number" value="40" min="1" step="5" />
+              </label>
+              <label>w_obstacle
+                <input id="r9WObs" type="number" value="12" min="0" step="0.5" />
+              </label>
+              <label>obstacle_ε (m)
+                <input id="r9Eps" type="number" value="0.10" min="0.01" step="0.01" />
+              </label>
+            </div>
+            <div id="r9ReportBox" class="r5-report muted">运行规划且启用 R9 后显示代价。</div>
+          </details>
+
+          <details class="adv" id="trajParams">
+            <summary><span class="adv-title">② 赋时参数（路径 → 可播放轨迹）</span></summary>
+            <p class="muted r5-hint">
+              不改路径形状，只沿折线排时刻表。规划成功后<strong>自动</strong>使用；也可事后「复核碰撞」。
+            </p>
+            <div class="param-grid">
+              <label>v_max (rad/s)
+                <input id="trajVmax" type="number" value="1.0" min="0.05" step="0.05" title="关节速度上限" />
+              </label>
+              <label>a_max (rad/s²)
+                <input id="trajAmax" type="number" value="2.0" min="0.05" step="0.05" title="关节加速度上限" />
+              </label>
+              <label>j_max (rad/s³)
+                <input id="trajJmax" type="number" value="15" min="0" step="1" title="0=梯形；>0 启用 S 曲线（限制 jerk）" />
+              </label>
+              <label>speed_scale
+                <input id="trajScale" type="number" value="1.0" min="0.1" max="2" step="0.05" title="整体变速，不影响路径形状" />
+              </label>
+              <label>dt (s)
+                <input id="trajDt" type="number" value="0.02" min="0.005" step="0.005" />
+              </label>
+              <label>densify_step (rad)
+                <input id="trajDensify" type="number" value="0.12" min="0.02" step="0.02" />
+              </label>
+              <label>continuity
+                <select id="trajContinuity" title="coast 连续通过中间点；stop 每段停靠">
+                  <option value="coast" selected>coast（连续，推荐）</option>
+                  <option value="stop">stop（分段停靠）</option>
+                </select>
+              </label>
+              <label>method
+                <select id="trajMethod">
+                  <option value="trapezoid">trapezoid</option>
+                  <option value="scurve" selected>scurve</option>
+                </select>
+              </label>
+            </div>
+          </details>
+
+          <div class="plan-actions-card">
+            <p class="muted plan-actions-hint">
+              「运行规划」= 一路：起终点 →（可选 R5/R9）→ 自动赋时。三路叠画请滚到<strong>栏底</strong>或顶栏「路径对比」。
+            </p>
+            <div class="row plan-actions">
+              <button id="btnRun" class="btn primary" title="按当前 Pose + 算法 + ①R5/R9 开关跑一路">
+                <img class="icon" src="/icons/run.png" alt="" />运行规划
+              </button>
+              <button id="btnCancel" class="btn" disabled>
+                <img class="icon" src="/icons/cancel.png" alt="" />取消
+              </button>
+            </div>
+            <div class="row plan-actions secondary">
+              <button id="btnExport" class="btn ghost" title="将当前三维画布保存为 PNG 图片">
+                <img class="icon" src="/icons/export.png" alt="" />保存路径图 PNG
+              </button>
+            </div>
+            <details class="adv plan-advanced">
+              <summary>高级：对比 / 复核 / 下发预览</summary>
+              <div class="row plan-actions secondary">
+                <button id="btnCompare" class="btn ghost" title="对比 rrt / apf_rrt / bi_rrt">
+                  <img class="icon" src="/icons/compare.png" alt="" />算法对比
+                </button>
+                <button id="btnVerifyTraj" class="btn ghost" title="对最近时间轨迹采样手动碰撞复核（生成时已自动做过）">
+                  <img class="icon" src="/icons/verify.png" alt="" />复核碰撞
+                </button>
+                <button id="btnAdapterPreview" class="btn ghost" title="把时间轨迹翻译成执行命令流（不连真机）">
+                  <img class="icon" src="/icons/adapter.png" alt="" />下发预览
+                </button>
+              </div>
+            </details>
+            <p id="planInlineErr" class="field-error" hidden></p>
+            <p id="status" class="status-line muted" role="status"></p>
+            <div id="taskProgress" class="task-progress" hidden>
+              <div class="task-progress-track"><div id="taskProgressBar" class="task-progress-bar"></div></div>
+              <div class="task-progress-row">
+                <span id="taskProgressLabel" class="muted">处理中…</span>
+                <button type="button" id="btnTaskCancel" class="btn compact danger">取消</button>
+              </div>
             </div>
           </div>
+        </div>
+
+        <div class="plan-section plan-section-demo">
+          <div class="subhead plan-section-title">演示（旁路）</div>
+          <p class="muted plan-section-hint">不参与日常「运行规划」；仅用来叠画看 R5/R9 差异。</p>
+          <details class="adv" id="r5r9Compare">
+            <summary><span class="adv-title">R5/R9 三路叠画演示</span></summary>
+            <p class="muted r5-hint">
+              <strong>独立于「运行规划」</strong>：点「一键对比」或顶栏「路径对比」。
+              EC616 错位双墙、同种子三路 —
+              <span class="cmp-swatch cmp-base">灰·基线</span>、
+              <span class="cmp-swatch cmp-r5">青·仅 R5</span>、
+              <span class="cmp-swatch cmp-r9">琥珀·R5+R9</span>。
+              看路点/长度/折角；点行「回放」再赋时。
+            </p>
+            <div class="btn-stack">
+              <button type="button" id="btnOptimizeCompare" class="btn compact" title="恢复演示场景+起终点，同种子跑基线/R5/R5+R9">
+                一键对比（叠画）
+              </button>
+              <button type="button" id="btnR5DemoPose" class="btn ghost compact" title="只写入演示起终点">
+                载入演示起终点
+              </button>
+              <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复双墙演示场景">
+                恢复演示场景
+              </button>
+              <button type="button" id="btnR5TeachPose" class="btn ghost compact" title="恢复构型默认示教起终点">
+                恢复示教起终点
+              </button>
+              <button type="button" id="btnClearCompare" class="btn ghost compact">清除叠画</button>
+            </div>
+            <div class="r5-checks" style="margin-top:8px">
+              <label class="check"><input id="cmpShowBaseline" type="checkbox" checked /> 显示基线</label>
+              <label class="check"><input id="cmpShowR5" type="checkbox" checked /> 显示 R5</label>
+              <label class="check"><input id="cmpShowR5R9" type="checkbox" checked /> 显示 R5+R9</label>
+            </div>
+            <div id="optimizeCompareTable" class="cmp-table muted">尚未对比。点「一键对比」或顶栏「路径对比」。</div>
+          </details>
         </div>
       </section>
 
@@ -785,7 +818,7 @@
           </ol>
         </div>
       </div>
-      <p class="muted help-note">R5=折线几何优化 · R9=CHOMP-lite 代价场。全部能力见 Swagger <code>/docs</code>。</p>
+      <p class="muted help-note">中栏自上而下：构型核对(R6) → 规划参数 → 运行流水线 → 栏底旁路叠画。全部能力见 Swagger <code>/docs</code>。</p>
       <div class="modal-actions">
         <button type="button" class="btn" id="btnHelpDemo">跑一遍演示</button>
         <span class="modal-spacer"></span>

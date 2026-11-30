@@ -4628,7 +4628,7 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
       if (panel) panel.open = true;
       const cmp = document.getElementById("btnOptimizeCompare");
       if (cmp) cmp.click();
-      else notify("请先展开 Planner 中栏的「R5 / R9 路径对比演示」", "warn");
+      else notify("请滚到中栏底部，展开「R5/R9 三路叠画演示」", "warn");
     });
   }
   const btnDemoNext = document.getElementById("btnDemoNext");
