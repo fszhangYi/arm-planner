@@ -318,7 +318,7 @@
               <input id="r5ClearancePasses" type="number" value="2" min="0" step="1" />
             </label>
           </div>
-          <div class="row" style="margin-top:8px">
+          <div class="btn-stack">
             <button type="button" id="btnR5DemoPose" class="btn compact" title="写入 EC616 绕障演示起终点">
               载入 R5 演示起终点
             </button>
@@ -337,7 +337,7 @@
           <p class="muted r5-hint">
             不重新发明 URDF/TCP：用已有模型做 FK↔实测对比、读写 viz 偏移，并审计 URDF 惯性是否可用于动力学。
           </p>
-          <div class="row" style="margin-top:6px">
+          <div class="btn-stack">
             <button type="button" id="btnR6Refresh" class="btn compact">刷新标定快照</button>
             <button type="button" id="btnR6FkCheck" class="btn ghost compact" title="用当前起点 q 与 Pose 栏位姿做 FK 核对">
               FK 核对（起点）

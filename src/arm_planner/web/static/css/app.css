@@ -432,6 +432,18 @@ input, select {
   padding: 8px 10px; font: 13px var(--mono);
 }
 .row { display: flex; gap: 8px; margin-top: 8px; }
+/* Sidebar action groups: stack full-width so compact buttons never clip */
+.btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.btn-stack .btn {
+  width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+}
 .plan-actions {
   flex-wrap: wrap;
   align-items: center;
