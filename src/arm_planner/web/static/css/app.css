@@ -833,6 +833,40 @@ a.btn {
 }
 .r5-report.is-on { color: var(--text); border-color: rgba(61, 214, 198, 0.35); }
 .r5-report.is-off { color: var(--muted); }
+.cmp-swatch {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+.cmp-base { color: #94a3b8; }
+.cmp-r5 { color: #3dd6c6; }
+.cmp-r9 { color: #f0b429; }
+.cmp-table {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+.cmp-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.cmp-table th,
+.cmp-table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.cmp-table tr.is-active td { background: rgba(61, 214, 198, 0.08); }
+.cmp-table button.cmp-pick {
+  padding: 2px 8px;
+  font-size: 11px;
+}
 #extraAlgoHint {
   text-transform: none;
   letter-spacing: 0;

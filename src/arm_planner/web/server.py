@@ -42,6 +42,7 @@ from arm_planner.web.api_models import (
     LoginBody,
     PathBody,
     PathOptimizeBody,
+    OptimizeCompareBody,
     TrajOptimizeBody,
     PlanParamsBody,
     PlanRunBody,
@@ -258,6 +259,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "GET /api/plan/last/path-optimize",
                     "POST /api/plan/traj-optimize",
                     "GET /api/plan/last/traj-optimize",
+                    "POST /api/plan/optimize-compare",
+                    "GET /api/plan/last/optimize-compare",
                     "GET /api/plan/last/trajectory",
                     "GET|POST /api/plan/last/trajectory/verify",
                     "GET|POST /api/plan/last/trajectory/executability",
@@ -505,6 +508,39 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     )
     def plan_traj_optimize_get() -> dict[str, Any]:
         return get_service().get_last_traj_optimize()
+
+    @app.post(
+        "/api/plan/optimize-compare",
+        tags=["plan"],
+        summary="R5/R9 一键对比（基线 / 仅R5 / R5+R9）",
+        description=(
+            "同种子各跑一遍，返回路点/长度/折角与 EE 折线，供三维叠画。"
+            "activate 指定赋时回放用的方案。"
+        ),
+    )
+    def plan_optimize_compare(body: OptimizeCompareBody) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "algorithm": body.algorithm or "bi_rrt",
+            "seed": int(body.seed if body.seed is not None else 7),
+            "max_iterations": int(body.max_iterations or 15000),
+            "timeout_s": float(body.timeout_s or 60),
+        }
+        if body.extra:
+            params["extra"] = dict(body.extra)
+        return get_service().compare_path_optimizers(
+            body.start,
+            body.goal,
+            params,
+            activate=str(body.activate or "r5_r9"),
+        )
+
+    @app.get(
+        "/api/plan/last/optimize-compare",
+        tags=["plan"],
+        summary="读取最近一次 R5/R9 对比摘要",
+    )
+    def plan_optimize_compare_get() -> dict[str, Any]:
+        return get_service().get_last_optimize_compare()
 
     @app.get(
         "/api/plan/last/trajectory",

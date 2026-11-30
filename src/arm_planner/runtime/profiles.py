@@ -53,9 +53,9 @@ BUILTIN_PROFILES: list[dict[str, Any]] = [
             1.453126228625,
             -0.209177710852,
         ],
-        # R5 A/B demo: table+wall, EE on opposite Y sides; OFF detour vs ON shortcut.
-        "r5_demo_start_q": [3.40229, -2.02772, 2.4, -1.28138, 1.74618, 0.13735],
-        "r5_demo_goal_q": [2.46256, -2.11891, 1.94526, -1.37923, 0.95834, 0.68826],
+        # R5/R9 compare demo: dual offset walls; baseline zigzag vs R5 shortcut vs R5+R9 dense smooth.
+        "r5_demo_start_q": [2.28624, -2.12658, 1.66393, -1.65629, 1.30951, -0.11071],
+        "r5_demo_goal_q": [4.06453, -1.68556, 1.8265, -1.86809, 1.15855, -0.00759],
         # Default dialect binding only — robot_ip must be set by user / client (never a lab IP).
         "adapter": {
             "adapter_id": "ec616_tt",

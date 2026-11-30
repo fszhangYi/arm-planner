@@ -59,6 +59,7 @@ class PlanningService:
         self.last_executability: Optional[dict[str, Any]] = None
         self.last_path_optimize: Optional[dict[str, Any]] = None
         self.last_traj_optimize: Optional[dict[str, Any]] = None
+        self.last_optimize_compare: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
         self.r5_demo_start_q: Optional[list[float]] = None
@@ -1515,6 +1516,160 @@ class PlanningService:
             if self.last_traj_optimize is None:
                 raise ServiceError("not_found", "尚无 R9 轨迹优化报告", 404)
             return dict(self.last_traj_optimize)
+
+    def compare_path_optimizers(
+        self,
+        start: list[float],
+        goal: list[float],
+        params_override: Optional[dict[str, Any]] = None,
+        *,
+        activate: str = "r5_r9",
+    ) -> dict[str, Any]:
+        """Run baseline / R5 / R5+R9 with the same seed for GUI overlay compare.
+
+        Does not rely on GUI checkboxes: each variant forces its own
+        ``path_optimize`` / ``traj_optimize``. The variant named by ``activate``
+        is published as ``last_result`` (+ timed traj when possible) for playback.
+        """
+        from arm_planner.robot.pose_math import pose_from_T
+        from arm_planner.trajectory.path_geometry import corner_cost
+
+        base = dict(params_override or {})
+        extra0 = dict(base.get("extra") or {})
+        seed = int(base.get("seed") if base.get("seed") is not None else 7)
+        base.setdefault("algorithm", "bi_rrt")
+        base.setdefault("max_iterations", 15000)
+        base.setdefault("timeout_s", 60)
+        base["seed"] = seed
+
+        specs = [
+            (
+                "baseline",
+                "基线 · 无 R5/R9",
+                {"path_optimize": False, "traj_optimize": False},
+                0x94a3b8,
+            ),
+            (
+                "r5",
+                "仅 R5 · 路径几何",
+                {"path_optimize": True, "traj_optimize": False},
+                0x3dd6c6,
+            ),
+            (
+                "r5_r9",
+                "R5 + R9 · 几何+代价场",
+                {
+                    "path_optimize": True,
+                    "traj_optimize": {
+                        "enabled": True,
+                        "n_points": 48,
+                        "max_iters": 40,
+                        "w_obstacle": 12.0,
+                        "obstacle_epsilon_m": 0.10,
+                    },
+                },
+                0xf0b429,
+            ),
+        ]
+
+        variants: list[dict[str, Any]] = []
+        results: dict[str, Any] = {}
+        for vid, label, force_extra, color in specs:
+            extra = dict(extra0)
+            extra.update(force_extra)
+            extra.setdefault("collision_replan_attempts", 5)
+            ov = dict(base)
+            ov["extra"] = extra
+            result = self.run_plan(start, goal, ov)
+            results[vid] = result
+            path_q: list[list[float]] = []
+            ee: list[list[float]] = []
+            corner = 0.0
+            if result.success and result.path:
+                path_q = [list(wp.q) for wp in result.path]
+                arr = [np.asarray(wp.q, dtype=float) for wp in result.path]
+                corner = float(corner_cost(arr))
+                with self._lock:
+                    robot = self.robot
+                if robot is not None:
+                    for q in arr:
+                        pose = pose_from_T(robot.endeffector(q))
+                        ee.append([float(x) for x in pose["xyz"]])
+            variants.append(
+                {
+                    "id": vid,
+                    "label": label,
+                    "color": int(color),
+                    "success": bool(result.success),
+                    "message": (result.metrics.message if result.metrics else "") or "",
+                    "n_waypoints": int(result.metrics.n_waypoints) if result.metrics else 0,
+                    "path_length": float(result.metrics.path_length)
+                    if result.metrics
+                    else 0.0,
+                    "corner": corner,
+                    "path": path_q,
+                    "ee": ee,
+                    "path_optimize_report": dict(self.last_path_optimize or {})
+                    if vid != "baseline"
+                    else {"enabled": False, "message": "off"},
+                    "traj_optimize_report": dict(self.last_traj_optimize or {})
+                    if vid == "r5_r9"
+                    else {"enabled": False, "message": "off"},
+                }
+            )
+
+        act = activate if activate in results else "r5_r9"
+        if act not in results or not results[act].success:
+            for fallback in ("r5", "baseline", "r5_r9"):
+                if fallback in results and results[fallback].success:
+                    act = fallback
+                    break
+        active_result = results.get(act)
+        traj_info = None
+        if active_result is not None and active_result.success:
+            with self._lock:
+                self.last_result = active_result
+            try:
+                traj = self.generate_trajectory(
+                    result=active_result,
+                    auto_verify=True,
+                    store=True,
+                    require_collision_ok=True,
+                )
+                traj_info = {
+                    "duration": traj.duration,
+                    "n_samples": traj.n_samples,
+                    "method": traj.method,
+                }
+            except ServiceError as exc:
+                traj_info = {"error": exc.message}
+            except Exception as exc:  # noqa: BLE001
+                traj_info = {"error": str(exc)}
+
+        out = {
+            "ok": any(v["success"] for v in variants),
+            "seed": seed,
+            "activate": act,
+            "variants": variants,
+            "active_trajectory": traj_info,
+            "message": (
+                "对比完成：灰=基线折线 · 青=R5 短路 · 琥珀=R5+R9 加密光滑"
+            ),
+        }
+        with self._lock:
+            self.last_optimize_compare = {
+                k: v for k, v in out.items() if k != "variants"
+            }
+            self.last_optimize_compare["variants"] = [
+                {kk: vv for kk, vv in v.items() if kk != "path"} for v in variants
+            ]
+        return out
+
+    def get_last_optimize_compare(self) -> dict[str, Any]:
+        with self._lock:
+            if self.last_optimize_compare is None:
+                raise ServiceError("not_found", "尚无优化对比结果", 404)
+            return dict(self.last_optimize_compare)
 
     def generate_trajectory(
         self,

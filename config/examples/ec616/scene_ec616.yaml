@@ -1,7 +1,7 @@
 frame: world
 # mesh: EC616 URDF STL；自碰默认关（标定后再开）
-# R5 演示：桌面 + 矮立墙挡在演示起终点之间；默认示教起终点保持无碰
-# 墙高刻意压低，减少绕行时 Link5 擦墙（赋时稠密采样碰撞）
+# R5/R9 对比演示：桌面 + 错位双墙，迫使 BiRRT 多折绕行；
+# R5 短路减路点，R9 加密光滑并拉开 EE↔墙势场（视觉差异更明显）
 collision_mode: mesh
 check_self_collision: false
 obstacles:
@@ -10,12 +10,21 @@ obstacles:
     pose:
       xyz: [-0.42, 0.0, 0.04]
       rpy: [0.0, 0.0, 0.0]
-    size: [0.50, 0.70, 0.08]
+    size: [0.55, 0.85, 0.08]
     enabled: true
-  - id: wall
+  # 前墙偏 -Y：挡住短直连，基线常贴墙绕
+  - id: wall_a
     type: aabb
     pose:
-      xyz: [-0.34, -0.05, 0.32]
+      xyz: [-0.36, -0.12, 0.28]
       rpy: [0.0, 0.0, 0.0]
-    size: [0.07, 0.18, 0.30]
+    size: [0.08, 0.22, 0.36]
+    enabled: true
+  # 后墙偏 +Y：错位通道，基线更易折线；R5 可大幅减点
+  - id: wall_b
+    type: aabb
+    pose:
+      xyz: [-0.28, 0.14, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.22, 0.36]
     enabled: true

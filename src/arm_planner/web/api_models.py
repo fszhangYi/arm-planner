@@ -675,6 +675,24 @@ class PathOptimizeBody(BaseModel):
     )
 
 
+class OptimizeCompareBody(BaseModel):
+    """一键对比基线 / R5 / R5+R9（同种子），供前端叠画路径。"""
+
+    start: list[float] = Field(..., description="起点关节 rad")
+    goal: list[float] = Field(..., description="终点关节 rad")
+    seed: Optional[int] = Field(7, description="三路共用随机种子")
+    algorithm: Optional[str] = Field("bi_rrt", description="规划算法")
+    max_iterations: Optional[int] = Field(15000, ge=1)
+    timeout_s: Optional[float] = Field(60.0, gt=0)
+    activate: Optional[str] = Field(
+        "r5_r9",
+        description="对比后作为 last_result 赋时回放的方案：baseline|r5|r5_r9",
+    )
+    extra: Optional[dict[str, Any]] = Field(
+        None, description="并入 PlanParams.extra（会被各变体的开关覆盖）"
+    )
+
+
 class TrajOptimizeBody(BaseModel):
     """R9 CHOMP-lite：对路径做光滑+障碍势场迭代优化（定时之前）。"""
 

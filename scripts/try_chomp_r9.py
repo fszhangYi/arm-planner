@@ -9,8 +9,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from arm_planner.service import PlanningService  # noqa: E402
 
-EC616_START = [3.40229, -2.02772, 2.4, -1.28138, 1.74618, 0.13735]
-EC616_GOAL = [2.46256, -2.11891, 1.94526, -1.37923, 0.95834, 0.68826]
+EC616_START = [2.28624, -2.12658, 1.66393, -1.65629, 1.30951, -0.11071]
+EC616_GOAL = [4.06453, -1.68556, 1.8265, -1.86809, 1.15855, -0.00759]
 
 
 def main() -> int:
@@ -26,7 +26,7 @@ def main() -> int:
 
     base = {
         "algorithm": "bi_rrt",
-        "seed": 3,
+        "seed": 7,
         "max_iterations": 12000,
         "timeout_s": 60,
         "extra": {
@@ -92,7 +92,7 @@ def main() -> int:
         EC616_GOAL,
         {
             "algorithm": "bi_rrt",
-            "seed": 3,
+            "seed": 7,
             "max_iterations": 12000,
             "timeout_s": 60,
             "extra": {
@@ -147,6 +147,35 @@ def main() -> int:
     if on.success and rep.get("ok") is False:
         print("FAIL: R9 rejected path")
         return 2
+
+    cmp = svc.compare_path_optimizers(
+        EC616_START,
+        EC616_GOAL,
+        {
+            "algorithm": "bi_rrt",
+            "seed": 7,
+            "max_iterations": 15000,
+            "timeout_s": 60,
+        },
+        activate="r5_r9",
+    )
+    print("compare:", cmp.get("message"))
+    for v in cmp.get("variants") or []:
+        print(
+            " ",
+            v["id"],
+            "wp=",
+            v["n_waypoints"],
+            "len=",
+            round(float(v["path_length"]), 3),
+            "corner=",
+            round(float(v["corner"]), 3),
+        )
+    base_v = next(v for v in cmp["variants"] if v["id"] == "baseline")
+    r5_v = next(v for v in cmp["variants"] if v["id"] == "r5")
+    if not (base_v["n_waypoints"] > r5_v["n_waypoints"] + 2):
+        print("FAIL: compare should show baseline >> R5 waypoints")
+        return 7
     print("R9 smoke OK")
     return 0
 

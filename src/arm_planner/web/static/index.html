@@ -296,11 +296,41 @@
           <p class="muted" style="margin:6px 0 0">规划成功后自动生成时间轨迹，并对<strong>播放用 timed 采样及其邻接段</strong>做碰撞复核（折线几何不变，但采样点集合与规划边检不同）。「复核碰撞」可手动再查。</p>
         </details>
 
-        <details class="adv" id="r5Params" open>
-          <summary><span class="adv-title">R5 路径几何优化（定时之前）</span></summary>
+        <details class="adv" id="r5r9Compare" open>
+          <summary><span class="adv-title">R5 / R9 路径对比演示</span></summary>
           <p class="muted r5-hint">
-            改折线形状（短路 / 光滑 / 势场），不是再赋时。EC616 演示为桌面+立墙、起终点分居两侧；先「恢复演示场景」再「载入 R5 演示起终点」，开关 path_optimize 对比绕行折线。
+            EC616 <strong>错位双墙</strong>：同种子连跑三路并叠画 —
+            <span class="cmp-swatch cmp-base">灰·基线折线</span>、
+            <span class="cmp-swatch cmp-r5">青·仅 R5</span>、
+            <span class="cmp-swatch cmp-r9">琥珀·R5+R9</span>。
+            一眼对比路点数 / 长度 / 折角；点行可选中赋时回放。
           </p>
+          <div class="btn-stack">
+            <button type="button" id="btnOptimizeCompare" class="btn compact" title="恢复演示场景+起终点，同种子跑基线/R5/R5+R9">
+              一键对比（叠画）
+            </button>
+            <button type="button" id="btnR5DemoPose" class="btn ghost compact" title="只写入演示起终点">
+              载入演示起终点
+            </button>
+            <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复双墙演示场景">
+              恢复演示场景
+            </button>
+            <button type="button" id="btnR5TeachPose" class="btn ghost compact" title="恢复构型默认示教起终点">
+              恢复示教起终点
+            </button>
+            <button type="button" id="btnClearCompare" class="btn ghost compact">清除叠画</button>
+          </div>
+          <div class="r5-checks" style="margin-top:8px">
+            <label class="check"><input id="cmpShowBaseline" type="checkbox" checked /> 显示基线</label>
+            <label class="check"><input id="cmpShowR5" type="checkbox" checked /> 显示 R5</label>
+            <label class="check"><input id="cmpShowR5R9" type="checkbox" checked /> 显示 R5+R9</label>
+          </div>
+          <div id="optimizeCompareTable" class="cmp-table muted">尚未对比。点「一键对比」。</div>
+        </details>
+
+        <details class="adv" id="r5Params">
+          <summary><span class="adv-title">R5 参数（单次规划）</span></summary>
+          <p class="muted r5-hint">普通「运行规划」时生效的 path_optimize 细项。</p>
           <div class="r5-checks">
             <label class="check"><input id="r5Enable" type="checkbox" checked /> 启用 path_optimize</label>
             <label class="check"><input id="r5Shortcut" type="checkbox" checked /> 短路增强</label>
@@ -318,25 +348,12 @@
               <input id="r5ClearancePasses" type="number" value="2" min="0" step="1" />
             </label>
           </div>
-          <div class="btn-stack">
-            <button type="button" id="btnR5DemoPose" class="btn compact" title="写入 EC616 绕障演示起终点">
-              载入 R5 演示起终点
-            </button>
-            <button type="button" id="btnR5TeachPose" class="btn ghost compact" title="恢复构型默认示教起终点">
-              恢复示教起终点
-            </button>
-            <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复 EC616 内置桌面+立墙演示场景">
-              恢复演示场景
-            </button>
-          </div>
-          <div id="r5ReportBox" class="r5-report muted">规划后显示 R5 指标（路点数 / 长度 / 折角）。</div>
+          <div id="r5ReportBox" class="r5-report muted">单次规划后显示 R5 指标。</div>
         </details>
 
         <details class="adv" id="r9Params">
-          <summary><span class="adv-title">R9 CHOMP-lite 轨迹代价场（定时之前）</span></summary>
-          <p class="muted r5-hint">
-            在 R5 之后对加密折线做光滑 + EE↔障碍软势场迭代；默认关闭（较贵）。硬约束碰障则回退。不是完整 SDF/TrajOpt。
-          </p>
+          <summary><span class="adv-title">R9 参数（单次规划）</span></summary>
+          <p class="muted r5-hint">普通「运行规划」时的 traj_optimize；对比演示自带 R9 设定。</p>
           <div class="r5-checks">
             <label class="check"><input id="r9Enable" type="checkbox" /> 启用 traj_optimize</label>
           </div>
@@ -348,13 +365,13 @@
               <input id="r9MaxIters" type="number" value="40" min="1" step="5" />
             </label>
             <label>w_obstacle
-              <input id="r9WObs" type="number" value="8" min="0" step="0.5" />
+              <input id="r9WObs" type="number" value="12" min="0" step="0.5" />
             </label>
             <label>obstacle_ε (m)
-              <input id="r9Eps" type="number" value="0.06" min="0.01" step="0.01" />
+              <input id="r9Eps" type="number" value="0.10" min="0.01" step="0.01" />
             </label>
           </div>
-          <div id="r9ReportBox" class="r5-report muted">规划后显示 R9 光滑/障碍代价。</div>
+          <div id="r9ReportBox" class="r5-report muted">单次规划后显示 R9 代价。</div>
         </details>
 
         <details class="adv" id="r6Params">

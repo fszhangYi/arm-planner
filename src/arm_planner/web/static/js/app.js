@@ -3461,9 +3461,10 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
   }
   // Keep in sync with config/examples/ec616/robot_ec616.yaml (works even if API/catalog stale).
   const EC616_R5_DEMO = {
-    start: [3.40229, -2.02772, 2.4, -1.28138, 1.74618, 0.13735],
-    goal: [2.46256, -2.11891, 1.94526, -1.37923, 0.95834, 0.68826],
+    start: [2.28624, -2.12658, 1.66393, -1.65629, 1.30951, -0.11071],
+    goal: [4.06453, -1.68556, 1.8265, -1.86809, 1.15855, -0.00759],
   };
+  let lastOptimizeCompare = null;
   async function resolveR5DemoPoses() {
     let meta = activeProfileMeta();
     if (meta && meta.r5_demo_start_q && meta.r5_demo_goal_q) {
@@ -3525,12 +3526,12 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
           fmtQCsv(poses.goal),
           "已载入 R5 绕障演示起终点"
         );
-        // Known-good seed for the packaged wall demo (GUI default 42 also OK).
-        setNumInput("seed", 3);
+        // Known-good seed for dual-wall compare demo.
+        setNumInput("seed", 7);
         notify(
           n != null
-            ? "已载入绕障演示 · 障碍 " + n + " 个 · seed=3 · 可开关 path_optimize 对比"
-            : "已载入 R5 演示起终点 · seed=3 · 可开关 path_optimize 对比",
+            ? "已载入对比演示起终点 · 障碍 " + n + " 个 · seed=7 · 可点「一键对比」"
+            : "已载入对比演示起终点 · seed=7 · 可点「一键对比」",
           "ok"
         );
       } catch (e) {
@@ -3567,6 +3568,214 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
       }
     });
   }
+
+  function compareLayerMap() {
+    return {
+      baseline: !!(document.getElementById("cmpShowBaseline") && document.getElementById("cmpShowBaseline").checked),
+      r5: !!(document.getElementById("cmpShowR5") && document.getElementById("cmpShowR5").checked),
+      r5_r9: !!(document.getElementById("cmpShowR5R9") && document.getElementById("cmpShowR5R9").checked),
+    };
+  }
+
+  function paintOptimizeCompare(data) {
+    lastOptimizeCompare = data;
+    const host = document.getElementById("optimizeCompareTable");
+    if (!data || !data.variants) {
+      if (host) host.textContent = "尚未对比。点「一键对比」。";
+      if (window.ArmViz && ArmViz.clearOptimizeCompare) ArmViz.clearOptimizeCompare();
+      return;
+    }
+    const layers = compareLayerMap();
+    const drawList = data.variants.map(function (v) {
+      let style = "dashed";
+      let dashSize = 0.04;
+      let gapSize = 0.025;
+      if (v.id === "r5") {
+        style = "dashed";
+        dashSize = 0.05;
+        gapSize = 0.018;
+      }
+      if (v.id === "r5_r9") {
+        style = "solid";
+      }
+      return {
+        id: v.id,
+        color: v.color,
+        ee: v.ee,
+        visible: !!layers[v.id],
+        style: style,
+        dashSize: dashSize,
+        gapSize: gapSize,
+        showMarkers: v.id !== "r5_r9",
+      };
+    });
+    if (window.ArmViz && ArmViz.setOptimizeCompare) {
+      ArmViz.setOptimizeCompare(drawList, { hideMainPath: true });
+    }
+    const act = data.activate || "";
+    let html =
+      '<table><thead><tr><th></th><th>方案</th><th>路点</th><th>长度</th><th>折角</th><th></th></tr></thead><tbody>';
+    data.variants.forEach(function (v) {
+      const ok = v.success ? "" : " (失败)";
+      html +=
+        '<tr class="' +
+        (v.id === act ? "is-active" : "") +
+        '" data-cmp-id="' +
+        v.id +
+        '">' +
+        '<td><span class="cmp-swatch ' +
+        (v.id === "baseline" ? "cmp-base" : v.id === "r5" ? "cmp-r5" : "cmp-r9") +
+        '">●</span></td>' +
+        "<td>" +
+        (v.label || v.id) +
+        ok +
+        "</td>" +
+        '<td class="mono">' +
+        v.n_waypoints +
+        "</td>" +
+        '<td class="mono">' +
+        Number(v.path_length || 0).toFixed(3) +
+        "</td>" +
+        '<td class="mono">' +
+        Number(v.corner || 0).toFixed(3) +
+        "</td>" +
+        '<td><button type="button" class="btn ghost compact cmp-pick" data-activate="' +
+        v.id +
+        '">回放</button></td>' +
+        "</tr>";
+    });
+    html += "</tbody></table>";
+    html +=
+      '<div class="muted" style="margin-top:6px">seed=' +
+      (data.seed != null ? data.seed : "—") +
+      " · " +
+      (data.message || "") +
+      "</div>";
+    if (host) {
+      host.classList.remove("muted");
+      host.innerHTML = html;
+      host.querySelectorAll(".cmp-pick").forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          const id = btn.getAttribute("data-activate");
+          await rerunCompareActivate(id);
+        });
+      });
+    }
+  }
+
+  async function rerunCompareActivate(activateId) {
+    try {
+      setPlanning(true);
+      const poses = await resolveR5DemoPoses();
+      const start = parseVec(document.getElementById("start").value);
+      const goal = parseVec(document.getElementById("goal").value);
+      const body = {
+        start: start && start.length ? start : poses.start,
+        goal: goal && goal.length ? goal : poses.goal,
+        seed: numInput("seed", 7),
+        algorithm: "bi_rrt",
+        max_iterations: 15000,
+        timeout_s: 60,
+        activate: activateId || "r5_r9",
+      };
+      const data = await api("/api/plan/optimize-compare", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      paintOptimizeCompare(data);
+      await refreshVizFromLast({ keepCamera: true });
+      // Re-apply overlay after workspace refresh (which redraws main path).
+      paintOptimizeCompare(data);
+      notify("已切换回放方案：" + (activateId || ""), "ok");
+    } catch (e) {
+      notify(String(e.message || e), "err");
+    } finally {
+      setPlanning(false);
+    }
+  }
+
+  const cmpBtn = document.getElementById("btnOptimizeCompare");
+  if (cmpBtn) {
+    cmpBtn.addEventListener("click", async function () {
+      try {
+        setPlanning(true);
+        setStatus("R5/R9 对比规划中…", "");
+        const poses = await resolveR5DemoPoses();
+        if (!poses.start || !poses.goal) {
+          notify(poses.error || "无演示起终点", "warn");
+          return;
+        }
+        try {
+          await api("/api/scene/reload-builtin?persist=true", {
+            method: "POST",
+            body: "{}",
+          });
+          await refreshModelScene();
+        } catch (e) {
+          console.warn("reload-builtin", e);
+        }
+        await afterLoadJoints(fmtQCsv(poses.start), fmtQCsv(poses.goal), "对比演示起终点");
+        setNumInput("seed", 7);
+        const data = await api("/api/plan/optimize-compare", {
+          method: "POST",
+          body: JSON.stringify({
+            start: poses.start,
+            goal: poses.goal,
+            seed: 7,
+            algorithm: "bi_rrt",
+            max_iterations: 15000,
+            timeout_s: 60,
+            activate: "r5_r9",
+          }),
+        });
+        await refreshVizFromLast({ fitCamera: true });
+        paintOptimizeCompare(data);
+        const rows = (data.variants || [])
+          .map(function (v) {
+            return v.id + ":" + v.n_waypoints + "wp/" + Number(v.path_length || 0).toFixed(2);
+          })
+          .join(" · ");
+        notify("对比完成 " + rows, "ok");
+        setStatus(data.message || "对比完成", "ok");
+        refreshR5Report().catch(function () {});
+        refreshR9Report().catch(function () {});
+      } catch (e) {
+        notify(String(e.message || e), "err");
+        setStatus(String(e.message || e), "err");
+      } finally {
+        setPlanning(false);
+      }
+    });
+  }
+  const clearCmp = document.getElementById("btnClearCompare");
+  if (clearCmp) {
+    clearCmp.addEventListener("click", function () {
+      lastOptimizeCompare = null;
+      if (window.ArmViz && ArmViz.clearOptimizeCompare) ArmViz.clearOptimizeCompare();
+      const host = document.getElementById("optimizeCompareTable");
+      if (host) {
+        host.classList.add("muted");
+        host.textContent = "尚未对比。点「一键对比」。";
+      }
+      if (window.ArmViz && ArmViz.setRouteVisibility) {
+        const pathCb = document.getElementById("showPathLine");
+        ArmViz.setRouteVisibility({ path: !pathCb || pathCb.checked });
+      }
+      notify("已清除对比叠画", "ok");
+    });
+  }
+  ["cmpShowBaseline", "cmpShowR5", "cmpShowR5R9"].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("change", function () {
+      if (!lastOptimizeCompare) return;
+      if (window.ArmViz && ArmViz.setOptimizeCompareVisibility) {
+        ArmViz.setOptimizeCompareVisibility(compareLayerMap());
+      } else {
+        paintOptimizeCompare(lastOptimizeCompare);
+      }
+    });
+  });
 })();
 document.getElementById("btnCancel").addEventListener("click", async function () {
   await api("/api/plan/cancel", { method: "POST", body: "{}" });

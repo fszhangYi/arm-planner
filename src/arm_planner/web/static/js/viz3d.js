@@ -13,6 +13,7 @@
   let collisionHitGroup;
   let highlightObstacleId = null;
   let pathGroup;
+  let compareGroup;
   let trajLineGroup;
   let poseGroup;
   let draftGroup;
@@ -222,6 +223,8 @@
     obstacleGroup = new THREE.Group();
     collisionHitGroup = new THREE.Group();
     pathGroup = new THREE.Group();
+    compareGroup = new THREE.Group();
+    compareGroup.name = "optimizeCompare";
     trajLineGroup = new THREE.Group();
     poseGroup = new THREE.Group();
     draftGroup = new THREE.Group();
@@ -229,6 +232,7 @@
     root.add(obstacleGroup);
     root.add(collisionHitGroup);
     root.add(pathGroup);
+    root.add(compareGroup);
     root.add(trajLineGroup);
     root.add(stickGroup);
     root.add(poseGroup);
@@ -921,6 +925,88 @@
       );
       sph.position.copy(p);
       pathGroup.add(sph);
+    });
+  }
+
+  function clearOptimizeCompare() {
+    if (!compareGroup) return;
+    clearGroup(compareGroup);
+  }
+
+  /**
+   * Overlay EE polylines for R5/R9 compare.
+   * variants: [{ id, color, ee: [[x,y,z],...], visible?, showMarkers? }]
+   */
+  function setOptimizeCompare(variants, opts) {
+    opts = opts || {};
+    if (!compareGroup) return;
+    clearGroup(compareGroup);
+    const list = variants || [];
+    list.forEach(function (v, vi) {
+      if (!v) return;
+      const ee = v.ee || [];
+      const pts = ee
+        .filter(function (p) {
+          return p && p.length >= 3;
+        })
+        .map(function (p) {
+          return robotToThree(p[0], p[1], p[2]);
+        });
+      if (pts.length < 2) return;
+      const id = String(v.id || vi);
+      const g = new THREE.Group();
+      g.name = "compare:" + id;
+      g.visible = v.visible !== false;
+      const color = v.color != null ? Number(v.color) : 0x94a3b8;
+      const geom = new THREE.BufferGeometry().setFromPoints(pts);
+      let line;
+      if (v.style === "solid") {
+        line = new THREE.Line(
+          geom,
+          new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0.95 })
+        );
+      } else {
+        const mat = new THREE.LineDashedMaterial({
+          color: color,
+          dashSize: v.dashSize != null ? v.dashSize : 0.035,
+          gapSize: v.gapSize != null ? v.gapSize : 0.02,
+          transparent: true,
+          opacity: 0.9,
+        });
+        line = new THREE.Line(geom, mat);
+        line.computeLineDistances();
+      }
+      g.add(line);
+      if (v.showMarkers !== false) {
+        const step = Math.max(1, Math.floor(pts.length / 12));
+        pts.forEach(function (p, i) {
+          if (i !== 0 && i !== pts.length - 1 && i % step !== 0) return;
+          const r = i === 0 || i === pts.length - 1 ? 0.014 : 0.008;
+          const sph = new THREE.Mesh(
+            new THREE.SphereGeometry(r, 10, 8),
+            new THREE.MeshStandardMaterial({
+              color: color,
+              transparent: true,
+              opacity: 0.85,
+            })
+          );
+          sph.position.copy(p);
+          g.add(sph);
+        });
+      }
+      compareGroup.add(g);
+    });
+    compareGroup.visible = true;
+    if (opts.hideMainPath && pathGroup) pathGroup.visible = false;
+  }
+
+  function setOptimizeCompareVisibility(map) {
+    if (!compareGroup || !map) return;
+    compareGroup.children.forEach(function (ch) {
+      const n = String(ch.name || "");
+      if (n.indexOf("compare:") !== 0) return;
+      const id = n.slice("compare:".length);
+      if (Object.prototype.hasOwnProperty.call(map, id)) ch.visible = !!map[id];
     });
   }
 
@@ -1950,6 +2036,9 @@
     applyFrame: applyFrame,
     setPlayMode: setPlayMode,
     setRouteVisibility: setRouteVisibility,
+    setOptimizeCompare: setOptimizeCompare,
+    clearOptimizeCompare: clearOptimizeCompare,
+    setOptimizeCompareVisibility: setOptimizeCompareVisibility,
     setEndpointPoses: setEndpointPoses,
     loadUrdf: loadUrdf,
     setPlaybackSpeed: setPlaybackSpeed,
