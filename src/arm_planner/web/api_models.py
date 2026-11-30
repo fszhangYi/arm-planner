@@ -541,6 +541,16 @@ class PreviewBody(BaseModel):
     q: list[float] = Field(..., description="关节角 (rad)")
 
 
+class PathFkBody(BaseModel):
+    """关节路径 → FK 帧 / EE 折线（供画布叠画，如 R8 MoveIt 结果）。"""
+
+    path: list[list[float]] = Field(
+        ...,
+        min_length=1,
+        description="关节路点序列，每点长度=DOF (rad)",
+    )
+
+
 class PoseBody(BaseModel):
     xyz: list[float] = Field(..., min_length=3, max_length=3, description="末端位置 m")
     rpy: list[float] = Field(
@@ -844,3 +854,37 @@ class ApiCatalogOut(BaseModel):
     openapi: str = "/openapi.json"
     groups: dict[str, list[str]]
     typical_flow: list[str] = Field(default_factory=list)
+
+
+class R8Body(BaseModel):
+    """R8 MoveIt GUI：仅允许枚举动作，服务端拼命令并可选执行。"""
+
+    action: str = Field(
+        ...,
+        description="launch | stop | plan | compare | status",
+        examples=["plan"],
+    )
+    workspace: Optional[str] = Field(
+        None, description="ec616_moveit_ws 路径；空则用 EC616_MOVEIT_WS 或同级目录"
+    )
+    planning_time: float = Field(10.0, gt=0, le=120, description="OMPL 允许规划时间 (s)")
+    out_path: str = Field(
+        "/tmp/ec616_r5_moveit.json",
+        description="plan 输出 JSON 路径",
+    )
+    compare_out: str = Field(
+        "/tmp/ec616_r8_compare.json",
+        description="compare 输出 JSON 路径",
+    )
+    planner_base: str = Field(
+        "http://127.0.0.1:7050",
+        description="对照用 Arm Planner Base URL",
+    )
+    planner_id: str = Field(
+        "RRTConnectkConfigDefault",
+        description="OMPL planner id",
+    )
+    use_rviz: bool = Field(False, description="launch 时是否启动 RViz2")
+    timeout_s: Optional[float] = Field(
+        None, gt=0, le=600, description="oneshot 超时；默认 plan=90 compare=120"
+    )

@@ -4517,6 +4517,315 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
   downloadPlanVideo().catch(function () {});
 });
 
+/* ---- R8 MoveIt command panel (Linux Foxy bridge) ---- */
+function collectR8Body() {
+  const ws = (document.getElementById("r8Workspace") && document.getElementById("r8Workspace").value || "").trim();
+  const body = {
+    action: (document.getElementById("r8Action") && document.getElementById("r8Action").value) || "plan",
+    planning_time: Number(document.getElementById("r8PlanningTime").value) || 10,
+    out_path: (document.getElementById("r8OutPath") && document.getElementById("r8OutPath").value) || "/tmp/ec616_r5_moveit.json",
+    compare_out: (document.getElementById("r8CompareOut") && document.getElementById("r8CompareOut").value) || "/tmp/ec616_r8_compare.json",
+    planner_base: (document.getElementById("r8PlannerBase") && document.getElementById("r8PlannerBase").value) || "http://127.0.0.1:7050",
+    planner_id: (document.getElementById("r8PlannerId") && document.getElementById("r8PlannerId").value) || "RRTConnectkConfigDefault",
+    use_rviz: !!(document.getElementById("r8UseRviz") && document.getElementById("r8UseRviz").checked),
+  };
+  if (ws) body.workspace = ws;
+  return body;
+}
+
+function setR8Log(text, kind) {
+  const el = document.getElementById("r8Log");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.remove("is-ok", "is-err", "muted");
+  if (kind === "ok") el.classList.add("is-ok");
+  else if (kind === "err") el.classList.add("is-err");
+  else el.classList.add("muted");
+}
+
+function setR8StatusPill(st) {
+  const pill = document.getElementById("r8StatusPill");
+  if (!pill) return;
+  const wsOk = !!(st && st.workspace_ok);
+  const svc = !!(st && st.move_group_services);
+  pill.classList.remove("ok", "warn");
+  if (svc) {
+    pill.classList.add("ok");
+    pill.textContent = "move_group 就绪";
+  } else if (wsOk) {
+    pill.classList.add("warn");
+    pill.textContent = "工作空间 OK · 未检测到服务";
+  } else {
+    pill.classList.add("warn");
+    pill.textContent = "工作空间缺失";
+  }
+  if (st && st.workspace) {
+    const wsInput = document.getElementById("r8Workspace");
+    if (wsInput && !wsInput.value) wsInput.placeholder = st.workspace;
+  }
+}
+
+async function refreshR8Status() {
+  try {
+    const st = await api("/api/r8/status");
+    setR8StatusPill(st);
+    return st;
+  } catch (e) {
+    setR8StatusPill(null);
+    setR8Log("状态查询失败: " + (e.message || String(e)), "err");
+    return null;
+  }
+}
+
+async function previewR8Command() {
+  const body = collectR8Body();
+  const data = await api("/api/r8/preview", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  const ta = document.getElementById("r8CommandPreview");
+  if (ta) ta.value = data.command || "";
+  return data;
+}
+
+function clearR8VizOverlay() {
+  if (window.ArmViz && ArmViz.clearOptimizeCompare) ArmViz.clearOptimizeCompare();
+  if (window.ArmViz && ArmViz.setRouteVisibility) {
+    const pathCb = document.getElementById("showPathLine");
+    ArmViz.setRouteVisibility({ path: !pathCb || pathCb.checked });
+  }
+  const hint = document.getElementById("r8VizHint");
+  if (hint) hint.textContent = "规划/对照成功后，紫线=MoveIt，青虚线=本仓对照（若有）。";
+}
+
+async function ensureEc616ForR8Viz() {
+  const name = (lastModel && lastModel.name) || "";
+  if (String(name).toLowerCase().indexOf("ec616") >= 0) return;
+  try {
+    await api("/api/runtime/load-ec616", { method: "POST", body: "{}" });
+    await loadProfileById("elite_ec616", { silent: true });
+  } catch (_) {
+    /* keep current model; path_fk will error if DOF mismatch */
+  }
+}
+
+async function pathFkForR8(path) {
+  return api("/api/model/path_fk", {
+    method: "POST",
+    body: JSON.stringify({ path: path }),
+  });
+}
+
+async function showR8VizOnCanvas(viz) {
+  if (!viz || !viz.ok) return { shown: false, reason: "no_viz" };
+  const want = document.getElementById("r8ShowViz");
+  if (want && !want.checked) return { shown: false, reason: "disabled" };
+  await ensureEc616ForR8Viz();
+
+  const layersIn = Array.isArray(viz.layers)
+    ? viz.layers
+    : viz.path && viz.path.length
+      ? [
+          {
+            id: "r8_moveit",
+            label: viz.label || "R8 MoveIt",
+            path: viz.path,
+            color: viz.color != null ? viz.color : 0xc084fc,
+            style: "solid",
+          },
+        ]
+      : [];
+  if (!layersIn.length) return { shown: false, reason: "empty_path" };
+
+  const drawList = [];
+  let activateFk = null;
+  let activateId = viz.activate || null;
+  for (let i = 0; i < layersIn.length; i++) {
+    const L = layersIn[i];
+    if (!L || !L.path || L.path.length < 2) continue;
+    const fk = await pathFkForR8(L.path);
+    const id = L.id || "r8_" + i;
+    drawList.push({
+      id: id,
+      color: L.color != null ? L.color : 0xc084fc,
+      ee: fk.ee || [],
+      visible: true,
+      style: L.style || "solid",
+      dashSize: 0.045,
+      gapSize: 0.02,
+      showMarkers: true,
+    });
+    if (!activateId || activateId === id) {
+      activateFk = fk;
+      activateId = id;
+    }
+  }
+  if (!drawList.length) return { shown: false, reason: "fk_failed" };
+
+  if (window.ArmViz && ArmViz.setOptimizeCompare) {
+    ArmViz.setOptimizeCompare(drawList, { hideMainPath: false });
+  }
+  if (activateFk && window.ArmViz) {
+    const pack = {
+      success: true,
+      algorithm: "r8_moveit",
+      path_frames: activateFk.path_frames || activateFk.frames || [],
+      traj_frames: [],
+      frames: activateFk.path_frames || activateFk.frames || [],
+      obstacles: activateFk.obstacles,
+      tool: activateFk.tool,
+      start_pose: readStartPose(),
+      goal_pose: readGoalPose(),
+    };
+    if (ArmViz.showWorkspace) {
+      ArmViz.showWorkspace(pack, { keepCamera: true });
+    } else if (ArmViz.showTrajectory) {
+      ArmViz.showTrajectory(pack, { keepCamera: true });
+    }
+    // Re-apply overlay after workspace redraw
+    if (ArmViz.setOptimizeCompare) {
+      ArmViz.setOptimizeCompare(drawList, { hideMainPath: false });
+    }
+  }
+  const vizTab = document.querySelector('.tab[data-tab="viz"]');
+  if (vizTab) vizTab.click();
+  const labels = drawList.map(function (d) { return d.id; }).join(" + ");
+  const hint = document.getElementById("r8VizHint");
+  if (hint) {
+    hint.textContent =
+      "已叠画 " +
+      labels +
+      "（" +
+      drawList.map(function (d) {
+        return (d.ee && d.ee.length) || 0;
+      }).join("/") +
+      " 路点 EE）· 可在三维回放主路径";
+  }
+  return { shown: true, layers: drawList.length, activate: activateId };
+}
+
+async function runR8Action() {
+  const body = collectR8Body();
+  const action = body.action;
+  setTaskProgress(true, "R8 执行中 · " + action + "…");
+  setR8Log("执行中: " + action + " …", "muted");
+  try {
+    await previewR8Command();
+    const data = await api("/api/r8/run", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const lines = [
+      "action=" + data.action + "  ok=" + data.ok + "  rc=" + data.returncode +
+        "  elapsed=" + (data.elapsed_s != null ? Number(data.elapsed_s).toFixed(2) + "s" : "—"),
+      "— command —",
+      data.command || "",
+      "— stdout —",
+      data.stdout || "(empty)",
+    ];
+    if (data.stderr) {
+      lines.push("— stderr —", data.stderr);
+    }
+    if (data.viz) {
+      lines.push("— viz —", JSON.stringify({
+        source: data.viz.source,
+        ok: data.viz.ok,
+        n: data.viz.n_waypoints,
+        layers: (data.viz.layers || []).map(function (L) {
+          return { id: L.id, n: (L.path && L.path.length) || 0 };
+        }),
+      }, null, 2));
+    }
+    setR8Log(lines.join("\n"), data.ok ? "ok" : "err");
+    setStatus(data.ok ? "R8 " + action + " 完成" : "R8 " + action + " 失败", data.ok ? "ok" : "err");
+    await refreshR8Status();
+    if (data.ok && data.viz && (action === "plan" || action === "compare")) {
+      try {
+        const painted = await showR8VizOnCanvas(data.viz);
+        if (painted && painted.shown) {
+          notify("R8 路径已叠到三维画布", "ok", 2800);
+        }
+      } catch (ve) {
+        setR8Log(
+          (document.getElementById("r8Log") && document.getElementById("r8Log").textContent || "") +
+            "\n— viz error —\n" +
+            (ve.message || String(ve)),
+          "err"
+        );
+      }
+    }
+  } catch (e) {
+    setR8Log("执行失败: " + (e.message || String(e)), "err");
+    setStatus(e.message || String(e), "err");
+  } finally {
+    setTaskProgress(false);
+  }
+}
+
+function wireR8Panel() {
+  if (!document.getElementById("r8Panel")) return;
+  const ids = [
+    "r8Action",
+    "r8PlanningTime",
+    "r8PlannerId",
+    "r8OutPath",
+    "r8CompareOut",
+    "r8PlannerBase",
+    "r8Workspace",
+    "r8UseRviz",
+  ];
+  ids.forEach(function (id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("change", function () {
+      previewR8Command().catch(function () {});
+    });
+    el.addEventListener("input", function () {
+      previewR8Command().catch(function () {});
+    });
+  });
+  const btnPrev = document.getElementById("btnR8Preview");
+  if (btnPrev) btnPrev.addEventListener("click", function () {
+    previewR8Command().catch(function (e) {
+      setR8Log(e.message || String(e), "err");
+    });
+  });
+  const btnRun = document.getElementById("btnR8Run");
+  if (btnRun) btnRun.addEventListener("click", function () {
+    runR8Action().catch(function () {});
+  });
+  const btnRef = document.getElementById("btnR8Refresh");
+  if (btnRef) btnRef.addEventListener("click", function () {
+    refreshR8Status().then(function () {
+      return previewR8Command();
+    }).catch(function () {});
+  });
+  const btnCopy = document.getElementById("btnR8CopyCmd");
+  if (btnCopy) btnCopy.addEventListener("click", function () {
+    const ta = document.getElementById("r8CommandPreview");
+    const text = (ta && ta.value) || "";
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        notify("已复制 R8 命令", "ok", 1800);
+      }).catch(function () {
+        ta.select();
+        document.execCommand("copy");
+        notify("已复制 R8 命令", "ok", 1800);
+      });
+    } else {
+      ta.select();
+      document.execCommand("copy");
+      notify("已复制 R8 命令", "ok", 1800);
+    }
+  });
+  const btnClear = document.getElementById("btnR8ClearViz");
+  if (btnClear) btnClear.addEventListener("click", function () {
+    clearR8VizOverlay();
+    notify("已清除 R8 叠画", "info", 1600);
+  });
+}
+
 (async function boot() {
   ArmViz.init(document.getElementById("vizHost"), document.getElementById("vizHint"));
   ArmViz.onObstaclesChange(async function () {
@@ -4721,6 +5030,8 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
     el.addEventListener("change", scheduleToolLiveUpdate);
   });
   await refreshHealth();
+  wireR8Panel();
+  refreshR8Status().then(function () { return previewR8Command(); }).catch(function () {});
   await loadAlgorithms();
   await loadPlannerBackend();
   let startupProfile = "demo_6r";

@@ -1195,6 +1195,42 @@ class PlanningService:
         out.update(self._viz_meta())
         return out
 
+    def path_fk(self, path: list[list[float]]) -> dict[str, Any]:
+        """Batch FK for a joint path → frames + EE polyline (R8 / overlays)."""
+        with self._lock:
+            robot = self.robot
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        if not path:
+            raise ServiceError("validation_error", "path 不能为空", 400)
+        frames: list[dict[str, Any]] = []
+        ee: list[list[float]] = []
+        for i, q in enumerate(path):
+            q_a = np.asarray(q, dtype=float).reshape(-1)
+            if q_a.size != robot.dof:
+                raise ServiceError(
+                    "validation_error",
+                    f"path[{i}] 维度必须为 {robot.dof}，实际 {q_a.size}",
+                    400,
+                )
+            fr = self._fk_frame(robot, q_a)
+            frames.append(fr)
+            ee.append(list(fr["ee"]))
+        out: dict[str, Any] = {
+            "ok": True,
+            "n_waypoints": len(frames),
+            "frames": frames,
+            "path_frames": frames,
+            "ee": ee,
+            "obstacles": self._scene_obstacles(),
+            "tool": self.get_tool(),
+            "success": True,
+            "algorithm": "path_fk",
+            "kind": "path",
+        }
+        out.update(self._viz_meta())
+        return out
+
     def get_trajectory_defaults(self) -> dict[str, Any]:
         with self._lock:
             return self.traj_defaults.to_dict()

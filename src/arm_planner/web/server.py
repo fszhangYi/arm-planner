@@ -47,9 +47,11 @@ from arm_planner.web.api_models import (
     PlanParamsBody,
     PlanRunBody,
     PoseBody,
+    PathFkBody,
     PreviewBody,
     ProfileAdapterBody,
     ProfileBody,
+    R8Body,
     SceneBody,
     SceneWriteOut,
     TimedTrajectoryOut,
@@ -103,6 +105,13 @@ OPENAPI_TAGS = [
         ),
     },
     {"name": "runtime", "description": "构型加载与运行时控制"},
+    {
+        "name": "r8",
+        "description": (
+            "R8 MoveIt/OMPL（Linux Foxy）：预览/执行 launch·plan·compare；"
+            "不替代本仓规划，旁路 ROS 工作空间 ec616_moveit_ws"
+        ),
+    },
 ]
 
 API_DESCRIPTION = (
@@ -228,6 +237,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/model/fk",
                     "/api/model/ik",
                     "/api/model/preview_fk",
+                    "/api/model/path_fk",
                     "/api/model/tool",
                 ],
                 "scene": [
@@ -295,6 +305,11 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "GET|PUT /api/runtime/planner-backend",
                     "/api/runtime/apply-config",
                     "/api/shutdown",
+                ],
+                "r8": [
+                    "GET /api/r8/status",
+                    "POST /api/r8/preview",
+                    "POST /api/r8/run",
                 ],
             },
             "typical_flow": [
@@ -1132,6 +1147,14 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def model_preview_fk(body: PreviewBody) -> dict[str, Any]:
         return get_service().preview_fk(body.q)
 
+    @app.post(
+        "/api/model/path_fk",
+        tags=["model"],
+        summary="关节路径批量 FK（EE 折线，供 R8/叠画）",
+    )
+    def model_path_fk(body: PathFkBody) -> dict[str, Any]:
+        return get_service().path_fk(body.path)
+
     @app.post("/api/model/fk", tags=["model"], summary="正运动学 FK")
     def model_fk(body: PreviewBody) -> dict[str, Any]:
         return get_service().fk_pose(body.q)
@@ -1531,6 +1554,77 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             return schedule_reexec(body.path)
         except ValueError as exc:
             raise ServiceError("config_invalid", str(exc), 400) from exc
+
+    # ---- R8 MoveIt (Linux Foxy · enumerated commands) ----
+    def _r8_kwargs(body: R8Body) -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        br = get_r8_bridge()
+        if body.workspace:
+            br.set_workspace(body.workspace)
+        kw: dict[str, Any] = {
+            "planning_time": body.planning_time,
+            "out_path": body.out_path,
+            "compare_out": body.compare_out,
+            "planner_base": body.planner_base,
+            "planner_id": body.planner_id,
+            "use_rviz": body.use_rviz,
+        }
+        if body.timeout_s is not None:
+            kw["timeout_s"] = body.timeout_s
+        return kw
+
+    @app.get("/api/r8/status", tags=["r8"], summary="R8 工作空间与 move_group 状态")
+    def r8_status() -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        return get_r8_bridge().status()
+
+    @app.post(
+        "/api/r8/preview",
+        tags=["r8"],
+        summary="预览 R8 原始 shell 命令（不执行）",
+    )
+    def r8_preview(body: R8Body) -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        br = get_r8_bridge()
+        try:
+            kw = _r8_kwargs(body)
+            return br.preview(body.action, **kw)
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+
+    @app.post(
+        "/api/r8/run",
+        tags=["r8"],
+        summary="执行 R8 动作（launch/stop/plan/compare/status）",
+        description=(
+            "仅允许枚举动作；服务端用系统 Python 3.8 + Foxy 环境跑 "
+            "ec616_moveit_ws 脚本。GUI 中栏「R8 MoveIt」面板同源。"
+        ),
+    )
+    def r8_run(body: R8Body) -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        br = get_r8_bridge()
+        try:
+            kw = _r8_kwargs(body)
+            result = br.run(body.action, **kw)
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        return {
+            "ok": result.ok,
+            "action": result.action,
+            "command": result.command,
+            "returncode": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "elapsed_s": result.elapsed_s,
+            "detail": result.detail,
+            "viz": (result.detail or {}).get("viz"),
+            "workspace": str(br.workspace),
+        }
 
     @app.post("/api/shutdown", tags=["runtime"], summary="安全关闭服务")
     def shutdown() -> dict[str, Any]:

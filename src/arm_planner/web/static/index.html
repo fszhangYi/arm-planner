@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261130r5ui" />
+  <link rel="stylesheet" href="/css/app.css?v=20261201r8viz" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -494,6 +494,63 @@
             <div id="optimizeCompareTable" class="cmp-table muted">尚未对比。点「一键对比」或顶栏「路径对比」。</div>
           </details>
         </div>
+
+        <div class="plan-section plan-section-r8">
+          <div class="subhead plan-section-title">R8 MoveIt（旁路 · Linux）</div>
+          <p class="muted plan-section-hint">
+            代替终端跑 <code>ec616_moveit_ws</code>：改参数 → 看原始命令 → 执行。
+            不替代本栏「运行规划」；需本机 Foxy + 已 build 的 MoveIt 包。
+          </p>
+          <details class="adv" id="r8Panel" open>
+            <summary><span class="adv-title">命令面板</span></summary>
+            <div class="r8-status-row">
+              <span id="r8StatusPill" class="pill warn">R8 …</span>
+              <button type="button" id="btnR8Refresh" class="btn ghost compact">刷新状态</button>
+            </div>
+            <div class="param-grid r8-grid">
+              <label>动作
+                <select id="r8Action">
+                  <option value="launch">启动 move_group</option>
+                  <option value="plan" selected>规划 plan_r5_demo</option>
+                  <option value="compare">对照 Arm Planner</option>
+                  <option value="stop">停止 move_group</option>
+                  <option value="status">仅查询状态</option>
+                </select>
+              </label>
+              <label>planning_time (s)
+                <input id="r8PlanningTime" type="number" value="10" min="1" max="120" step="1" />
+              </label>
+              <label>planner_id
+                <input id="r8PlannerId" class="mono" value="RRTConnectkConfigDefault" />
+              </label>
+              <label>plan 输出
+                <input id="r8OutPath" class="mono" value="/tmp/ec616_r5_moveit.json" />
+              </label>
+              <label>compare 输出
+                <input id="r8CompareOut" class="mono" value="/tmp/ec616_r8_compare.json" />
+              </label>
+              <label>Planner Base URL
+                <input id="r8PlannerBase" class="mono" value="http://127.0.0.1:7050" />
+              </label>
+              <label>工作空间
+                <input id="r8Workspace" class="mono" placeholder="空=自动同级 ec616_moveit_ws" />
+              </label>
+              <label class="check r8-check"><input id="r8UseRviz" type="checkbox" /> launch 时开 RViz</label>
+              <label class="check r8-check"><input id="r8ShowViz" type="checkbox" checked /> 结果叠到三维</label>
+            </div>
+            <label class="r8-cmd-label">原始命令（只读预览）
+              <textarea id="r8CommandPreview" class="mono r8-cmd" rows="4" readonly spellcheck="false"></textarea>
+            </label>
+            <div class="btn-stack">
+              <button type="button" id="btnR8Preview" class="btn ghost compact">刷新命令</button>
+              <button type="button" id="btnR8Run" class="btn primary compact">执行</button>
+              <button type="button" id="btnR8CopyCmd" class="btn ghost compact">复制命令</button>
+              <button type="button" id="btnR8ClearViz" class="btn ghost compact">清除 R8 叠画</button>
+            </div>
+            <div id="r8VizHint" class="muted r8-viz-hint">规划/对照成功后，紫线=MoveIt，青虚线=本仓对照（若有）。</div>
+            <pre id="r8Log" class="mono r8-log muted">尚未执行。建议顺序：启动 move_group → 规划 / 对照。</pre>
+          </details>
+        </div>
       </section>
 
       <section class="panel grow">
@@ -895,6 +952,6 @@
 
   <script src="/js/api.js?v=20261129p5"></script>
   <script src="/js/viz3d.js?v=20261129u3"></script>
-  <script src="/js/app.js?v=20261130r5ui"></script>
+  <script src="/js/app.js?v=20261201r8viz"></script>
 </body>
 </html>
