@@ -787,6 +787,32 @@ a.btn {
 }
 .param-grid label { margin-bottom: 0; }
 .param-grid label[hidden] { display: none !important; }
+.r5-hint { margin: 0 0 8px; font-size: 11.5px; line-height: 1.4; }
+.r5-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.r5-checks .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.r5-checks .check input { width: auto; }
+.r5-report {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(8, 12, 20, 0.35);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.r5-report.is-on { color: var(--text); border-color: rgba(61, 214, 198, 0.35); }
+.r5-report.is-off { color: var(--muted); }
 #extraAlgoHint {
   text-transform: none;
   letter-spacing: 0;

@@ -1655,6 +1655,93 @@ function updateExtraVisibility() {
   });
 }
 
+function collectR5Extra() {
+  const enabled = !!(document.getElementById("r5Enable") && document.getElementById("r5Enable").checked);
+  if (!enabled) return { path_optimize: false };
+  return {
+    path_optimize: {
+      enabled: true,
+      shortcut: !!(document.getElementById("r5Shortcut") && document.getElementById("r5Shortcut").checked),
+      smooth: !!(document.getElementById("r5Smooth") && document.getElementById("r5Smooth").checked),
+      clearance: !!(document.getElementById("r5Clearance") && document.getElementById("r5Clearance").checked),
+      shortcut_rounds: numInput("r5ShortcutRounds", 64),
+      smooth_passes: numInput("r5SmoothPasses", 4),
+      clearance_passes: numInput("r5ClearancePasses", 2),
+    },
+  };
+}
+
+function applyR5Controls(ex) {
+  ex = ex || {};
+  const raw = ex.path_optimize;
+  const enEl = document.getElementById("r5Enable");
+  if (!enEl) return;
+  let enabled = true;
+  let cfg = {};
+  if (raw === false || raw === 0 || raw === "false") enabled = false;
+  else if (raw && typeof raw === "object") {
+    cfg = raw;
+    if (raw.enabled === false) enabled = false;
+  }
+  enEl.checked = enabled;
+  const map = [
+    ["r5Shortcut", "shortcut", true],
+    ["r5Smooth", "smooth", true],
+    ["r5Clearance", "clearance", true],
+  ];
+  map.forEach(function (row) {
+    const el = document.getElementById(row[0]);
+    if (!el) return;
+    if (cfg[row[1]] == null) el.checked = row[2];
+    else el.checked = !!cfg[row[1]];
+  });
+  if (cfg.shortcut_rounds != null) setNumInput("r5ShortcutRounds", cfg.shortcut_rounds);
+  if (cfg.smooth_passes != null) setNumInput("r5SmoothPasses", cfg.smooth_passes);
+  if (cfg.clearance_passes != null) setNumInput("r5ClearancePasses", cfg.clearance_passes);
+}
+
+function setR5Report(text, kind) {
+  const box = document.getElementById("r5ReportBox");
+  if (!box) return;
+  box.textContent = text || "规划后显示 R5 指标（路点数 / 长度 / 折角）。";
+  box.classList.toggle("is-on", kind === "on");
+  box.classList.toggle("is-off", kind === "off");
+}
+
+async function refreshR5Report() {
+  try {
+    const rep = await api("/api/plan/last/path-optimize");
+    if (!rep || rep.enabled === false) {
+      setR5Report("R5 未启用（path_optimize=false）。勾选后重跑可对比。", "off");
+      return rep;
+    }
+    const msg =
+      (rep.message || "R5") +
+      "\n路点 " +
+      rep.before_waypoints +
+      " → " +
+      rep.after_waypoints +
+      " · 长度 " +
+      Number(rep.before_length || 0).toFixed(4) +
+      " → " +
+      Number(rep.after_length || 0).toFixed(4) +
+      " (Δ " +
+      Number(rep.length_delta || 0).toFixed(4) +
+      ")" +
+      "\n折角 " +
+      Number(rep.before_corner || 0).toFixed(3) +
+      " → " +
+      Number(rep.after_corner || 0).toFixed(3) +
+      " · stages: " +
+      ((rep.stages && rep.stages.join(", ")) || "—");
+    setR5Report(msg, "on");
+    return rep;
+  } catch (_) {
+    setR5Report("尚无 R5 报告（先运行规划）。", "off");
+    return null;
+  }
+}
+
 function collectPlanParams() {
   const algo = document.getElementById("algorithm").value;
   const keys = EXTRA_BY_ALGO[algo] || [];
@@ -1675,6 +1762,7 @@ function collectPlanParams() {
   });
   const be = document.getElementById("plannerBackend");
   if (be && be.value) extra.backend = be.value;
+  Object.assign(extra, collectR5Extra());
   return {
     algorithm: algo,
     space: "joint",
@@ -1707,6 +1795,7 @@ function applyPlanDefaults(d) {
   setNumInput("goalBias", ex.goal_bias != null ? ex.goal_bias : 0.25);
   setNumInput("rewireRadius", ex.rewire_radius != null ? ex.rewire_radius : (d.step_size || 0.18) * 3);
   setNumInput("apfWeight", ex.apf_weight);
+  applyR5Controls(ex);
   setNumInput("kAtt", ex.k_att);
   setNumInput("kRep", ex.k_rep);
   setNumInput("rho0", ex.rho0);
@@ -1839,6 +1928,15 @@ async function refreshVizFromLast(opts) {
     const viz = await api("/api/plan/last/workspace_viz");
     viz.start_pose = readStartPose();
     viz.goal_pose = readGoalPose();
+    const cv =
+      (viz.trajectory && viz.trajectory.collision_verify) ||
+      viz.collision_verify ||
+      null;
+    if (!viz.success || (cv && cv.ok === false)) {
+      viz.path_frames = [];
+      viz.traj_frames = [];
+      viz.frames = [];
+    }
     if (ArmViz.showWorkspace) {
       ArmViz.showWorkspace(viz, {
         keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
@@ -2460,7 +2558,7 @@ async function refreshTrajectoryView() {
 
 function showResult(result, extra) {
   renderMetricsView(result, extra || null);
-  const ok = !!(result && result.success && result.path && result.path.length);
+  let ok = !!(result && result.success && result.path && result.path.length);
   setPathTabEnabled(ok);
   document.getElementById("pathBox").textContent = ok
     ? (result.path || [])
@@ -2468,7 +2566,7 @@ function showResult(result, extra) {
           return i + ": [" + p.q.map(function (v) { return v.toFixed(4); }).join(", ") + "]";
         })
         .join("\n")
-    : "规划未成功，无路径。";
+    : "规划未成功，无路径（碰撞路径不会展示；服务端会换种子重试）。";
   document.getElementById("status").textContent =
     (result.metrics && result.metrics.message) || "";
   setWorkflowSteps(
@@ -2477,7 +2575,21 @@ function showResult(result, extra) {
   );
   refreshVizFromLast({ keepCamera: true });
   refreshTrajectoryView().then(function (traj) {
-    const hasTraj = !!(traj && traj.n_samples);
+    if (traj && traj.collision_verify && traj.collision_verify.ok === false) {
+      ok = false;
+      setPathTabEnabled(false);
+      document.getElementById("pathBox").textContent =
+        "轨迹碰撞复核未通过，已禁止展示路径/轨迹。请调整障碍或重规划。";
+      setWorkflowSteps(
+        { scene: workflowState.scene, plan: false, traj: false },
+        "轨迹碰撞 · 已丢弃展示 · 请重规划"
+      );
+      if (window.ArmViz && ArmViz.clearRouteLines) ArmViz.clearRouteLines();
+      else if (window.ArmViz && ArmViz.previewArmAtStart) ArmViz.previewArmAtStart();
+      notify("轨迹碰撞复核未通过，未展示碰撞路径", "warn");
+      return;
+    }
+    const hasTraj = !!(traj && traj.n_samples && !(traj.collision_verify && traj.collision_verify.ok === false));
     setWorkflowSteps(
       { scene: ok || workflowState.scene, plan: ok, traj: hasTraj },
       hasTraj
@@ -2525,22 +2637,11 @@ function showResult(result, extra) {
         host.appendChild(wrap);
       }
       if (traj.collision_verify && traj.collision_verify.ok === false) {
-        const st = document.getElementById("status");
-        const nHit =
-          traj.collision_verify.collision_count != null
-            ? traj.collision_verify.collision_count
-            : ((traj.collision_verify.collisions &&
-                traj.collision_verify.collisions.length) ||
-              0);
-        if (st) {
-          st.textContent =
-            (st.textContent ? st.textContent + " · " : "") +
-            "轨迹碰撞复核未通过 · " +
-            nHit +
-            " 处（「三维」页上方列表可点选；「轨迹」页也有）";
-        }
-        const vizTab = document.querySelector('.tab[data-tab="viz"]');
-        if (vizTab) vizTab.click();
+        // Defense in depth: server should already discard; never encourage viewing it.
+        setPathTabEnabled(false);
+        document.getElementById("pathBox").textContent =
+          "轨迹碰撞复核未通过，已禁止展示。";
+        notify("轨迹碰撞复核未通过，未展示碰撞路径", "warn");
       }
     }
   });
@@ -2979,6 +3080,7 @@ async function runPlan() {
       body: JSON.stringify(body),
     });
     showResult(result);
+    refreshR5Report().catch(function () {});
     if (result && result.success) {
       notify(
         (result.metrics && result.metrics.message) || "规划成功",
@@ -3106,6 +3208,61 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
 });
 
 document.getElementById("btnRun").addEventListener("click", runPlan);
+(function bindR5Ui() {
+  const demoBtn = document.getElementById("btnR5DemoPose");
+  const teachBtn = document.getElementById("btnR5TeachPose");
+  function activeProfileMeta() {
+    const sel = document.getElementById("profileSelect");
+    const id = sel && sel.value;
+    return (
+      (profileCatalog || []).find(function (p) {
+        return p.id === id;
+      }) || null
+    );
+  }
+  if (demoBtn) {
+    demoBtn.addEventListener("click", async function () {
+      const meta = activeProfileMeta();
+      const s = meta && meta.r5_demo_start_q;
+      const g = meta && meta.r5_demo_goal_q;
+      if (!s || !g) {
+        notify("当前构型无 R5 演示起终点（请加载 elite_ec616）", "warn");
+        return;
+      }
+      await afterLoadJoints(fmtQCsv(s), fmtQCsv(g), "已载入 R5 绕障演示起终点");
+      notify("已载入 R5 演示起终点 · 可开关 path_optimize 对比", "ok");
+    });
+  }
+  if (teachBtn) {
+    teachBtn.addEventListener("click", async function () {
+      const meta = activeProfileMeta();
+      if (!meta) return;
+      await afterLoadJoints(
+        fmtQCsv(meta.start_q || [0, 0, 0, 0, 0, 0]),
+        fmtQCsv(meta.goal_q || [0, 0, 0, 0, 0, 0]),
+        "已恢复示教起终点"
+      );
+      notify("已恢复构型示教起终点", "ok");
+    });
+  }
+  const sceneBtn = document.getElementById("btnR5ReloadScene");
+  if (sceneBtn) {
+    sceneBtn.addEventListener("click", async function () {
+      try {
+        const sc = await api("/api/scene/reload-builtin?persist=true", {
+          method: "POST",
+          body: "{}",
+        });
+        await refreshModelScene();
+        const n = (sc.obstacles || []).length;
+        notify("已恢复内置工位场景 · 障碍 " + n + " 个", "ok");
+        setStatus("内置工位场景已加载（" + n + " 障碍）", "ok");
+      } catch (e) {
+        notify(String(e.message || e), "err");
+      }
+    });
+  }
+})();
 document.getElementById("btnCancel").addEventListener("click", async function () {
   await api("/api/plan/cancel", { method: "POST", body: "{}" });
 });

@@ -1,5 +1,83 @@
 frame: world
-# mesh: use EC616 URDF STL (Link1…Link6); self-collision off until calibrated
+# mesh: EC616 URDF STL；自碰默认关（标定后再开）
+# 工位级障碍：挡住示教短直连以外的绕行空间，便于对比 R5 路径几何优化
 collision_mode: mesh
 check_self_collision: false
-obstacles: []
+obstacles:
+  # 工作台面（远离基座，避免 base_link 误碰）
+  - id: table
+    type: aabb
+    pose:
+      xyz: [-0.50, -0.10, 0.05]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.35, 0.50, 0.10]
+    enabled: true
+  # 双立柱 + 横梁：迫使关节折线绕行（R5 演示主障碍）
+  - id: pillar_a
+    type: aabb
+    pose:
+      xyz: [-0.40, 0.0, 0.35]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.12, 0.12, 0.50]
+    enabled: true
+  - id: pillar_b
+    type: aabb
+    pose:
+      xyz: [-0.40, -0.25, 0.35]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.12, 0.12, 0.50]
+    enabled: true
+  - id: cross_beam
+    type: aabb
+    pose:
+      xyz: [-0.40, -0.12, 0.58]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.14, 0.40, 0.06]
+    enabled: true
+  # 侧向料架
+  - id: side_rack
+    type: aabb
+    pose:
+      xyz: [-0.25, 0.25, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.30, 0.08, 0.40]
+    enabled: true
+  # 后方围板
+  - id: back_wall
+    type: aabb
+    pose:
+      xyz: [-0.75, 0.0, 0.40]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.05, 0.80, 0.70]
+    enabled: true
+  # 左右料箱
+  - id: tote_l
+    type: aabb
+    pose:
+      xyz: [-0.55, 0.25, 0.15]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.14, 0.14, 0.16]
+    enabled: true
+  - id: tote_r
+    type: aabb
+    pose:
+      xyz: [-0.55, -0.35, 0.15]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.14, 0.14, 0.16]
+    enabled: true
+  # 安全围栏条
+  - id: fence
+    type: aabb
+    pose:
+      xyz: [-0.15, -0.48, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.55, 0.04, 0.35]
+    enabled: true
+  # 顶部横杆（限制过高抬升）
+  - id: overhead
+    type: aabb
+    pose:
+      xyz: [-0.42, -0.12, 0.88]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.36, 0.36, 0.04]
+    enabled: true

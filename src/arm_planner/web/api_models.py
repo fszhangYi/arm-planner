@@ -31,8 +31,18 @@ class PlanParamsBody(BaseModel):
     strict_params: Optional[bool] = None
     extra: Optional[dict[str, Any]] = Field(
         None,
-        description="算法专属参数，如 goal_bias / rewire_radius / shortcut_rounds",
-        examples=[{"goal_bias": 0.25}],
+        description=(
+            "算法专属与后处理：goal_bias / rewire_radius / shortcut_rounds；"
+            "R5 path_optimize（bool|dict，默认 true）；"
+            "collision_replan_attempts（默认 5）= 轨迹碰撞后换种子重规划次数"
+        ),
+        examples=[
+            {
+                "goal_bias": 0.25,
+                "path_optimize": True,
+                "collision_replan_attempts": 5,
+            }
+        ],
     )
 
     model_config = {
@@ -619,6 +629,30 @@ class TrajectoryGenerateBody(BaseModel):
         None, description="可选：直接传入关节路点；缺省用最近一次成功规划路径"
     )
     include_samples: bool = Field(True, description="响应是否包含完整 samples")
+
+
+class PathOptimizeBody(BaseModel):
+    """R5 白盒：对给定/最近路径做几何优化（短路/光滑/势场），再可选重新赋时。"""
+
+    path: Optional[list[list[float]]] = Field(
+        None, description="关节路点；缺省用最近一次规划路径"
+    )
+    collision_resolution: Optional[float] = Field(
+        None, gt=0, description="碰撞采样步长 rad；缺省用规划参数"
+    )
+    regenerate_trajectory: bool = Field(
+        True, description="优化后是否再跑 densify+定时（沿用轨迹默认参数）"
+    )
+    path_optimize: Optional[dict[str, Any] | bool] = Field(
+        True,
+        description=(
+            "R5 开关或细项：shortcut_rounds / smooth_passes / smooth_alpha / "
+            "clearance_passes / clearance_step / shortcut|smooth|clearance bool"
+        ),
+    )
+    extra: Optional[dict[str, Any]] = Field(
+        None, description="并入 PlanParams.extra（可与 path_optimize 并存）"
+    )
 
 
 class TrajectorySampleOut(BaseModel):

@@ -57,6 +57,7 @@ class PlanningService:
         self.last_trajectory: Optional[TimedTrajectory] = None
         self.last_trajectory_verify: Optional[dict[str, Any]] = None
         self.last_executability: Optional[dict[str, Any]] = None
+        self.last_path_optimize: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
         # Planning compute backend: python (default) | native (C++ extension)
@@ -150,6 +151,31 @@ class PlanningService:
         out = self.load_scene(builtin_path)
         out["source"] = "builtin"
         out["source_path"] = str(builtin_path)
+        return out
+
+    def reload_builtin_scene(self, *, persist: bool = True) -> dict[str, Any]:
+        """Force-load the active profile's packaged scene (ignore user override)."""
+        from arm_planner.runtime.profiles import builtin_bundle_paths, user_bundle_paths
+
+        with self._lock:
+            pid = self.current_profile_id
+        if not pid:
+            raise ServiceError("not_ready", "尚未选择构型，无法恢复内置场景", 400)
+        try:
+            robot_yaml, scene_yaml, _plan = builtin_bundle_paths(pid)
+        except KeyError:
+            try:
+                robot_yaml, scene_yaml, _plan = user_bundle_paths(pid)
+            except Exception as exc:
+                raise ServiceError(
+                    "unknown_profile", f"构型无打包场景: {pid}", 404
+                ) from exc
+        _ = robot_yaml
+        out = self.load_scene(scene_yaml)
+        out["source"] = "builtin_reload"
+        out["source_path"] = str(scene_yaml)
+        if persist:
+            out["persisted_to"] = self.persist_scene()
         return out
 
     def set_scene(self, data: dict[str, Any], *, persist: bool = True) -> dict[str, Any]:
@@ -287,6 +313,165 @@ class PlanningService:
             self.planner_backend = resolve_backend("python")
         return self.get_planner_backend()
 
+    def _plan_path_once(
+        self,
+        *,
+        robot: DHRobot,
+        scene: SceneState,
+        start_a: np.ndarray,
+        goal_a: np.ndarray,
+        params: PlanParams,
+        seed: int,
+        allow_direct: bool,
+        use_native: bool,
+        backend_note: Optional[str],
+        planner: Any,
+    ) -> PlanResult:
+        """One geometry plan (+ R5). Does not publish last_* or generate trajectory."""
+        from arm_planner.native_bridge import NativePlannerSession
+
+        t0 = time.perf_counter()
+        if use_native:
+            sess = NativePlannerSession(robot, scene)
+            with self._lock:
+                self._native_session = sess
+            try:
+                raw = sess.plan_bi_rrt(
+                    start_a,
+                    goal_a,
+                    {
+                        "seed": int(seed),
+                        "max_iterations": int(params.max_iterations),
+                        "goal_tolerance": float(params.goal_tolerance),
+                        "step_size": float(params.step_size),
+                        "collision_resolution": float(params.collision_resolution),
+                        "timeout_s": float(params.timeout_s or 0),
+                        "goal_bias": float(params.extra.get("goal_bias", 0.25)),
+                    },
+                )
+            finally:
+                with self._lock:
+                    self._native_session = None
+            path_arr = [np.asarray(p, dtype=float) for p in (raw.get("path") or [])]
+            result = make_result(
+                algorithm=params.algorithm,
+                params=params,
+                robot=robot,
+                start=start_a,
+                goal=goal_a,
+                seed=int(seed),
+                t0=t0,
+                success=bool(raw.get("success")),
+                message=str(raw.get("message") or ""),
+                path=path_arr,
+                n_nodes=int(raw.get("n_nodes") or 0),
+                n_iterations=int(raw.get("n_iterations") or 0),
+                warnings=[
+                    "planner_backend=native (C++ L0 + Bi-RRT, GIL released)",
+                    f"native_time_ms={float(raw.get('time_ms') or 0):.1f}",
+                    f"plan_seed={int(seed)}",
+                ],
+            )
+            if raw.get("time_ms") is not None:
+                result.metrics.time_ms = float(raw["time_ms"])
+            if result.success and result.path and len(result.path) >= 2:
+                checker_n = CollisionChecker(robot, scene)
+                result = self._apply_path_geometry(result, checker_n, params)
+            return result
+
+        checker = CollisionChecker(robot, scene)
+        start_bad = checker.invalid_reason(start_a)
+        goal_bad = checker.invalid_reason(goal_a)
+        if start_bad or goal_bad:
+            msg_parts = []
+            if start_bad:
+                msg_parts.append(f"起点无效（{start_bad}）")
+            if goal_bad:
+                msg_parts.append(f"终点无效（{goal_bad}）")
+            result = make_result(
+                algorithm=params.algorithm,
+                params=params,
+                robot=robot,
+                start=start_a,
+                goal=goal_a,
+                seed=int(seed),
+                t0=t0,
+                success=False,
+                message="；".join(msg_parts),
+                path=[],
+                n_nodes=0,
+                n_iterations=0,
+            )
+        elif allow_direct and checker.is_segment_valid(
+            start_a, goal_a, float(params.collision_resolution)
+        ):
+            result = make_result(
+                algorithm=params.algorithm,
+                params=params,
+                robot=robot,
+                start=start_a,
+                goal=goal_a,
+                seed=int(seed),
+                t0=t0,
+                success=True,
+                message="直连可行（跳过随机树）",
+                path=[start_a, goal_a],
+                n_nodes=2,
+                n_iterations=0,
+                warnings=["start→goal 直线段无碰撞，已直接采用", f"plan_seed={int(seed)}"],
+            )
+        else:
+            # Override seed for this attempt without mutating caller's params object long-term.
+            attempt_params = params.merged({"seed": int(seed)})
+            result = planner.plan(  # type: ignore[attr-defined]
+                start_a,
+                goal_a,
+                robot,
+                checker,
+                attempt_params,
+                cancel=self.cancel_flag.is_set,
+            )
+            result.warnings = list(result.warnings or []) + [f"plan_seed={int(seed)}"]
+            if result.success and result.path and len(result.path) >= 2:
+                result = self._apply_path_geometry(result, checker, attempt_params)
+        result.warnings = list(result.warnings or []) + ["planner_backend=python"]
+        if backend_note:
+            result.warnings.append(backend_note)
+        return result
+
+    def _publish_plan_failure(
+        self,
+        *,
+        robot: DHRobot,
+        start_a: np.ndarray,
+        goal_a: np.ndarray,
+        params: PlanParams,
+        seed: int,
+        message: str,
+        warnings: Optional[list[str]] = None,
+    ) -> PlanResult:
+        result = make_result(
+            algorithm=params.algorithm,
+            params=params,
+            robot=robot,
+            start=start_a,
+            goal=goal_a,
+            seed=int(seed),
+            t0=time.perf_counter(),
+            success=False,
+            message=message,
+            path=[],
+            n_nodes=0,
+            n_iterations=0,
+            warnings=list(warnings or []),
+        )
+        with self._lock:
+            self.last_result = result
+            self.last_trajectory = None
+            self.last_trajectory_verify = None
+            self.last_executability = None
+        return result
+
     def run_plan(
         self,
         start: list[float],
@@ -321,19 +506,21 @@ class PlanningService:
                     400,
                 )
 
-            from arm_planner.native_bridge import NativePlannerSession, resolve_backend
+            from arm_planner.native_bridge import resolve_backend
 
             req_backend = None
             if isinstance(params.extra, dict):
-                req_backend = params.extra.get("backend") or params.extra.get("planner_backend")
+                req_backend = params.extra.get("backend") or params.extra.get(
+                    "planner_backend"
+                )
             backend = resolve_backend(req_backend or self.planner_backend)
             use_native = (
                 backend == "native"
                 and str(params.algorithm) == "bi_rrt"
-                and str(getattr(scene, "collision_mode", "sphere_approx")) == "sphere_approx"
+                and str(getattr(scene, "collision_mode", "sphere_approx"))
+                == "sphere_approx"
             )
             if backend == "native" and not use_native:
-                # Fall back but keep a warning on the eventual result path.
                 backend_note = (
                     f"requested native but using python "
                     f"(algo={params.algorithm}, collision_mode={scene.collision_mode})"
@@ -341,194 +528,146 @@ class PlanningService:
             else:
                 backend_note = None
 
-            if use_native:
-                seed = int(params.seed if params.seed is not None else 0)
-                t0 = time.perf_counter()
-                sess = NativePlannerSession(robot, scene)
-                with self._lock:
-                    self._native_session = sess
-                try:
-                    raw = sess.plan_bi_rrt(
-                        start_a,
-                        goal_a,
-                        {
-                            "seed": seed,
-                            "max_iterations": int(params.max_iterations),
-                            "goal_tolerance": float(params.goal_tolerance),
-                            "step_size": float(params.step_size),
-                            "collision_resolution": float(params.collision_resolution),
-                            "timeout_s": float(params.timeout_s or 0),
-                            "goal_bias": float(params.extra.get("goal_bias", 0.25)),
-                        },
+            base_seed = int(params.seed if params.seed is not None else 0)
+            extra = params.extra if isinstance(params.extra, dict) else {}
+            max_attempts = int(extra.get("collision_replan_attempts", 5) or 5)
+            max_attempts = max(1, min(20, max_attempts))
+            seed_stride = int(extra.get("collision_replan_seed_stride", 10007) or 10007)
+
+            attempt_notes: list[str] = []
+            hard_fail: Optional[PlanResult] = None
+
+            for attempt in range(max_attempts):
+                if self.cancel_flag.is_set():
+                    return self._publish_plan_failure(
+                        robot=robot,
+                        start_a=start_a,
+                        goal_a=goal_a,
+                        params=params,
+                        seed=base_seed + attempt * seed_stride,
+                        message="规划已取消",
+                        warnings=attempt_notes + ["cancelled"],
                     )
-                finally:
-                    with self._lock:
-                        self._native_session = None
-                path_arr = [np.asarray(p, dtype=float) for p in (raw.get("path") or [])]
-                result = make_result(
-                    algorithm=params.algorithm,
-                    params=params,
+                seed = int(base_seed + attempt * seed_stride)
+                # Direct start→goal is deterministic: only try on first attempt.
+                allow_direct = attempt == 0
+                result = self._plan_path_once(
                     robot=robot,
-                    start=start_a,
-                    goal=goal_a,
+                    scene=scene,
+                    start_a=start_a,
+                    goal_a=goal_a,
+                    params=params,
                     seed=seed,
-                    t0=t0,
-                    success=bool(raw.get("success")),
-                    message=str(raw.get("message") or ""),
-                    path=path_arr,
-                    n_nodes=int(raw.get("n_nodes") or 0),
-                    n_iterations=int(raw.get("n_iterations") or 0),
-                    warnings=[
-                        "planner_backend=native (C++ L0 + Bi-RRT, GIL released)",
-                        f"native_time_ms={float(raw.get('time_ms') or 0):.1f}",
-                    ],
+                    allow_direct=allow_direct,
+                    use_native=use_native,
+                    backend_note=backend_note,
+                    planner=planner,
                 )
-                # Prefer C++ measured time when available (excludes Python wrap).
-                if raw.get("time_ms") is not None:
-                    result.metrics.time_ms = float(raw["time_ms"])
-                # Continue to trajectory generation below via shared epilogue — jump by
-                # reusing the same post-plan block: assign and fall through carefully.
+                # Invalid start/goal cannot be fixed by reseeding.
+                if (not result.success) and result.path == [] and result.metrics.message and (
+                    "起点无效" in (result.metrics.message or "")
+                    or "终点无效" in (result.metrics.message or "")
+                ):
+                    hard_fail = result
+                    break
+                if not result.success or not result.path or len(result.path) < 2:
+                    attempt_notes.append(
+                        f"attempt {attempt + 1}/{max_attempts} seed={seed}: 未找到路径"
+                    )
+                    continue
+
+                try:
+                    traj = self.generate_trajectory(
+                        result=result,
+                        auto_verify=True,
+                        store=False,
+                        require_collision_ok=True,
+                    )
+                except ServiceError as exc:
+                    if exc.code == "trajectory_collision":
+                        n_hit = int((exc.detail or {}).get("collision_count") or 0)
+                        attempt_notes.append(
+                            f"attempt {attempt + 1}/{max_attempts} seed={seed}: "
+                            f"轨迹碰撞 {n_hit} 处 → 丢弃并重规划"
+                        )
+                        continue
+                    attempt_notes.append(
+                        f"attempt {attempt + 1}/{max_attempts} seed={seed}: "
+                        f"轨迹生成失败 {exc.message}"
+                    )
+                    continue
+                except Exception as exc:  # noqa: BLE001
+                    attempt_notes.append(
+                        f"attempt {attempt + 1}/{max_attempts} seed={seed}: "
+                        f"轨迹生成异常 {exc}"
+                    )
+                    continue
+
+                # Accept only collision-free timed trajectory.
+                result.warnings = list(result.warnings or []) + [
+                    f"轨迹已生成 duration={traj.duration:.3f}s samples={traj.n_samples}",
+                    "轨迹碰撞复核通过"
+                    f"（timed 点 {(traj.collision_verify or {}).get('points_checked')} "
+                    f"+ 段 {(traj.collision_verify or {}).get('segments_checked')}）",
+                ]
+                if attempt > 0:
+                    result.warnings.append(
+                        f"前 {attempt} 次因碰撞丢弃后，第 {attempt + 1} 次重规划成功"
+                    )
+                if attempt_notes:
+                    result.warnings.extend(attempt_notes)
                 with self._lock:
                     self.last_result = result
+                    self.last_trajectory = traj
+                    self.last_trajectory_verify = dict(traj.collision_verify or {})
+                    self.last_executability = None
+                try:
+                    exec_rep = self.check_trajectory_executability(
+                        include_tt=False,
+                        store=True,
+                        triggered_by="auto",
+                    )
+                    if exec_rep.get("ok"):
+                        result.warnings.append(
+                            "可执行性 L1 通过：peak|qd|="
+                            f"{(exec_rep.get('peaks') or {}).get('qd_max_rad_s')} rad/s"
+                        )
+                    else:
+                        codes = sorted(
+                            {
+                                str(f.get("code"))
+                                for f in (exec_rep.get("faults") or [])
+                                if f.get("code")
+                            }
+                        )
+                        result.warnings.append(
+                            f"可执行性 L1 未通过：{','.join(codes) or 'faults'}"
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    result.warnings.append(f"可执行性 L1 检查失败: {exc}")
+                return result
+
+            if hard_fail is not None:
+                with self._lock:
+                    self.last_result = hard_fail
                     self.last_trajectory = None
                     self.last_trajectory_verify = None
                     self.last_executability = None
-                if result.success and result.path and len(result.path) >= 2:
-                    try:
-                        traj = self.generate_trajectory(result=result, auto_verify=True)
-                        with self._lock:
-                            self.last_trajectory = traj
-                        result.warnings = list(result.warnings or []) + [
-                            f"轨迹已生成 duration={traj.duration:.3f}s samples={traj.n_samples}"
-                        ]
-                        v = traj.collision_verify or {}
-                        if v.get("ok") is True:
-                            result.warnings.append(
-                                "轨迹碰撞复核通过"
-                                f"（timed 点 {v.get('points_checked')} + 段 {v.get('segments_checked')}）"
-                            )
-                        elif v.get("ok") is False:
-                            n_hit = int(v.get("collision_count") or 0)
-                            result.warnings.append(
-                                f"轨迹碰撞复核未通过：{n_hit} 处（播放采样/邻接段）"
-                            )
-                    except Exception as exc:  # noqa: BLE001
-                        result.warnings = list(result.warnings or []) + [
-                            f"轨迹生成失败: {exc}"
-                        ]
-                return result
+                return hard_fail
 
-            checker = CollisionChecker(robot, scene)
-            seed = int(params.seed if params.seed is not None else 0)
-            t0 = time.perf_counter()
-            # Fast path: obviously free start→goal should not go through RRT.
-            start_bad = checker.invalid_reason(start_a)
-            goal_bad = checker.invalid_reason(goal_a)
-            if start_bad or goal_bad:
-                msg_parts = []
-                if start_bad:
-                    msg_parts.append(f"起点无效（{start_bad}）")
-                if goal_bad:
-                    msg_parts.append(f"终点无效（{goal_bad}）")
-                result = make_result(
-                    algorithm=params.algorithm,
-                    params=params,
-                    robot=robot,
-                    start=start_a,
-                    goal=goal_a,
-                    seed=seed,
-                    t0=t0,
-                    success=False,
-                    message="；".join(msg_parts),
-                    path=[],
-                    n_nodes=0,
-                    n_iterations=0,
-                )
-            elif checker.is_segment_valid(
-                start_a, goal_a, float(params.collision_resolution)
-            ):
-                result = make_result(
-                    algorithm=params.algorithm,
-                    params=params,
-                    robot=robot,
-                    start=start_a,
-                    goal=goal_a,
-                    seed=seed,
-                    t0=t0,
-                    success=True,
-                    message="直连可行（跳过随机树）",
-                    path=[start_a, goal_a],
-                    n_nodes=2,
-                    n_iterations=0,
-                    warnings=["start→goal 直线段无碰撞，已直接采用"],
-                )
-            else:
-                result = planner.plan(  # type: ignore[attr-defined]
-                    start_a,
-                    goal_a,
-                    robot,
-                    checker,
-                    params,
-                    cancel=self.cancel_flag.is_set,
-                )
-                # Shorten detours when a path is found.
-                if result.success and result.path and len(result.path) > 2:
-                    raw = [np.asarray(wp.q, dtype=float) for wp in result.path]
-                    short = plan_common.shortcut_path(
-                        checker,
-                        raw,
-                        float(params.collision_resolution),
-                        rounds=int(params.extra.get("shortcut_rounds", 48)),
-                    )
-                    if len(short) < len(raw):
-                        result.path = [JointState(p.tolist()) for p in short]
-                        result.metrics = PathMetrics(
-                            path_length=plan_common.path_length(short),
-                            n_waypoints=len(short),
-                            n_nodes=result.metrics.n_nodes,
-                            n_iterations=result.metrics.n_iterations,
-                            time_ms=result.metrics.time_ms,
-                            success=True,
-                            message=(result.metrics.message or "ok") + " · 已短路优化",
-                        )
-                        result.warnings = list(result.warnings or []) + [
-                            f"路径短路 {len(raw)} → {len(short)} 路点"
-                        ]
-            result.warnings = list(result.warnings or []) + [
-                "planner_backend=python",
-            ]
-            if backend_note:
-                result.warnings.append(backend_note)
-            with self._lock:
-                self.last_result = result
-                self.last_trajectory = None
-                self.last_trajectory_verify = None
-                self.last_executability = None
-            # Step 3: path → timed trajectory + auto collision verify.
-            if result.success and result.path and len(result.path) >= 2:
-                try:
-                    traj = self.generate_trajectory(result=result, auto_verify=True)
-                    with self._lock:
-                        self.last_trajectory = traj
-                    result.warnings = list(result.warnings or []) + [
-                        f"轨迹已生成 duration={traj.duration:.3f}s samples={traj.n_samples}"
-                    ]
-                    v = traj.collision_verify or {}
-                    if v.get("ok") is True:
-                        result.warnings.append(
-                            "轨迹碰撞复核通过"
-                            f"（timed 点 {v.get('points_checked')} + 段 {v.get('segments_checked')}）"
-                        )
-                    elif v.get("ok") is False:
-                        n_hit = int(v.get("collision_count") or 0)
-                        result.warnings.append(
-                            f"轨迹碰撞复核未通过：{n_hit} 处（播放采样/邻接段）"
-                        )
-                except Exception as exc:  # noqa: BLE001 — keep plan success even if traj fails
-                    result.warnings = list(result.warnings or []) + [
-                        f"轨迹生成失败: {exc}"
-                    ]
-            return result
+            msg = (
+                f"规划失败：{max_attempts} 次尝试后仍无无碰撞可行轨迹"
+                f"（seed={base_seed}… stride={seed_stride}）"
+            )
+            return self._publish_plan_failure(
+                robot=robot,
+                start_a=start_a,
+                goal_a=goal_a,
+                params=params,
+                seed=base_seed,
+                message=msg,
+                warnings=attempt_notes,
+            )
         finally:
             with self._lock:
                 self.planning = False
@@ -615,12 +754,30 @@ class PlanningService:
             self.last_executability = None
         if chosen.success and chosen.path and len(chosen.path) >= 2:
             try:
-                self.generate_trajectory(result=chosen, auto_verify=True)
-                traj = self.last_trajectory
-                if traj and traj.collision_verify and traj.collision_verify.get("ok") is False:
-                    n_hit = int(traj.collision_verify.get("collision_count") or 0)
+                self.generate_trajectory(
+                    result=chosen,
+                    auto_verify=True,
+                    store=True,
+                    require_collision_ok=True,
+                )
+            except ServiceError as exc:
+                if exc.code == "trajectory_collision":
+                    n_hit = int((exc.detail or {}).get("collision_count") or 0)
+                    chosen.success = False
+                    chosen.path = []
+                    chosen.metrics.success = False
+                    chosen.metrics.n_waypoints = 0
+                    chosen.metrics.path_length = 0.0
+                    chosen.metrics.message = (
+                        f"对比选中结果轨迹碰撞（{n_hit} 处），已丢弃路径"
+                    )
+                    chosen.warnings = list(chosen.warnings or []) + [exc.message]
+                    with self._lock:
+                        self.last_result = chosen
+                        self.last_trajectory = None
+                else:
                     chosen.warnings = list(chosen.warnings or []) + [
-                        f"轨迹碰撞复核未通过：{n_hit} 处（播放采样/邻接段）"
+                        f"轨迹生成失败: {exc.message}"
                     ]
             except Exception as exc:  # noqa: BLE001
                 chosen.warnings = list(chosen.warnings or []) + [f"轨迹生成失败: {exc}"]
@@ -822,6 +979,184 @@ class PlanningService:
             self.traj_defaults = self.traj_defaults.merged(data)
             return self.traj_defaults.to_dict()
 
+    def _apply_path_geometry(
+        self,
+        result: PlanResult,
+        checker: CollisionChecker,
+        params: PlanParams,
+    ) -> PlanResult:
+        """R5: rewrite result.path (geometry only) before timed trajectory."""
+        from arm_planner.trajectory.path_geometry import (
+            PathOptimizeConfig,
+            optimize_path_geometry,
+        )
+
+        if not result.success or not result.path or len(result.path) < 2:
+            return result
+        raw = [np.asarray(wp.q, dtype=float) for wp in result.path]
+        cfg = PathOptimizeConfig.from_extra(
+            params.extra,
+            seed=int(params.seed if params.seed is not None else 0),
+        )
+        # Legacy: if path_optimize disabled but shortcut_rounds set, still allow bare shortcut.
+        if not cfg.enabled:
+            rounds = int((params.extra or {}).get("shortcut_rounds", 0) or 0)
+            if rounds > 0 and len(raw) > 2:
+                short = plan_common.shortcut_path(
+                    checker,
+                    raw,
+                    float(params.collision_resolution),
+                    rounds=rounds,
+                )
+                if len(short) < len(raw):
+                    result.path = [JointState(p.tolist()) for p in short]
+                    result.metrics = PathMetrics(
+                        path_length=plan_common.path_length(short),
+                        n_waypoints=len(short),
+                        n_nodes=result.metrics.n_nodes,
+                        n_iterations=result.metrics.n_iterations,
+                        time_ms=result.metrics.time_ms,
+                        success=True,
+                        message=(result.metrics.message or "ok") + " · 已短路优化",
+                    )
+                    result.warnings = list(result.warnings or []) + [
+                        f"路径短路 {len(raw)} → {len(short)} 路点"
+                    ]
+                with self._lock:
+                    self.last_path_optimize = {
+                        "ok": True,
+                        "enabled": False,
+                        "message": "path_optimize off · legacy shortcut only"
+                        if rounds > 0
+                        else "path_optimize off",
+                    }
+            else:
+                with self._lock:
+                    self.last_path_optimize = {
+                        "ok": True,
+                        "enabled": False,
+                        "message": "path_optimize off",
+                    }
+            return result
+
+        opt_path, report = optimize_path_geometry(
+            checker,
+            raw,
+            float(params.collision_resolution),
+            cfg,
+        )
+        with self._lock:
+            self.last_path_optimize = report.to_dict()
+        if report.ok:
+            result.path = [JointState(p.tolist()) for p in opt_path]
+            result.metrics = PathMetrics(
+                path_length=report.after_length,
+                n_waypoints=len(opt_path),
+                n_nodes=result.metrics.n_nodes,
+                n_iterations=result.metrics.n_iterations,
+                time_ms=result.metrics.time_ms,
+                success=True,
+                message=(result.metrics.message or "ok") + " · R5 路径几何优化",
+            )
+        result.warnings = list(result.warnings or []) + [report.message]
+        return result
+
+    def optimize_last_path(
+        self,
+        *,
+        path: Optional[list[list[float]]] = None,
+        extra: Optional[dict[str, Any]] = None,
+        collision_resolution: Optional[float] = None,
+        regenerate_trajectory: bool = True,
+    ) -> dict[str, Any]:
+        """White-box R5: optimize given/last path; optionally re-time."""
+        from arm_planner.trajectory.path_geometry import (
+            PathOptimizeConfig,
+            optimize_path_geometry,
+        )
+
+        with self._lock:
+            robot = self.robot
+            scene = self.scene
+            plan = self.last_result
+            defaults = self.defaults
+        if robot is None:
+            raise ServiceError("not_ready", "尚未加载构型", 400)
+        if path is not None:
+            raw = [np.asarray(p, dtype=float) for p in path]
+        elif plan is not None and plan.path:
+            raw = [np.asarray(wp.q, dtype=float) for wp in plan.path]
+        else:
+            raise ServiceError("not_found", "无路径可优化：请先规划或传入 path", 404)
+        if len(raw) < 2:
+            raise ServiceError("validation_error", "路径路点不足 2 个", 400)
+
+        merged_extra = dict(defaults.extra or {})
+        if extra:
+            merged_extra.update(extra)
+        # Force enable for explicit API call unless caller sets false.
+        if "path_optimize" not in merged_extra:
+            merged_extra["path_optimize"] = True
+        seed = int(plan.seed_used if plan is not None else (defaults.seed or 0))
+        cfg = PathOptimizeConfig.from_extra(merged_extra, seed=seed)
+        res = float(
+            collision_resolution
+            if collision_resolution is not None
+            else float(defaults.collision_resolution)
+        )
+        checker = CollisionChecker(robot, scene)
+        opt_path, report = optimize_path_geometry(checker, raw, res, cfg)
+        out = report.to_dict()
+        out["path"] = [p.tolist() for p in opt_path]
+        with self._lock:
+            self.last_path_optimize = report.to_dict()
+            if plan is not None and report.ok:
+                plan.path = [JointState(p.tolist()) for p in opt_path]
+                plan.metrics = PathMetrics(
+                    path_length=report.after_length,
+                    n_waypoints=len(opt_path),
+                    n_nodes=plan.metrics.n_nodes,
+                    n_iterations=plan.metrics.n_iterations,
+                    time_ms=plan.metrics.time_ms,
+                    success=plan.success,
+                    message=(plan.metrics.message or "ok") + " · R5 路径几何优化",
+                )
+                plan.warnings = list(plan.warnings or []) + [report.message]
+                self.last_result = plan
+        if regenerate_trajectory and report.ok:
+            try:
+                traj = self.generate_trajectory(
+                    auto_verify=True,
+                    store=True,
+                    require_collision_ok=True,
+                )
+                out["trajectory"] = {
+                    "duration": traj.duration,
+                    "n_samples": traj.n_samples,
+                    "method": traj.method,
+                }
+            except ServiceError as exc:
+                out["trajectory_error"] = exc.message
+                if exc.code == "trajectory_collision" and plan is not None:
+                    plan.success = False
+                    plan.path = []
+                    plan.metrics.success = False
+                    plan.metrics.n_waypoints = 0
+                    plan.metrics.path_length = 0.0
+                    plan.metrics.message = "R5 后轨迹碰撞，已丢弃路径"
+                    with self._lock:
+                        self.last_result = plan
+                        self.last_trajectory = None
+            except Exception as exc:  # noqa: BLE001
+                out["trajectory_error"] = str(exc)
+        return out
+
+    def get_last_path_optimize(self) -> dict[str, Any]:
+        with self._lock:
+            if self.last_path_optimize is None:
+                raise ServiceError("not_found", "尚无路径几何优化报告", 404)
+            return dict(self.last_path_optimize)
+
     def generate_trajectory(
         self,
         *,
@@ -830,10 +1165,15 @@ class PlanningService:
         path: Optional[list[list[float]]] = None,
         auto_verify: bool = True,
         verify_stride: int = 1,
+        store: bool = True,
+        require_collision_ok: bool = False,
     ) -> TimedTrajectory:
         """
         Path → timed trajectory on the same joint polyline, then optionally
         collision-verify the timed samples (what the canvas plays).
+
+        When ``require_collision_ok`` and verify fails: do not keep a colliding
+        trajectory as the published last_trajectory (cleared if ``store``).
         """
         with self._lock:
             plan = result or self.last_result
@@ -863,60 +1203,95 @@ class PlanningService:
         except ValueError as exc:
             raise ServiceError("validation_error", str(exc), 400) from exc
 
+        # Temporarily publish so verify/L1 can read samples from last_trajectory.
         with self._lock:
+            prev_traj = self.last_trajectory
+            prev_verify = self.last_trajectory_verify
+            prev_exec = self.last_executability
             self.last_trajectory = traj
             self.last_trajectory_verify = None
             self.last_executability = None
 
-        if auto_verify:
-            # Default: verify what playback uses (timed samples + edges between them).
-            verify = self.verify_trajectory_collision(
-                source="timed",
-                check_segments=True,
-                stride=max(1, int(verify_stride)),
-                max_samples=0,
-                store=True,
-                attach_to_traj=True,
-                triggered_by="auto",
-            )
-            n_hit = int(verify.get("collision_count") or 0)
-            if verify.get("ok"):
-                note = (
-                    f"轨迹碰撞复核通过：timed 采样 {verify.get('points_checked')} 点"
-                    f" + 邻接段 {verify.get('segments_checked')} 条"
+        def _restore_prev() -> None:
+            with self._lock:
+                self.last_trajectory = prev_traj
+                self.last_trajectory_verify = prev_verify
+                self.last_executability = prev_exec
+
+        try:
+            if auto_verify:
+                verify = self.verify_trajectory_collision(
+                    source="timed",
+                    check_segments=True,
+                    stride=max(1, int(verify_stride)),
+                    max_samples=0,
+                    store=True,
+                    attach_to_traj=True,
+                    triggered_by="auto",
                 )
-            else:
-                note = (
-                    f"轨迹碰撞复核未通过：{n_hit} 处"
-                    f"（检的是播放采样/邻接段，不是规划稀疏路点本身）"
-                )
-            # Keep a single collision note; drop older auto notes if regenerating.
-            traj.warnings = [
-                w
-                for w in (traj.warnings or [])
-                if not str(w).startswith("轨迹碰撞复核")
-            ] + [note]
-            # R3 L1 auto: vel/acc/jerk + soft limits (no TT dialect yet).
-            exec_rep = self.check_trajectory_executability(
-                include_tt=False,
-                store=True,
-                triggered_by="auto",
-            )
-            if exec_rep.get("ok"):
-                enote = (
-                    f"可执行性 L1 通过：peak|qd|="
-                    f"{(exec_rep.get('peaks') or {}).get('qd_max_rad_s')} rad/s"
-                )
-            else:
-                codes = sorted(
-                    {str(f.get('code')) for f in (exec_rep.get('faults') or []) if f.get('code')}
-                )
-                enote = f"可执行性 L1 未通过：{','.join(codes) or 'faults'}"
-            traj.warnings = [
-                w
-                for w in (traj.warnings or [])
-                if not str(w).startswith("可执行性 L1")
-            ] + [enote]
+                traj.collision_verify = dict(verify)
+                n_hit = int(verify.get("collision_count") or 0)
+                if verify.get("ok"):
+                    note = (
+                        f"轨迹碰撞复核通过：timed 采样 {verify.get('points_checked')} 点"
+                        f" + 邻接段 {verify.get('segments_checked')} 条"
+                    )
+                else:
+                    note = (
+                        f"轨迹碰撞复核未通过：{n_hit} 处"
+                        f"（检的是播放采样/邻接段，不是规划稀疏路点本身）"
+                    )
+                traj.warnings = [
+                    w
+                    for w in (traj.warnings or [])
+                    if not str(w).startswith("轨迹碰撞复核")
+                ] + [note]
+                if require_collision_ok and not verify.get("ok"):
+                    with self._lock:
+                        # Never leave a colliding trajectory as the published one.
+                        self.last_trajectory = None if store else prev_traj
+                        self.last_trajectory_verify = dict(verify)
+                        self.last_executability = None if store else prev_exec
+                    raise ServiceError(
+                        "trajectory_collision",
+                        note,
+                        409,
+                        detail=dict(verify),
+                    )
+                # L1 only when publishing; store=False retries skip to avoid clobbering.
+                if store:
+                    exec_rep = self.check_trajectory_executability(
+                        include_tt=False,
+                        store=True,
+                        triggered_by="auto",
+                    )
+                    if exec_rep.get("ok"):
+                        enote = (
+                            f"可执行性 L1 通过：peak|qd|="
+                            f"{(exec_rep.get('peaks') or {}).get('qd_max_rad_s')} rad/s"
+                        )
+                    else:
+                        codes = sorted(
+                            {
+                                str(f.get("code"))
+                                for f in (exec_rep.get("faults") or [])
+                                if f.get("code")
+                            }
+                        )
+                        enote = f"可执行性 L1 未通过：{','.join(codes) or 'faults'}"
+                    traj.warnings = [
+                        w
+                        for w in (traj.warnings or [])
+                        if not str(w).startswith("可执行性 L1")
+                    ] + [enote]
+            if not store:
+                _restore_prev()
+        except ServiceError:
+            raise
+        except Exception:
+            if not store:
+                _restore_prev()
+            raise
         return traj
 
     def get_last_trajectory(self, include_samples: bool = True) -> dict[str, Any]:
@@ -1299,8 +1674,13 @@ class PlanningService:
         )
         if require_collision_ok:
             cv = (preview.get("source") or {}).get("collision_verify_ok")
-            # Only soft-warn for mock; hard block reserved for live.
-            _ = cv
+            if cv is False:
+                raise ServiceError(
+                    "trajectory_collision",
+                    "最近轨迹碰撞复核未通过，已禁止播放（请重新规划）",
+                    409,
+                    detail={"collision_verify_ok": False},
+                )
 
         commands = list(preview.get("commands") or [])
         limits = None
@@ -1890,13 +2270,20 @@ class PlanningService:
         if plan is None or not plan.path:
             raise ServiceError("not_found", "尚无规划路径", 404)
 
-        path_frames = [self._fk_frame(robot, wp.q) for wp in plan.path]
+        # Never paint colliding / failed plans.
+        path_frames: list[dict[str, Any]] = []
+        if plan.success and plan.path:
+            path_frames = [self._fk_frame(robot, wp.q) for wp in plan.path]
         traj_frames: list[dict[str, Any]] = []
         traj_meta: dict[str, Any] = {}
-        if traj is not None and traj.samples:
+        cv = traj.collision_verify if traj is not None else None
+        traj_ok = traj is not None and traj.samples and (
+            cv is None or cv.get("ok") is not False
+        )
+        if traj_ok and plan.success:
             traj_frames = [
                 self._fk_frame(robot, s.q, t=s.t, qd=s.qd, qdd=s.qdd)
-                for s in traj.samples
+                for s in traj.samples  # type: ignore[union-attr]
             ]
             traj_meta = {
                 "duration": float(traj.duration),

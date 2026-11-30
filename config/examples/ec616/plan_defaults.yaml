@@ -11,3 +11,5 @@ strict_params: false
 default_algorithm: bi_rrt
 extra:
   goal_bias: 0.25
+  path_optimize: true
+  collision_replan_attempts: 5

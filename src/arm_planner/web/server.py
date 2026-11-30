@@ -40,6 +40,7 @@ from arm_planner.web.api_models import (
     ExportJsonBody,
     LoginBody,
     PathBody,
+    PathOptimizeBody,
     PlanParamsBody,
     PlanRunBody,
     PoseBody,
@@ -247,6 +248,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "trajectory": [
                     "GET|PUT /api/plan/trajectory/defaults",
                     "POST /api/plan/trajectory",
+                    "POST /api/plan/path-optimize",
+                    "GET /api/plan/last/path-optimize",
                     "GET /api/plan/last/trajectory",
                     "GET|POST /api/plan/last/trajectory/verify",
                     "GET|POST /api/plan/last/trajectory/executability",
@@ -358,9 +361,9 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         tags=["plan"],
         summary="运行路径规划",
         description=(
-            "成功时自动生成 TimedTrajectory 并对轨迹采样做碰撞复核"
-            "（见 GET /api/plan/last/trajectory 的 collision_verify）。"
-            "找不到路时仍返回 200 且 success=false。"
+            "成功时自动生成 TimedTrajectory 并强制碰撞复核通过才发布路径/轨迹；"
+            "复核失败则换种子重规划（默认最多 5 次，见 extra.collision_replan_attempts）。"
+            "全部失败时 success=false 且 path 为空（不展示碰撞路径）。"
         ),
     )
     def plan_run(body: PlanRunBody) -> dict[str, Any]:
@@ -434,8 +437,38 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             params_override=params,
             path=body.path,
             auto_verify=True,
+            store=True,
+            require_collision_ok=True,
         )
         return traj.to_dict(include_samples=body.include_samples)
+
+    @app.post(
+        "/api/plan/path-optimize",
+        tags=["plan"],
+        summary="R5 路径几何优化（定时之前）",
+        description=(
+            "对给定或最近规划路径做短路增强 / 碰撞约束光滑 / 简单势场拉远。"
+            "不替代 densify+梯形定时；默认优化后重新赋时。碰撞为硬约束。"
+        ),
+    )
+    def plan_path_optimize(body: PathOptimizeBody) -> dict[str, Any]:
+        extra = dict(body.extra or {})
+        if body.path_optimize is not None:
+            extra["path_optimize"] = body.path_optimize
+        return get_service().optimize_last_path(
+            path=body.path,
+            extra=extra,
+            collision_resolution=body.collision_resolution,
+            regenerate_trajectory=body.regenerate_trajectory,
+        )
+
+    @app.get(
+        "/api/plan/last/path-optimize",
+        tags=["plan"],
+        summary="读取最近一次 R5 路径几何优化报告",
+    )
+    def plan_path_optimize_get() -> dict[str, Any]:
+        return get_service().get_last_path_optimize()
 
     @app.get(
         "/api/plan/last/trajectory",
@@ -1051,6 +1084,18 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post("/api/scene/load", tags=["scene"], summary="从 YAML 加载场景")
     def scene_load(body: PathBody) -> dict[str, Any]:
         return get_service().load_scene(body.path)
+
+    @app.post(
+        "/api/scene/reload-builtin",
+        tags=["scene"],
+        summary="恢复当前构型的内置场景",
+        description=(
+            "忽略用户覆盖，从构型包重新加载 scene_*.yaml；"
+            "默认写回覆盖文件，便于 EC616 复杂工位 / R5 演示。"
+        ),
+    )
+    def scene_reload_builtin(persist: bool = True) -> dict[str, Any]:
+        return get_service().reload_builtin_scene(persist=persist)
 
     # ---- runtime ----
     def _profiles() -> list[dict[str, Any]]:

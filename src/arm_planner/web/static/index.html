@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261129r2" />
+  <link rel="stylesheet" href="/css/app.css?v=20261130r5ui" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -294,6 +294,42 @@
             </label>
           </div>
           <p class="muted" style="margin:6px 0 0">规划成功后自动生成时间轨迹，并对<strong>播放用 timed 采样及其邻接段</strong>做碰撞复核（折线几何不变，但采样点集合与规划边检不同）。「复核碰撞」可手动再查。</p>
+        </details>
+
+        <details class="adv" id="r5Params" open>
+          <summary>R5 路径几何优化（定时之前）</summary>
+          <p class="muted r5-hint">
+            改折线形状（短路 / 光滑 / 势场），不是再赋时。建议加载 EC616 后点「载入 R5 演示起终点」，再开关对比。
+          </p>
+          <div class="r5-checks">
+            <label class="check"><input id="r5Enable" type="checkbox" checked /> 启用 path_optimize</label>
+            <label class="check"><input id="r5Shortcut" type="checkbox" checked /> 短路增强</label>
+            <label class="check"><input id="r5Smooth" type="checkbox" checked /> 碰撞约束光滑</label>
+            <label class="check"><input id="r5Clearance" type="checkbox" checked /> 势场拉远</label>
+          </div>
+          <div class="param-grid" style="margin-top:8px">
+            <label>shortcut_rounds
+              <input id="r5ShortcutRounds" type="number" value="64" min="0" step="8" />
+            </label>
+            <label>smooth_passes
+              <input id="r5SmoothPasses" type="number" value="4" min="0" step="1" />
+            </label>
+            <label>clearance_passes
+              <input id="r5ClearancePasses" type="number" value="2" min="0" step="1" />
+            </label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" id="btnR5DemoPose" class="btn compact" title="写入 EC616 绕障演示起终点">
+              载入 R5 演示起终点
+            </button>
+            <button type="button" id="btnR5TeachPose" class="btn ghost compact" title="恢复构型默认示教起终点">
+              恢复示教起终点
+            </button>
+            <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复 EC616 内置复杂工位场景">
+              恢复内置工位场景
+            </button>
+          </div>
+          <div id="r5ReportBox" class="r5-report muted">规划后显示 R5 指标（路点数 / 长度 / 折角）。</div>
         </details>
 
         <details class="adv" id="extraParams">
@@ -767,6 +803,6 @@
 
   <script src="/js/api.js?v=20261129p5"></script>
   <script src="/js/viz3d.js?v=20261129u3"></script>
-  <script src="/js/app.js?v=20261129u3"></script>
+  <script src="/js/app.js?v=20261130r5ui"></script>
 </body>
 </html>
