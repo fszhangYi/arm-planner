@@ -1,22 +1,21 @@
 frame: world
 # mesh: EC616 URDF STL；自碰默认关（标定后再开）
-# R5 演示场景：仅桌面 + 单立柱挡在示教短直连上，绕行折线清晰，便于对比 path_optimize 开/关
+# R5 演示：桌面 + 矮立墙挡在演示起终点之间；默认示教起终点保持无碰
+# 墙高刻意压低，减少绕行时 Link5 擦墙（赋时稠密采样碰撞）
 collision_mode: mesh
 check_self_collision: false
 obstacles:
-  # 工作台面（远离基座，避免 base_link 误碰）
   - id: table
     type: aabb
     pose:
-      xyz: [-0.45, -0.05, 0.05]
+      xyz: [-0.42, 0.0, 0.04]
       rpy: [0.0, 0.0, 0.0]
-    size: [0.40, 0.50, 0.08]
+    size: [0.50, 0.70, 0.08]
     enabled: true
-  # 单立柱：挡住 A↔B 直连，迫使 BiRRT 绕行；R5 再短路/光滑
-  - id: pillar
+  - id: wall
     type: aabb
     pose:
-      xyz: [-0.38, -0.08, 0.38]
+      xyz: [-0.34, -0.05, 0.32]
       rpy: [0.0, 0.0, 0.0]
-    size: [0.12, 0.12, 0.55]
+    size: [0.07, 0.18, 0.30]
     enabled: true

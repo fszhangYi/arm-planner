@@ -64,6 +64,8 @@
   let pointer = null;
 
   function robotToThree(x, y, z) {
+    // Planning/DH frame → Three.js. Do NOT apply viz.mirror_y here:
+    // that flag only corrects the URDF mesh (scale.y=-1) into this frame.
     return new THREE.Vector3(x, z, -y);
   }
 
@@ -622,6 +624,7 @@
     mesh.add(edges);
   }
 
+  /** 4×4: planning/DH pose → Three.js (Mrt only; mirror_y is URDF-side). */
   function robotPoseMatrix(xyz, R) {
     const Mrt = new THREE.Matrix4().set(
       1, 0, 0, 0,
@@ -637,6 +640,27 @@
     );
     const Tm = new THREE.Matrix4().makeTranslation(xyz[0], xyz[1], xyz[2]);
     return new THREE.Matrix4().copy(Mrt).multiply(Tm).multiply(Rm);
+  }
+
+  function applyUrdfMirrorScale() {
+    if (!urdfRobot) return;
+    if (urdfMeta.mirror_y) urdfRobot.scale.set(1, -1, 1);
+    else urdfRobot.scale.set(1, 1, 1);
+    urdfRobot.updateMatrixWorld(true);
+  }
+
+  function findUrdfLink(names) {
+    if (!urdfRobot) return null;
+    const want = (names || []).map(function (n) {
+      return String(n || "").toLowerCase();
+    });
+    let found = null;
+    urdfRobot.traverse(function (obj) {
+      if (found) return;
+      const n = String(obj.name || "").toLowerCase();
+      if (want.indexOf(n) >= 0) found = obj;
+    });
+    return found;
   }
 
   function clearToolMeshes() {
@@ -717,8 +741,29 @@
   }
 
   function placeToolMeshRoot(xyz, R) {
-    if (!toolMeshRoot || !xyz || !R) return;
+    if (!toolMeshRoot) return;
     toolMeshRoot.matrixAutoUpdate = false;
+    // Prefer URDF EOAT link so collision STL seats on the visible wrist.
+    // mirror_y lives on the URDF root only; DH poses stay in planning frame.
+    const eoat = findUrdfLink([
+      "gripper_centor_link",
+      "gripper_center_link",
+      "efg_c65_link",
+      "ft_kwr75_link",
+      "Link6",
+      "link6",
+    ]);
+    if (eoat) {
+      eoat.updateWorldMatrix(true, false);
+      const parent = toolMeshRoot.parent || toolGroup;
+      if (parent) parent.updateWorldMatrix(true, false);
+      const inv = new THREE.Matrix4();
+      if (parent) inv.copy(parent.matrixWorld).invert();
+      toolMeshRoot.matrix.copy(inv.multiply(eoat.matrixWorld));
+      toolMeshRoot.updateMatrixWorld(true);
+      return;
+    }
+    if (!xyz || !R) return;
     toolMeshRoot.matrix.copy(robotPoseMatrix(xyz, R));
     toolMeshRoot.updateMatrixWorld(true);
   }
@@ -1102,6 +1147,7 @@
       return;
     }
     if (pendingUrdf === url && urdfRobot) {
+      applyUrdfMirrorScale();
       notifyUrdfReady();
       return;
     }
@@ -1119,9 +1165,8 @@
         if (token !== loadToken) return;
         clearUrdf();
         robot.rotation.x = -Math.PI / 2;
-        // Optional Y-mirror from robot.yaml viz.mirror_y (temporary models).
-        if (urdfMeta.mirror_y) robot.scale.set(1, -1, 1);
-        else robot.scale.set(1, 1, 1);
+        urdfRobot = robot;
+        applyUrdfMirrorScale();
         robot.traverse(function (obj) {
           if (obj.isMesh) {
             obj.castShadow = false;
@@ -1134,7 +1179,6 @@
             }
           }
         });
-        urdfRobot = robot;
         scene.add(urdfRobot);
         stickGroup.visible = false;
         setVizLoading(false);
@@ -1142,7 +1186,8 @@
         setHint("已加载网格 " + pathOnly + " · 拖拽旋转 / 滚轮缩放");
         notifyUrdfReady();
         if (frames.length) {
-          paintUrdfJoints(frames[0].q);
+          // Re-apply full frame so tool mesh can snap to URDF EOAT link.
+          applyFrame(frames[frameIndex] || frames[0]);
           if (!userLockedView && !cameraFitted) fitCamera(frames[0].links);
         }
       },
@@ -1507,6 +1552,7 @@
         joint_signs: data.joint_signs || [1, 1, 1, 1, 1, 1],
         mirror_y: !!data.mirror_y,
       };
+      applyUrdfMirrorScale();
     }
 
     if (frames.length) {

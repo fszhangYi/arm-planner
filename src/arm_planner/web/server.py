@@ -1038,10 +1038,24 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     # ---- model ----
     @app.get("/api/model", tags=["model"], summary="当前机械臂摘要")
     def get_model() -> dict[str, Any]:
-        robot = get_service().robot
+        svc = get_service()
+        robot = svc.robot
         if robot is None:
             raise ServiceError("not_found", "未加载机械臂模型", 404)
-        return robot.summary().to_dict()
+        out = robot.summary().to_dict()
+        demo = svc.get_r5_demo_poses()
+        if demo.get("ok"):
+            out["r5_demo_start_q"] = demo["start_q"]
+            out["r5_demo_goal_q"] = demo["goal_q"]
+        return out
+
+    @app.get(
+        "/api/model/r5-demo",
+        tags=["model"],
+        summary="R5 演示起终点（来自 robot.yaml / 构型 meta）",
+    )
+    def get_r5_demo() -> dict[str, Any]:
+        return get_service().get_r5_demo_poses()
 
     @app.post("/api/model/load", tags=["model"], summary="从 YAML 加载机械臂")
     def model_load(body: PathBody) -> dict[str, Any]:
@@ -1172,10 +1186,17 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             profile_id=profile_id,
         )
         override = profile_config_dir(profile_id) / "scene.yaml"
+        # Ensure GUI always sees demo poses even if catalog was stale.
+        demo = svc.get_r5_demo_poses()
+        profile_out = dict(meta)
+        if demo.get("ok"):
+            profile_out["r5_demo_start_q"] = demo["start_q"]
+            profile_out["r5_demo_goal_q"] = demo["goal_q"]
         return {
-            "profile": meta,
+            "profile": profile_out,
             "loaded": loaded,
             "scene_override": str(override) if override.exists() else None,
+            "r5_demo": demo,
         }
 
     @app.get("/api/runtime/profiles", tags=["runtime"], summary="列出可用构型")

@@ -8,7 +8,12 @@ async function api(path, options = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch (_) { data = { raw: text }; }
   if (!res.ok) {
-    const err = new Error((data && data.message) || res.statusText);
+    const detail =
+      data &&
+      (data.message ||
+        (typeof data.detail === "string" ? data.detail : null) ||
+        (Array.isArray(data.detail) ? data.detail[0] && data.detail[0].msg : null));
+    const err = new Error(detail || res.statusText || "request failed");
     err.status = res.status;
     err.data = data;
     throw err;

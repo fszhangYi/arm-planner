@@ -1949,7 +1949,15 @@ async function refreshVizFromLast(opts) {
       (viz.trajectory && viz.trajectory.collision_verify) ||
       viz.collision_verify ||
       null;
-    if (!viz.success || (cv && cv.ok === false)) {
+    // Timed traj may fail collision while geometric path is still useful to show.
+    if (cv && cv.ok === false) {
+      viz.traj_frames = [];
+      if (!viz.path_frames || !viz.path_frames.length) {
+        viz.frames = [];
+      } else {
+        viz.frames = viz.path_frames;
+      }
+    } else if (!viz.success && (!viz.path_frames || !viz.path_frames.length)) {
       viz.path_frames = [];
       viz.traj_frames = [];
       viz.frames = [];
@@ -2567,6 +2575,30 @@ async function refreshTrajectoryView() {
     renderTrajectoryView(traj);
     return traj;
   } catch (e) {
+    // Geometric path kept but timed traj discarded: still surface collision list.
+    if (e && (e.status === 404 || /尚无时间轨迹|not found/i.test(String(e.message || "")))) {
+      try {
+        const viz = await api("/api/plan/last/workspace_viz");
+        const cv =
+          (viz.trajectory && viz.trajectory.collision_verify) ||
+          viz.collision_verify ||
+          null;
+        if (cv && cv.ok === false) {
+          const stub = {
+            n_samples: 0,
+            duration: 0,
+            method: "(discarded)",
+            collision_verify: cv,
+            samples: [],
+            warnings: ["赋时轨迹因碰撞未发布；下方为最近一次复核明细"],
+          };
+          renderTrajectoryView(stub);
+          return stub;
+        }
+      } catch (_) {}
+      renderTrajectoryView(null);
+      return null;
+    }
     renderTrajectoryView(null);
     setStatus("轨迹刷新失败: " + (e.message || String(e)), "warn");
     return null;
@@ -2575,45 +2607,84 @@ async function refreshTrajectoryView() {
 
 function showResult(result, extra) {
   renderMetricsView(result, extra || null);
-  let ok = !!(result && result.success && result.path && result.path.length);
-  setPathTabEnabled(ok);
-  document.getElementById("pathBox").textContent = ok
+  const hasPath = !!(result && result.path && result.path.length);
+  let ok = !!(result && result.success && hasPath);
+  setPathTabEnabled(hasPath);
+  document.getElementById("pathBox").textContent = hasPath
     ? (result.path || [])
         .map(function (p, i) {
           return i + ": [" + p.q.map(function (v) { return v.toFixed(4); }).join(", ") + "]";
         })
         .join("\n")
-    : "规划未成功，无路径（碰撞路径不会展示；服务端会换种子重试）。";
+    : "规划未成功，无几何路径。";
   document.getElementById("status").textContent =
     (result.metrics && result.metrics.message) || "";
   setWorkflowSteps(
-    { scene: ok || workflowState.scene, plan: ok, traj: false },
-    ok ? "规划成功 · 正在生成时间轨迹…" : "规划未成功 · 检查起终点或障碍后重试"
+    { scene: hasPath || workflowState.scene, plan: ok, traj: false },
+    ok
+      ? "规划成功 · 正在生成时间轨迹…"
+      : hasPath
+        ? "有几何路径 · 赋时轨迹未通过（可三维查看路径）"
+        : "规划未成功 · 检查起终点或障碍后重试"
   );
   refreshVizFromLast({ keepCamera: true });
-  refreshTrajectoryView().then(function (traj) {
-    if (traj && traj.collision_verify && traj.collision_verify.ok === false) {
+  refreshTrajectoryView().then(async function (traj) {
+    let cvBad = !!(traj && traj.collision_verify && traj.collision_verify.ok === false);
+    if (!traj && hasPath && !ok) {
+      // Path kept after timed-traj discard: pull verify from workspace_viz if any.
+      try {
+        const viz = await api("/api/plan/last/workspace_viz");
+        const cv =
+          (viz.trajectory && viz.trajectory.collision_verify) ||
+          viz.collision_verify ||
+          null;
+        if (cv && cv.ok === false) cvBad = true;
+      } catch (_) {}
+    }
+    if (cvBad || (hasPath && !ok)) {
       ok = false;
-      setPathTabEnabled(false);
-      document.getElementById("pathBox").textContent =
-        "轨迹碰撞复核未通过，已禁止展示路径/轨迹。请调整障碍或重规划。";
+      // Keep geometric path visible; only refuse timed traj.
+      setPathTabEnabled(hasPath);
+      if (hasPath) {
+        document.getElementById("pathBox").textContent =
+          (cvBad
+            ? "赋时轨迹碰撞复核未通过（已保留几何路径供查看，未发布可执行轨迹）。\n\n"
+            : "规划未完全成功（已保留几何路径）。\n\n") +
+          (result.path || [])
+            .map(function (p, i) {
+              return (
+                i +
+                ": [" +
+                p.q.map(function (v) {
+                  return v.toFixed(4);
+                }).join(", ") +
+                "]"
+              );
+            })
+            .join("\n");
+      }
       setWorkflowSteps(
         { scene: workflowState.scene, plan: false, traj: false },
-        "轨迹碰撞 · 已丢弃展示 · 请重规划"
+        cvBad
+          ? "轨迹碰撞 · 路径仍可查看 · 请调障碍或重规划"
+          : "有几何路径 · 无可用时间轨迹"
       );
-      if (window.ArmViz && ArmViz.clearRouteLines) ArmViz.clearRouteLines();
-      else if (window.ArmViz && ArmViz.previewArmAtStart) ArmViz.previewArmAtStart();
-      notify("轨迹碰撞复核未通过，未展示碰撞路径", "warn");
+      if (cvBad) {
+        notify("赋时轨迹碰撞：已隐藏轨迹，几何路径仍可查看", "warn");
+      }
+      refreshVizFromLast({ keepCamera: true });
       return;
     }
-    const hasTraj = !!(traj && traj.n_samples && !(traj.collision_verify && traj.collision_verify.ok === false));
+    const hasTraj = !!(traj && traj.n_samples && !cvBad);
     setWorkflowSteps(
-      { scene: ok || workflowState.scene, plan: ok, traj: hasTraj },
+      { scene: hasPath || workflowState.scene, plan: ok, traj: hasTraj },
       hasTraj
         ? "④ 轨迹就绪 · 点步骤「轨迹」回放，或「导出」打开录像"
         : ok
           ? "路径已有 · 轨迹生成中或未启用"
-          : "规划未成功 · 检查起终点或障碍后重试"
+          : hasPath
+            ? "有几何路径 · 无可用时间轨迹"
+            : "规划未成功 · 检查起终点或障碍后重试"
     );
     if (hasTraj) {
       const st = loadAcceptState();
@@ -2652,13 +2723,6 @@ function showResult(result, extra) {
         }
         wrap.innerHTML = cells;
         host.appendChild(wrap);
-      }
-      if (traj.collision_verify && traj.collision_verify.ok === false) {
-        // Defense in depth: server should already discard; never encourage viewing it.
-        setPathTabEnabled(false);
-        document.getElementById("pathBox").textContent =
-          "轨迹碰撞复核未通过，已禁止展示。";
-        notify("轨迹碰撞复核未通过，未展示碰撞路径", "warn");
       }
     }
   });
@@ -3317,17 +3381,83 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
       }) || null
     );
   }
+  // Keep in sync with config/examples/ec616/robot_ec616.yaml (works even if API/catalog stale).
+  const EC616_R5_DEMO = {
+    start: [3.40229, -2.02772, 2.4, -1.28138, 1.74618, 0.13735],
+    goal: [2.46256, -2.11891, 1.94526, -1.37923, 0.95834, 0.68826],
+  };
+  async function resolveR5DemoPoses() {
+    let meta = activeProfileMeta();
+    if (meta && meta.r5_demo_start_q && meta.r5_demo_goal_q) {
+      return { start: meta.r5_demo_start_q, goal: meta.r5_demo_goal_q };
+    }
+    try {
+      const data = await api("/api/runtime/profiles");
+      profileCatalog = data.profiles || profileCatalog;
+      meta = activeProfileMeta();
+      if (meta && meta.r5_demo_start_q && meta.r5_demo_goal_q) {
+        return { start: meta.r5_demo_start_q, goal: meta.r5_demo_goal_q };
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      const dem = await api("/api/model/r5-demo");
+      if (dem && dem.ok && dem.start_q && dem.goal_q) {
+        return { start: dem.start_q, goal: dem.goal_q };
+      }
+    } catch (e) {
+      // Old server without /api/model/r5-demo → 404 Not Found; fall through.
+    }
+    const sel = document.getElementById("profileSelect");
+    const pid = (sel && sel.value) || (meta && meta.id) || "";
+    if (pid === "elite_ec616") {
+      return { start: EC616_R5_DEMO.start, goal: EC616_R5_DEMO.goal };
+    }
+    return {
+      error: "当前构型无 R5 演示起终点（请先加载 elite_ec616）",
+    };
+  }
   if (demoBtn) {
     demoBtn.addEventListener("click", async function () {
-      const meta = activeProfileMeta();
-      const s = meta && meta.r5_demo_start_q;
-      const g = meta && meta.r5_demo_goal_q;
-      if (!s || !g) {
-        notify("当前构型无 R5 演示起终点（请加载 elite_ec616）", "warn");
-        return;
+      try {
+        const poses = await resolveR5DemoPoses();
+        if (!poses.start || !poses.goal) {
+          notify(
+            poses.error || "当前构型无 R5 演示起终点（请先加载 elite_ec616）",
+            "warn"
+          );
+          return;
+        }
+        let n = null;
+        try {
+          // Demo poses assume packaged wall scene; refresh override so path must detour.
+          const sc = await api("/api/scene/reload-builtin?persist=true", {
+            method: "POST",
+            body: "{}",
+          });
+          await refreshModelScene();
+          n = (sc.obstacles || []).length;
+        } catch (e) {
+          // Scene reload optional if endpoint/profile missing; still load joints.
+          console.warn("reload-builtin failed", e);
+        }
+        await afterLoadJoints(
+          fmtQCsv(poses.start),
+          fmtQCsv(poses.goal),
+          "已载入 R5 绕障演示起终点"
+        );
+        // Known-good seed for the packaged wall demo (GUI default 42 also OK).
+        setNumInput("seed", 3);
+        notify(
+          n != null
+            ? "已载入绕障演示 · 障碍 " + n + " 个 · seed=3 · 可开关 path_optimize 对比"
+            : "已载入 R5 演示起终点 · seed=3 · 可开关 path_optimize 对比",
+          "ok"
+        );
+      } catch (e) {
+        notify(String(e.message || e), "err");
       }
-      await afterLoadJoints(fmtQCsv(s), fmtQCsv(g), "已载入 R5 绕障演示起终点");
-      notify("已载入 R5 演示起终点 · 可开关 path_optimize 对比", "ok");
     });
   }
   if (teachBtn) {
@@ -3752,6 +3882,15 @@ async function loadProfileById(profileId, opts) {
       profile.builtin = meta.builtin;
     }
     if (meta && meta.label && !profile.label) profile.label = meta.label;
+    // Keep catalog in sync so R5 demo button sees r5_demo_* after load.
+    const idx = profileCatalog.findIndex(function (p) {
+      return p.id === (profile.id || profileId);
+    });
+    if (idx >= 0) {
+      profileCatalog[idx] = Object.assign({}, profileCatalog[idx], profile);
+    } else {
+      profileCatalog.push(profile);
+    }
     sel.value = profile.id || profileId;
     setActiveProfileBadge(profile);
     await refreshProfileAdapterBinding(profile);

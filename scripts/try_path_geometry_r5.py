@@ -26,8 +26,8 @@ TEACH_GOAL = [
     1.453126228625,
     -0.209177710852,
 ]
-EC616_START = [3.07, -2.2113, 1.9974, -1.6662, 0.9643, -0.3457]
-EC616_GOAL = [3.237, -1.6556, 2.5153, -1.4484, 1.7931, 0.1799]
+EC616_START = [3.40229, -2.02772, 2.4, -1.28138, 1.74618, 0.13735]
+EC616_GOAL = [2.46256, -2.11891, 1.94526, -1.37923, 0.95834, 0.68826]
 
 
 def main() -> int:
@@ -101,10 +101,10 @@ def main() -> int:
         goal,
         {
             "algorithm": "bi_rrt",
-            "seed": 5,
-            "max_iterations": 8000,
+            "seed": 3,
+            "max_iterations": 12000,
             "timeout_s": 60,
-            "extra": {"path_optimize": False, "collision_replan_attempts": 2},
+            "extra": {"path_optimize": False, "collision_replan_attempts": 6},
         },
     )
     print(
@@ -148,10 +148,10 @@ def main() -> int:
         goal,
         {
             "algorithm": "bi_rrt",
-            "seed": 5,
-            "max_iterations": 8000,
+            "seed": 3,
+            "max_iterations": 12000,
             "timeout_s": 60,
-            "extra": {"path_optimize": True},
+            "extra": {"path_optimize": True, "collision_replan_attempts": 6},
         },
     )
     print(

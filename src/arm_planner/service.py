@@ -60,6 +60,8 @@ class PlanningService:
         self.last_path_optimize: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
+        self.r5_demo_start_q: Optional[list[float]] = None
+        self.r5_demo_goal_q: Optional[list[float]] = None
         # Planning compute backend: python (default) | native (C++ extension)
         from arm_planner.native_bridge import resolve_backend
 
@@ -123,12 +125,53 @@ class PlanningService:
         return str(saved)
 
     def load_robot(self, path: str | Path) -> dict[str, Any]:
+        path = Path(path)
         robot = load_robot_yaml(path)
-        case_dir = Path(path).resolve().parent
+        case_dir = path.resolve().parent
         self._register_robot_assets(robot, case_dir=case_dir)
+        demo_s: Optional[list[float]] = None
+        demo_g: Optional[list[float]] = None
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                raw = yaml.safe_load(f) or {}
+            if isinstance(raw.get("r5_demo_start_q"), list):
+                demo_s = [float(x) for x in raw["r5_demo_start_q"]]
+            if isinstance(raw.get("r5_demo_goal_q"), list):
+                demo_g = [float(x) for x in raw["r5_demo_goal_q"]]
+        except OSError:
+            pass
         with self._lock:
             self.robot = robot
-        return robot.summary().to_dict()
+            self.r5_demo_start_q = demo_s
+            self.r5_demo_goal_q = demo_g
+        out = robot.summary().to_dict()
+        if demo_s and demo_g:
+            out["r5_demo_start_q"] = list(demo_s)
+            out["r5_demo_goal_q"] = list(demo_g)
+        return out
+
+    def get_r5_demo_poses(self) -> dict[str, Any]:
+        """R5 demo start/goal from loaded robot.yaml, else builtin profile meta."""
+        with self._lock:
+            s = list(self.r5_demo_start_q) if self.r5_demo_start_q else None
+            g = list(self.r5_demo_goal_q) if self.r5_demo_goal_q else None
+            pid = self.current_profile_id
+        if not (s and g) and pid:
+            from arm_planner.runtime.profiles import get_profile_meta
+
+            meta = get_profile_meta(str(pid)) or {}
+            if isinstance(meta.get("r5_demo_start_q"), list):
+                s = [float(x) for x in meta["r5_demo_start_q"]]
+            if isinstance(meta.get("r5_demo_goal_q"), list):
+                g = [float(x) for x in meta["r5_demo_goal_q"]]
+        ok = bool(s and g and len(s) > 0 and len(g) > 0)
+        return {
+            "ok": ok,
+            "profile_id": pid,
+            "start_q": s,
+            "goal_q": g,
+            "message": None if ok else "当前构型无 R5 演示起终点（请加载 elite_ec616）",
+        }
 
     def load_scene(self, path: str | Path) -> dict[str, Any]:
         scene = load_scene_yaml(path)
@@ -665,6 +708,9 @@ class PlanningService:
 
             attempt_notes: list[str] = []
             hard_fail: Optional[PlanResult] = None
+            # Keep last geometric path for viz when only timed-traj collides.
+            last_geom: Optional[PlanResult] = None
+            last_traj_hit: Optional[dict[str, Any]] = None
 
             for attempt in range(max_attempts):
                 if self.cancel_flag.is_set():
@@ -705,6 +751,7 @@ class PlanningService:
                     )
                     continue
 
+                last_geom = result
                 try:
                     traj = self.generate_trajectory(
                         result=result,
@@ -715,9 +762,11 @@ class PlanningService:
                 except ServiceError as exc:
                     if exc.code == "trajectory_collision":
                         n_hit = int((exc.detail or {}).get("collision_count") or 0)
+                        if isinstance(exc.detail, dict):
+                            last_traj_hit = dict(exc.detail)
                         attempt_notes.append(
                             f"attempt {attempt + 1}/{max_attempts} seed={seed}: "
-                            f"轨迹碰撞 {n_hit} 处 → 丢弃并重规划"
+                            f"轨迹碰撞 {n_hit} 处 → 丢弃轨迹并重规划（保留几何路径供查看）"
                         )
                         continue
                     attempt_notes.append(
@@ -784,8 +833,31 @@ class PlanningService:
                     self.last_executability = None
                 return hard_fail
 
+            # Geometric path found, but every timed trajectory still collided:
+            # keep path for 3D inspection; do not publish timed traj / success.
+            if last_geom is not None and last_geom.path:
+                n_hit = int((last_traj_hit or {}).get("collision_count") or 0)
+                msg = (
+                    f"几何路径已找到，但 {max_attempts} 次赋时轨迹均碰撞"
+                    f"（最近 {n_hit} 处）· 已保留路径供查看，未发布可执行轨迹"
+                    f"（seed={base_seed}… stride={seed_stride}）"
+                )
+                last_geom.success = False
+                if last_geom.metrics is not None:
+                    last_geom.metrics.success = False
+                    last_geom.metrics.message = msg
+                last_geom.warnings = list(last_geom.warnings or []) + list(attempt_notes)
+                with self._lock:
+                    self.last_result = last_geom
+                    self.last_trajectory = None
+                    self.last_trajectory_verify = (
+                        dict(last_traj_hit) if last_traj_hit else None
+                    )
+                    self.last_executability = None
+                return last_geom
+
             msg = (
-                f"规划失败：{max_attempts} 次尝试后仍无无碰撞可行轨迹"
+                f"规划失败：{max_attempts} 次尝试后仍无可行路径/轨迹"
                 f"（seed={base_seed}… stride={seed_stride}）"
             )
             return self._publish_plan_failure(
@@ -1396,9 +1468,17 @@ class PlanningService:
                 if require_collision_ok and not verify.get("ok"):
                     with self._lock:
                         # Never leave a colliding trajectory as the published one.
-                        self.last_trajectory = None if store else prev_traj
-                        self.last_trajectory_verify = dict(verify)
-                        self.last_executability = None if store else prev_exec
+                        if store:
+                            self.last_trajectory = None
+                            # Keep verify so GUI can list why it was rejected.
+                            self.last_trajectory_verify = dict(verify)
+                            self.last_executability = None
+                        else:
+                            # Replan attempts (store=False): do not clobber prior
+                            # good verify / traj with a rejected candidate.
+                            self.last_trajectory = prev_traj
+                            self.last_trajectory_verify = prev_verify
+                            self.last_executability = prev_exec
                     raise ServiceError(
                         "trajectory_collision",
                         note,
@@ -2417,13 +2497,16 @@ class PlanningService:
         if plan is None or not plan.path:
             raise ServiceError("not_found", "尚无规划路径", 404)
 
-        # Never paint colliding / failed plans.
+        # Path polyline: show whenever we have geometric waypoints (even if timed
+        # traj failed collision). Timed traj only when collision-free + success.
         path_frames: list[dict[str, Any]] = []
-        if plan.success and plan.path:
+        if plan.path:
             path_frames = [self._fk_frame(robot, wp.q) for wp in plan.path]
         traj_frames: list[dict[str, Any]] = []
         traj_meta: dict[str, Any] = {}
-        cv = traj.collision_verify if traj is not None else None
+        with self._lock:
+            stored_cv = self.last_trajectory_verify
+        cv = traj.collision_verify if traj is not None else stored_cv
         traj_ok = traj is not None and traj.samples and (
             cv is None or cv.get("ok") is not False
         )
@@ -2449,6 +2532,18 @@ class PlanningService:
                     "triggered_by": cv.get("triggered_by"),
                     "auto": bool(cv.get("auto")),
                 }
+        elif isinstance(cv, dict) and cv.get("ok") is False:
+            # Expose failed timed-verify for the collision list UI; no traj paint.
+            traj_meta["collision_verify"] = {
+                "ok": False,
+                "source": cv.get("source"),
+                "points_checked": cv.get("points_checked"),
+                "segments_checked": cv.get("segments_checked"),
+                "collision_count": cv.get("collision_count"),
+                "collisions": cv.get("collisions") or [],
+                "triggered_by": cv.get("triggered_by"),
+                "auto": bool(cv.get("auto")),
+            }
 
         out: dict[str, Any] = {
             "job_id": plan.job_id,
@@ -2457,11 +2552,12 @@ class PlanningService:
             "path_frames": path_frames,
             "traj_frames": traj_frames,
             "trajectory": traj_meta,
-            # Backward-compatible alias: prefer timed frames for old clients.
+            # Prefer timed frames when safe; else geometric path for inspection.
             "frames": traj_frames if traj_frames else path_frames,
             "obstacles": self._scene_obstacles(),
             "tool": self.get_tool(),
             "tree": plan.tree.to_dict() if plan.tree else None,
+            "collision_verify": traj_meta.get("collision_verify"),
         }
         out.update(self._viz_meta())
         return out
