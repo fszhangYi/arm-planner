@@ -145,7 +145,7 @@ python -m arm_planner web --port 7050
 | R5 | 已落地（path 几何轻量优化 + EC616 矮墙演示） |
 | R6 | 已落地（`/api/model/calibration*` + 构型 `calibration.yaml`） |
 | **R7** | **不做**（重力补偿 / 动力学力矩） |
-| **R8** | **转移本 Linux 机实施**（见 `R8-MoveIt实现规划.md`） |
+| **R8** | **本机已落地**（Foxy · `ec616_moveit_ws` · 见 `R8-MoveIt实现规划.md` / §7.12 / `R8-验收记录.md`） |
 | R9 | 后置（CHOMP/TrajOpt 全栈）；勿与 R8 抢同一迭代除非合同写明 |
 | **R10 / R11** | **不做**（任务力控 / 产线认证） |
 
