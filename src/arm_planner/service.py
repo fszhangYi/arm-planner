@@ -58,6 +58,7 @@ class PlanningService:
         self.last_trajectory_verify: Optional[dict[str, Any]] = None
         self.last_executability: Optional[dict[str, Any]] = None
         self.last_path_optimize: Optional[dict[str, Any]] = None
+        self.last_traj_optimize: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
         self.r5_demo_start_q: Optional[list[float]] = None
@@ -549,6 +550,7 @@ class PlanningService:
             if result.success and result.path and len(result.path) >= 2:
                 checker_n = CollisionChecker(robot, scene)
                 result = self._apply_path_geometry(result, checker_n, params)
+                result = self._apply_traj_optimize(result, checker_n, params, robot=robot)
             return result
 
         checker = CollisionChecker(robot, scene)
@@ -606,6 +608,9 @@ class PlanningService:
             result.warnings = list(result.warnings or []) + [f"plan_seed={int(seed)}"]
             if result.success and result.path and len(result.path) >= 2:
                 result = self._apply_path_geometry(result, checker, attempt_params)
+                result = self._apply_traj_optimize(
+                    result, checker, attempt_params, robot=robot
+                )
         result.warnings = list(result.warnings or []) + ["planner_backend=python"]
         if backend_note:
             result.warnings.append(backend_note)
@@ -1280,6 +1285,56 @@ class PlanningService:
         result.warnings = list(result.warnings or []) + [report.message]
         return result
 
+    def _apply_traj_optimize(
+        self,
+        result: PlanResult,
+        checker: CollisionChecker,
+        params: PlanParams,
+        *,
+        robot: DHRobot,
+    ) -> PlanResult:
+        """R9: CHOMP-lite cost-field optimize after R5, before timed trajectory."""
+        from arm_planner.trajectory.chomp import ChompConfig, optimize_trajectory_chomp
+
+        if not result.success or not result.path or len(result.path) < 2:
+            return result
+        cfg = ChompConfig.from_extra(
+            params.extra,
+            seed=int(params.seed if params.seed is not None else 0),
+        )
+        if not cfg.enabled:
+            with self._lock:
+                self.last_traj_optimize = {
+                    "ok": True,
+                    "enabled": False,
+                    "message": "traj_optimize off",
+                }
+            return result
+        raw = [np.asarray(wp.q, dtype=float) for wp in result.path]
+        opt_path, report = optimize_trajectory_chomp(
+            robot,
+            checker,
+            raw,
+            float(params.collision_resolution),
+            cfg,
+            scene=checker.scene,
+        )
+        with self._lock:
+            self.last_traj_optimize = report.to_dict()
+        if report.ok and report.enabled:
+            result.path = [JointState(p.tolist()) for p in opt_path]
+            result.metrics = PathMetrics(
+                path_length=report.after_length,
+                n_waypoints=len(opt_path),
+                n_nodes=result.metrics.n_nodes,
+                n_iterations=result.metrics.n_iterations,
+                time_ms=result.metrics.time_ms,
+                success=True,
+                message=(result.metrics.message or "ok") + " · R9 CHOMP",
+            )
+        result.warnings = list(result.warnings or []) + [report.message]
+        return result
+
     def optimize_last_path(
         self,
         *,
@@ -1375,6 +1430,91 @@ class PlanningService:
             if self.last_path_optimize is None:
                 raise ServiceError("not_found", "尚无路径几何优化报告", 404)
             return dict(self.last_path_optimize)
+
+    def optimize_last_traj(
+        self,
+        *,
+        path: Optional[list[list[float]]] = None,
+        extra: Optional[dict[str, Any]] = None,
+        collision_resolution: Optional[float] = None,
+        regenerate_trajectory: bool = True,
+    ) -> dict[str, Any]:
+        """White-box R9: CHOMP-lite on given/last path; optionally re-time."""
+        from arm_planner.trajectory.chomp import ChompConfig, optimize_trajectory_chomp
+
+        with self._lock:
+            robot = self.robot
+            scene = self.scene
+            plan = self.last_result
+            defaults = self.defaults
+        if robot is None:
+            raise ServiceError("not_ready", "尚未加载构型", 400)
+        if path is not None:
+            raw = [np.asarray(p, dtype=float) for p in path]
+        elif plan is not None and plan.path:
+            raw = [np.asarray(wp.q, dtype=float) for wp in plan.path]
+        else:
+            raise ServiceError("not_found", "无路径可优化：请先规划或传入 path", 404)
+        if len(raw) < 2:
+            raise ServiceError("validation_error", "路径路点不足 2 个", 400)
+
+        merged_extra = dict(defaults.extra or {})
+        if extra:
+            merged_extra.update(extra)
+        if "traj_optimize" not in merged_extra:
+            merged_extra["traj_optimize"] = True
+        seed = int(plan.seed_used if plan is not None else (defaults.seed or 0))
+        cfg = ChompConfig.from_extra(merged_extra, seed=seed)
+        cfg.enabled = True
+        res = float(
+            collision_resolution
+            if collision_resolution is not None
+            else float(defaults.collision_resolution)
+        )
+        checker = CollisionChecker(robot, scene)
+        opt_path, report = optimize_trajectory_chomp(
+            robot, checker, raw, res, cfg, scene=scene
+        )
+        out = report.to_dict()
+        out["path"] = [p.tolist() for p in opt_path]
+        with self._lock:
+            self.last_traj_optimize = report.to_dict()
+            if plan is not None and report.ok:
+                plan.path = [JointState(p.tolist()) for p in opt_path]
+                plan.metrics = PathMetrics(
+                    path_length=report.after_length,
+                    n_waypoints=len(opt_path),
+                    n_nodes=plan.metrics.n_nodes,
+                    n_iterations=plan.metrics.n_iterations,
+                    time_ms=plan.metrics.time_ms,
+                    success=plan.success,
+                    message=(plan.metrics.message or "ok") + " · R9 CHOMP",
+                )
+                plan.warnings = list(plan.warnings or []) + [report.message]
+                self.last_result = plan
+        if regenerate_trajectory and report.ok:
+            try:
+                traj = self.generate_trajectory(
+                    auto_verify=True,
+                    store=True,
+                    require_collision_ok=True,
+                )
+                out["trajectory"] = {
+                    "duration": traj.duration,
+                    "n_samples": traj.n_samples,
+                    "method": traj.method,
+                }
+            except ServiceError as exc:
+                out["trajectory_error"] = exc.message
+            except Exception as exc:  # noqa: BLE001
+                out["trajectory_error"] = str(exc)
+        return out
+
+    def get_last_traj_optimize(self) -> dict[str, Any]:
+        with self._lock:
+            if self.last_traj_optimize is None:
+                raise ServiceError("not_found", "尚无 R9 轨迹优化报告", 404)
+            return dict(self.last_traj_optimize)
 
     def generate_trajectory(
         self,

@@ -42,6 +42,7 @@ from arm_planner.web.api_models import (
     LoginBody,
     PathBody,
     PathOptimizeBody,
+    TrajOptimizeBody,
     PlanParamsBody,
     PlanRunBody,
     PoseBody,
@@ -255,6 +256,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "POST /api/plan/trajectory",
                     "POST /api/plan/path-optimize",
                     "GET /api/plan/last/path-optimize",
+                    "POST /api/plan/traj-optimize",
+                    "GET /api/plan/last/traj-optimize",
                     "GET /api/plan/last/trajectory",
                     "GET|POST /api/plan/last/trajectory/verify",
                     "GET|POST /api/plan/last/trajectory/executability",
@@ -474,6 +477,34 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     )
     def plan_path_optimize_get() -> dict[str, Any]:
         return get_service().get_last_path_optimize()
+
+    @app.post(
+        "/api/plan/traj-optimize",
+        tags=["plan"],
+        summary="R9 CHOMP-lite 轨迹代价场优化（定时之前）",
+        description=(
+            "对给定或最近规划路径做光滑项 + EE↔AABB 软势场协变梯度下降。"
+            "默认优化后重新赋时；碰撞为硬约束（失败回退）。"
+        ),
+    )
+    def plan_traj_optimize(body: TrajOptimizeBody) -> dict[str, Any]:
+        extra = dict(body.extra or {})
+        if body.traj_optimize is not None:
+            extra["traj_optimize"] = body.traj_optimize
+        return get_service().optimize_last_traj(
+            path=body.path,
+            extra=extra,
+            collision_resolution=body.collision_resolution,
+            regenerate_trajectory=body.regenerate_trajectory,
+        )
+
+    @app.get(
+        "/api/plan/last/traj-optimize",
+        tags=["plan"],
+        summary="读取最近一次 R9 CHOMP 优化报告",
+    )
+    def plan_traj_optimize_get() -> dict[str, Any]:
+        return get_service().get_last_traj_optimize()
 
     @app.get(
         "/api/plan/last/trajectory",

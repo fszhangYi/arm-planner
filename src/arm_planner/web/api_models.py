@@ -34,12 +34,14 @@ class PlanParamsBody(BaseModel):
         description=(
             "算法专属与后处理：goal_bias / rewire_radius / shortcut_rounds；"
             "R5 path_optimize（bool|dict，默认 true）；"
+            "R9 traj_optimize（bool|dict，默认 false）= CHOMP-lite；"
             "collision_replan_attempts（默认 5）= 轨迹碰撞后换种子重规划次数"
         ),
         examples=[
             {
                 "goal_bias": 0.25,
                 "path_optimize": True,
+                "traj_optimize": False,
                 "collision_replan_attempts": 5,
             }
         ],
@@ -670,6 +672,30 @@ class PathOptimizeBody(BaseModel):
     )
     extra: Optional[dict[str, Any]] = Field(
         None, description="并入 PlanParams.extra（可与 path_optimize 并存）"
+    )
+
+
+class TrajOptimizeBody(BaseModel):
+    """R9 CHOMP-lite：对路径做光滑+障碍势场迭代优化（定时之前）。"""
+
+    path: Optional[list[list[float]]] = Field(
+        None, description="关节路点；缺省用最近一次规划路径"
+    )
+    collision_resolution: Optional[float] = Field(
+        None, gt=0, description="碰撞采样步长 rad；缺省用规划参数"
+    )
+    regenerate_trajectory: bool = Field(
+        True, description="优化后是否再跑 densify+定时"
+    )
+    traj_optimize: Optional[dict[str, Any] | bool] = Field(
+        True,
+        description=(
+            "R9 开关或细项：n_points / max_iters / step_size / "
+            "w_smooth / w_obstacle / w_limit / obstacle_epsilon_m"
+        ),
+    )
+    extra: Optional[dict[str, Any]] = Field(
+        None, description="并入 PlanParams.extra（可与 traj_optimize 并存）"
     )
 
 

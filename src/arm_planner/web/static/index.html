@@ -297,7 +297,7 @@
         </details>
 
         <details class="adv" id="r5Params" open>
-          <summary>R5 路径几何优化（定时之前）</summary>
+          <summary><span class="adv-title">R5 路径几何优化（定时之前）</span></summary>
           <p class="muted r5-hint">
             改折线形状（短路 / 光滑 / 势场），不是再赋时。EC616 演示为桌面+立墙、起终点分居两侧；先「恢复演示场景」再「载入 R5 演示起终点」，开关 path_optimize 对比绕行折线。
           </p>
@@ -332,8 +332,33 @@
           <div id="r5ReportBox" class="r5-report muted">规划后显示 R5 指标（路点数 / 长度 / 折角）。</div>
         </details>
 
+        <details class="adv" id="r9Params">
+          <summary><span class="adv-title">R9 CHOMP-lite 轨迹代价场（定时之前）</span></summary>
+          <p class="muted r5-hint">
+            在 R5 之后对加密折线做光滑 + EE↔障碍软势场迭代；默认关闭（较贵）。硬约束碰障则回退。不是完整 SDF/TrajOpt。
+          </p>
+          <div class="r5-checks">
+            <label class="check"><input id="r9Enable" type="checkbox" /> 启用 traj_optimize</label>
+          </div>
+          <div class="param-grid" style="margin-top:8px">
+            <label>n_points
+              <input id="r9NPoints" type="number" value="48" min="8" step="4" />
+            </label>
+            <label>max_iters
+              <input id="r9MaxIters" type="number" value="40" min="1" step="5" />
+            </label>
+            <label>w_obstacle
+              <input id="r9WObs" type="number" value="8" min="0" step="0.5" />
+            </label>
+            <label>obstacle_ε (m)
+              <input id="r9Eps" type="number" value="0.06" min="0.01" step="0.01" />
+            </label>
+          </div>
+          <div id="r9ReportBox" class="r5-report muted">规划后显示 R9 光滑/障碍代价。</div>
+        </details>
+
         <details class="adv" id="r6Params">
-          <summary>R6 标定与模型核对（TCP / viz / 惯性）</summary>
+          <summary><span class="adv-title">R6 标定与模型核对（TCP / viz / 惯性）</span></summary>
           <p class="muted r5-hint">
             不重新发明 URDF/TCP：用已有模型做 FK↔实测对比、读写 viz 偏移，并审计 URDF 惯性是否可用于动力学。
           </p>

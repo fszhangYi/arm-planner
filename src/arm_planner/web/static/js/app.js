@@ -1671,6 +1671,81 @@ function collectR5Extra() {
   };
 }
 
+function collectR9Extra() {
+  const enabled = !!(document.getElementById("r9Enable") && document.getElementById("r9Enable").checked);
+  if (!enabled) return { traj_optimize: false };
+  return {
+    traj_optimize: {
+      enabled: true,
+      n_points: numInput("r9NPoints", 48),
+      max_iters: numInput("r9MaxIters", 40),
+      w_obstacle: numInput("r9WObs", 8),
+      obstacle_epsilon_m: numInput("r9Eps", 0.06),
+    },
+  };
+}
+
+function applyR9Controls(ex) {
+  ex = ex || {};
+  const raw = ex.traj_optimize;
+  const enEl = document.getElementById("r9Enable");
+  if (!enEl) return;
+  let enabled = false;
+  let cfg = {};
+  if (raw === true || raw === 1 || raw === "true") enabled = true;
+  else if (raw && typeof raw === "object") {
+    cfg = raw;
+    enabled = raw.enabled !== false;
+  }
+  enEl.checked = enabled;
+  if (cfg.n_points != null) setNumInput("r9NPoints", cfg.n_points);
+  if (cfg.max_iters != null) setNumInput("r9MaxIters", cfg.max_iters);
+  if (cfg.w_obstacle != null) setNumInput("r9WObs", cfg.w_obstacle);
+  if (cfg.obstacle_epsilon_m != null) setNumInput("r9Eps", cfg.obstacle_epsilon_m);
+  else if (cfg.epsilon != null) setNumInput("r9Eps", cfg.epsilon);
+}
+
+function setR9Report(text, kind) {
+  const box = document.getElementById("r9ReportBox");
+  if (!box) return;
+  box.textContent = text || "规划后显示 R9 光滑/障碍代价。";
+  box.classList.toggle("is-on", kind === "on");
+  box.classList.toggle("is-off", kind === "off");
+}
+
+async function refreshR9Report() {
+  try {
+    const rep = await api("/api/plan/last/traj-optimize");
+    if (!rep || rep.enabled === false) {
+      setR9Report("R9 未启用（traj_optimize=false）。勾选后重跑。", "off");
+      return rep;
+    }
+    const msg =
+      (rep.message || "R9") +
+      "\n路点 " +
+      rep.before_waypoints +
+      " → " +
+      rep.after_waypoints +
+      " · 光滑 " +
+      Number(rep.before_smooth_cost || 0).toFixed(4) +
+      " → " +
+      Number(rep.after_smooth_cost || 0).toFixed(4) +
+      "\n障碍势 " +
+      Number(rep.before_obs_cost || 0).toFixed(4) +
+      " → " +
+      Number(rep.after_obs_cost || 0).toFixed(4) +
+      " · iters " +
+      (rep.iters_ran || 0) +
+      "/" +
+      (rep.accepted_steps || 0);
+    setR9Report(msg, rep.ok === false ? "off" : "on");
+    return rep;
+  } catch (_) {
+    setR9Report("尚无 R9 报告（先启用并运行规划）。", "off");
+    return null;
+  }
+}
+
 function applyR5Controls(ex) {
   ex = ex || {};
   const raw = ex.path_optimize;
@@ -1763,6 +1838,7 @@ function collectPlanParams() {
   const be = document.getElementById("plannerBackend");
   if (be && be.value) extra.backend = be.value;
   Object.assign(extra, collectR5Extra());
+  Object.assign(extra, collectR9Extra());
   return {
     algorithm: algo,
     space: "joint",
@@ -1796,6 +1872,7 @@ function applyPlanDefaults(d) {
   setNumInput("rewireRadius", ex.rewire_radius != null ? ex.rewire_radius : (d.step_size || 0.18) * 3);
   setNumInput("apfWeight", ex.apf_weight);
   applyR5Controls(ex);
+  applyR9Controls(ex);
   setNumInput("kAtt", ex.k_att);
   setNumInput("kRep", ex.k_rep);
   setNumInput("rho0", ex.rho0);
@@ -3161,6 +3238,7 @@ async function runPlan() {
     });
     showResult(result);
     refreshR5Report().catch(function () {});
+    refreshR9Report().catch(function () {});
     if (result && result.success) {
       notify(
         (result.metrics && result.metrics.message) || "规划成功",
