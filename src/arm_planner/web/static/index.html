@@ -31,6 +31,7 @@
           <select id="profileSelect" title="选择机械臂构型 / 示例"></select>
         </label>
         <button id="btnDemo" class="btn compact primary" type="button" title="分步演示：框出设置区并说明" aria-label="分步演示">演示</button>
+        <button id="btnTopOptimizeCompare" class="btn compact" type="button" title="R5/R9 一键对比叠画（Ctrl+Shift+O）" aria-label="路径对比">路径对比</button>
         <button id="btnAccept" class="btn compact" type="button" title="验收清单">验收</button>
         <button id="btnTheme" class="btn compact" type="button" title="切换浅色/深色主题" aria-label="切换主题">主题</button>
         <a class="btn compact" href="/docs" target="_blank" rel="noopener" title="Swagger API 文档">API</a>
@@ -766,6 +767,7 @@
           <div class="subhead">快捷键</div>
           <ul class="help-list">
             <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 运行规划</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> R5/R9 路径对比叠画</li>
             <li><kbd>Space</kbd> 暂停 / 继续播放</li>
             <li><kbd>R</kbd> 三维重播</li>
             <li><kbd>?</kbd> 打开本帮助</li>
@@ -775,15 +777,15 @@
         <div class="help-block">
           <div class="subhead">推荐流程（五步）</div>
           <ol class="help-list numbered">
-            <li>模型：点「演示」或选择构型</li>
-            <li>场景：障碍可选；空场景可「跳过」</li>
+            <li>模型：点「演示」或选择构型（EC616）</li>
+            <li>场景：障碍可选；或顶栏「路径对比」看双墙绕障</li>
             <li>规划：确认起终点 → 运行（Ctrl+Enter）</li>
-            <li>轨迹：三维回放变速观看</li>
+            <li>轨迹：三维回放；对比时灰/青/琥珀三色叠画</li>
             <li>导出：打开「录像」导出多机位 MP4</li>
           </ol>
         </div>
       </div>
-      <p class="muted help-note">全部能力仍可通过 Swagger <code>/docs</code> 以 HTTP 调用。</p>
+      <p class="muted help-note">R5=折线几何优化 · R9=CHOMP-lite 代价场。全部能力见 Swagger <code>/docs</code>。</p>
       <div class="modal-actions">
         <button type="button" class="btn" id="btnHelpDemo">跑一遍演示</button>
         <span class="modal-spacer"></span>

@@ -8,7 +8,7 @@ gradient descent:
 Hard constraint: any colliding candidate step is rejected (line search / revert).
 Endpoints are fixed. This is **not** a full voxel SDF / TrajOpt QP / external CHOMP.
 
-See ``2026-11-30 待升级内容.md`` §7.11.
+See ``docs/2026-11-30 待升级内容.md`` §7.11.
 """
 from __future__ import annotations
 

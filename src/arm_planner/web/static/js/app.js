@@ -590,7 +590,7 @@ const COACH_STEPS = [
   },
   {
     title: "规划 → 回放 → 录像",
-    body: "Ctrl+Enter 运行规划；三维页可变速播放。需要对外演示时打开「录像」，用「清晰演示」预设导出 MP4。",
+    body: "Ctrl+Enter 运行规划；Ctrl+Shift+O 或顶栏「路径对比」可一眼看 R5/R9 差异。需要对外演示时打开「录像」导出 MP4。",
   },
 ];
 let coachIndex = 0;
@@ -3730,12 +3730,29 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
         });
         await refreshVizFromLast({ fitCamera: true });
         paintOptimizeCompare(data);
+        try {
+          document.getElementById("tabViz") && document.getElementById("tabViz").click();
+        } catch (_) {}
+        if (typeof focusWorkflowStep === "function") {
+          try {
+            focusWorkflowStep("traj");
+          } catch (_) {}
+        }
+        setWorkflowSteps(
+          { scene: true, plan: true, traj: !!(data.active_trajectory && !data.active_trajectory.error) },
+          "对比叠画已就绪 · 灰基线 / 青R5 / 琥珀R5+R9 · 可点行「回放」"
+        );
         const rows = (data.variants || [])
           .map(function (v) {
-            return v.id + ":" + v.n_waypoints + "wp/" + Number(v.path_length || 0).toFixed(2);
+            return (
+              (v.id === "baseline" ? "基线" : v.id === "r5" ? "R5" : "R5+R9") +
+              " " +
+              v.n_waypoints +
+              "点"
+            );
           })
           .join(" · ");
-        notify("对比完成 " + rows, "ok");
+        notify("对比完成 · " + rows, "ok");
         setStatus(data.message || "对比完成", "ok");
         refreshR5Report().catch(function () {});
         refreshR9Report().catch(function () {});
@@ -4559,6 +4576,12 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
       if (!document.getElementById("btnRun").disabled) runPlan();
       return;
     }
+    if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && (ev.key === "O" || ev.key === "o")) {
+      ev.preventDefault();
+      const cmp = document.getElementById("btnOptimizeCompare");
+      if (cmp) cmp.click();
+      return;
+    }
     if (isTypingTarget(ev.target) || helpOpen || obsOpen) return;
     if (ev.code === "Space") {
       ev.preventDefault();
@@ -4596,6 +4619,16 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
   if (btnDemo) {
     btnDemo.addEventListener("click", function () {
       runProductDemo().catch(function () {});
+    });
+  }
+  const btnTopCmp = document.getElementById("btnTopOptimizeCompare");
+  if (btnTopCmp) {
+    btnTopCmp.addEventListener("click", function () {
+      const panel = document.getElementById("r5r9Compare");
+      if (panel) panel.open = true;
+      const cmp = document.getElementById("btnOptimizeCompare");
+      if (cmp) cmp.click();
+      else notify("请先展开 Planner 中栏的「R5 / R9 路径对比演示」", "warn");
     });
   }
   const btnDemoNext = document.getElementById("btnDemoNext");
