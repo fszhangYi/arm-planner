@@ -32,7 +32,7 @@ class Ec616TtAdapter:
         stream_max_rad_s: float = 0.5,
         joint_offset_rad: Optional[Sequence[float]] = None,
         joint_signs: Optional[Sequence[float]] = None,
-        robot_ip: str = "10.111.34.200",
+        robot_ip: str = "",
         robot_tcp_port: int = 54321,
         monitor_port: int = 8056,
         response_enable: int = 0,
