@@ -547,6 +547,24 @@ class PoseBody(BaseModel):
     seed_q: Optional[list[float]] = Field(None, description="IK 初值关节角")
 
 
+class CalibrateFkBody(BaseModel):
+    q: list[float] = Field(..., description="关节角 rad（示教器/monitor）")
+    measured_xyz: Optional[list[float]] = Field(
+        None, min_length=3, max_length=3, description="实测末端位置 m；省略则仅返回模型 FK"
+    )
+    measured_rpy: Optional[list[float]] = Field(
+        None, min_length=3, max_length=3, description="实测末端姿态 rad；可与 xyz 同给"
+    )
+
+
+class VizCalibBody(BaseModel):
+    joint_offset_rad: Optional[list[float]] = Field(None, description="viz 关节偏移 rad")
+    joint_signs: Optional[list[float]] = Field(None, description="viz 关节符号")
+    mirror_y: Optional[bool] = None
+    joint_names: Optional[list[str]] = None
+    persist: bool = Field(True, description="写入构型 calibration.yaml")
+
+
 class ToolBody(BaseModel):
     enabled: bool = False
     name: str = "tool"

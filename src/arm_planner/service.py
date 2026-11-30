@@ -213,6 +213,131 @@ class PlanningService:
                 return robot.tool_dict()
             return robot.tool.to_dict()
 
+    def profile_calibration_path(self, profile_id: Optional[str] = None) -> Optional[Path]:
+        pid = profile_id if profile_id is not None else self.current_profile_id
+        if not pid:
+            return None
+        return profile_config_dir(str(pid)) / "calibration.yaml"
+
+    def get_calibration(self) -> dict[str, Any]:
+        from arm_planner.robot.calibration import (
+            audit_urdf_inertia,
+            resolve_robot_urdf_path,
+            tool_tcp_dict,
+            viz_calibration_dict,
+        )
+
+        with self._lock:
+            robot = self.robot
+            pid = self.current_profile_id
+            path = self.profile_calibration_path()
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        urdf = resolve_robot_urdf_path(robot)
+        stored = None
+        if path is not None and path.exists():
+            try:
+                with path.open("r", encoding="utf-8") as f:
+                    stored = yaml.safe_load(f) or {}
+            except OSError:
+                stored = None
+        return {
+            "profile_id": pid,
+            "store_path": str(path) if path else None,
+            "stored": stored,
+            "viz": viz_calibration_dict(robot),
+            "tool": tool_tcp_dict(robot),
+            "inertia": audit_urdf_inertia(urdf),
+        }
+
+    def calibrate_fk_check(
+        self,
+        q: list[float],
+        *,
+        measured_xyz: Optional[list[float]] = None,
+        measured_rpy: Optional[list[float]] = None,
+    ) -> dict[str, Any]:
+        from arm_planner.robot.calibration import fk_sample_error
+
+        with self._lock:
+            robot = self.robot
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        try:
+            return fk_sample_error(
+                robot, q, measured_xyz=measured_xyz, measured_rpy=measured_rpy
+            )
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+
+    def set_viz_calibration(
+        self, data: dict[str, Any], *, persist: bool = True
+    ) -> dict[str, Any]:
+        from arm_planner.robot.calibration import apply_viz_calibration
+
+        with self._lock:
+            robot = self.robot
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        try:
+            viz = apply_viz_calibration(robot, data)
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        out: dict[str, Any] = {"viz": viz}
+        if persist:
+            out["persisted_to"] = self.persist_calibration()
+        return out
+
+    def persist_calibration(self) -> Optional[str]:
+        """Write viz + tool TCP snapshot to profile calibration.yaml."""
+        from arm_planner.robot.calibration import tool_tcp_dict, viz_calibration_dict
+
+        with self._lock:
+            robot = self.robot
+            path = self.profile_calibration_path()
+        if robot is None:
+            raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        if path is None:
+            path = profile_config_dir("_default") / "calibration.yaml"
+        payload = {
+            "viz": viz_calibration_dict(robot),
+            "tool": tool_tcp_dict(robot),
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("w", encoding="utf-8") as f:
+                yaml.safe_dump(payload, f, allow_unicode=True, sort_keys=False)
+        except OSError as exc:
+            raise ServiceError("persist_failed", f"标定无法写入磁盘: {exc}", 500) from exc
+        return str(path)
+
+    def apply_stored_calibration(self) -> dict[str, Any]:
+        """Apply profile calibration.yaml onto the loaded robot (if present)."""
+        from arm_planner.robot.calibration import apply_viz_calibration
+
+        path = self.profile_calibration_path()
+        if path is None or not path.exists():
+            return {"applied": False, "reason": "no_store"}
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                data = yaml.safe_load(f) or {}
+        except OSError as exc:
+            return {"applied": False, "reason": f"read_failed: {exc}"}
+        with self._lock:
+            robot = self.robot
+        if robot is None:
+            return {"applied": False, "reason": "no_robot"}
+        applied: dict[str, Any] = {"applied": True, "path": str(path)}
+        viz = data.get("viz") if isinstance(data.get("viz"), dict) else None
+        if viz:
+            apply_viz_calibration(robot, viz)
+            applied["viz"] = True
+        tool = data.get("tool") if isinstance(data.get("tool"), dict) else None
+        if tool and hasattr(robot, "set_tool"):
+            robot.set_tool(tool)
+            applied["tool"] = True
+        return applied
+
     def load_plan_defaults(self, path: str | Path) -> dict[str, Any]:
         with Path(path).open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
@@ -265,11 +390,15 @@ class PlanningService:
     ) -> dict[str, Any]:
         if profile_id:
             self.set_current_profile(profile_id)
-        return {
+        out = {
             "robot": self.load_robot(robot_yaml),
             "scene": self.load_scene_with_override(scene_yaml, profile_id=profile_id),
             "defaults": self.load_plan_defaults(plan_yaml),
         }
+        cal = self.apply_stored_calibration()
+        if cal.get("applied"):
+            out["calibration"] = cal
+        return out
 
     def algorithms(self) -> list[str]:
         return list_algorithms()
@@ -919,15 +1048,33 @@ class PlanningService:
             seed = np.asarray(seed_q, dtype=float).reshape(-1)
             if seed.size != robot.dof:
                 raise ServiceError("validation_error", f"seed_q 维度必须为 {robot.dof}", 400)
+        from arm_planner.robot.pose_math import rot_log
+
         target = T_from_pose(xyz, rpy)
-        q, ok, residual = ik_numeric(robot, target, seed)
-        T = robot.endeffector(q)
-        return {
+        q_sol, ok, residual = ik_numeric(robot, target, seed)
+        # Failed IK must not silently replace a valid seed with a bad approx
+        # (GUI joint-space plan used to overwrite teach/demo q every run).
+        if ok or seed_q is None:
+            q_out = q_sol
+            kept_seed = False
+        else:
+            q_out = seed
+            kept_seed = True
+        T = robot.endeffector(q_out)
+        dp = target[:3, 3] - T[:3, 3]
+        dw = rot_log(target[:3, :3] @ T[:3, :3].T)
+        out: dict[str, Any] = {
             "ok": bool(ok),
-            "q": q.tolist(),
+            "q": q_out.tolist(),
             "residual": float(residual),
+            "pos_err_m": float(np.linalg.norm(dp)),
+            "rot_err_rad": float(np.linalg.norm(dw)),
             "pose": pose_from_T(T),
+            "kept_seed": bool(kept_seed),
         }
+        if kept_seed:
+            out["approx_q"] = q_sol.tolist()
+        return out
 
     def preview_fk(self, q: list[float]) -> dict[str, Any]:
         from arm_planner.robot.pose_math import pose_from_T

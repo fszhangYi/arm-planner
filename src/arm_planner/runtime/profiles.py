@@ -53,7 +53,7 @@ BUILTIN_PROFILES: list[dict[str, Any]] = [
             1.453126228625,
             -0.209177710852,
         ],
-        # Complex-cell detour pair for R5 A/B demo (直连被立柱/横梁挡住).
+        # R5 A/B demo: table+pillar blocks direct segment; OFF zigzag vs ON shortcut.
         "r5_demo_start_q": [3.07, -2.2113, 1.9974, -1.6662, 0.9643, -0.3457],
         "r5_demo_goal_q": [3.237, -1.6556, 2.5153, -1.4484, 1.7931, 0.1799],
         # Default dialect binding only — robot_ip must be set by user / client (never a lab IP).

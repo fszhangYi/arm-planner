@@ -61,6 +61,12 @@ def rot_log(R: np.ndarray) -> np.ndarray:
     return (th / (2.0 * math.sin(th))) * w
 
 
+def _pose_errors(target_T: np.ndarray, T: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    dp = target_T[:3, 3] - T[:3, 3]
+    dw = rot_log(target_T[:3, :3] @ T[:3, :3].T)
+    return dp, dw
+
+
 def ik_numeric(
     robot: Any,
     target_T: np.ndarray,
@@ -71,24 +77,41 @@ def ik_numeric(
     rot_w: float = 0.35,
     step: float = 1e-4,
     damp: float = 1e-3,
+    pos_tol: float = 1e-3,
+    rot_tol: float = 1e-2,
 ) -> tuple[np.ndarray, bool, float]:
-    """Damped least-squares IK (position + orientation). Returns q, ok, residual."""
+    """Damped least-squares IK (position + orientation). Returns q, ok, residual.
+
+    ``ok`` uses physical tolerances (default 1 mm / ~0.57°), not the weighted residual alone.
+    Seed is accepted immediately when already within tolerance (FK→UI→IK round-trip).
+    """
     q = np.asarray(seed_q, dtype=float).reshape(-1).copy()
     q = robot.clamp(q)
     target_T = np.asarray(target_T, dtype=float).reshape(4, 4)
+
+    def _pack(qq: np.ndarray) -> tuple[float, float, float, np.ndarray, np.ndarray]:
+        T = robot.endeffector(qq)
+        dp, dw = _pose_errors(target_T, T)
+        pos_err = float(np.linalg.norm(dp))
+        rot_err = float(np.linalg.norm(dw))
+        weighted = float(np.linalg.norm(np.concatenate([pos_w * dp, rot_w * dw])))
+        return weighted, pos_err, rot_err, dp, dw
+
     best_q = q.copy()
-    best_err = float("inf")
+    best_err, best_pos, best_rot, _, _ = _pack(best_q)
+    if best_pos <= pos_tol and best_rot <= rot_tol:
+        return best_q, True, best_err
+
     for _ in range(max_iters):
-        T = robot.endeffector(q)
-        dp = target_T[:3, 3] - T[:3, 3]
-        dw = rot_log(target_T[:3, :3] @ T[:3, :3].T)
-        err = np.concatenate([pos_w * dp, rot_w * dw])
-        nrm = float(np.linalg.norm(err))
-        if nrm < best_err:
-            best_err = nrm
+        weighted, pos_err, rot_err, dp, dw = _pack(q)
+        if weighted < best_err:
+            best_err = weighted
+            best_pos = pos_err
+            best_rot = rot_err
             best_q = q.copy()
-        if nrm < 1e-4:
-            return q, True, nrm
+        if pos_err <= pos_tol and rot_err <= rot_tol:
+            return q, True, weighted
+        T = robot.endeffector(q)
         J = np.zeros((6, q.size), dtype=float)
         for i in range(q.size):
             dq = np.zeros_like(q)
@@ -97,10 +120,13 @@ def ik_numeric(
             dpp = (Tp[:3, 3] - T[:3, 3]) / step
             dwp = rot_log(Tp[:3, :3] @ T[:3, :3].T) / step
             J[:, i] = np.concatenate([pos_w * dpp, rot_w * dwp])
+        err = np.concatenate([pos_w * dp, rot_w * dw])
         H = J.T @ J + damp * np.eye(q.size)
         try:
             dq = np.linalg.solve(H, J.T @ err)
         except np.linalg.LinAlgError:
             break
         q = robot.clamp(q + dq)
-    return best_q, best_err < 5e-3, best_err
+
+    ok = best_pos <= pos_tol and best_rot <= rot_tol
+    return best_q, ok, best_err

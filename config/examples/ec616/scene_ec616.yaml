@@ -1,6 +1,6 @@
 frame: world
 # mesh: EC616 URDF STL；自碰默认关（标定后再开）
-# 工位级障碍：挡住示教短直连以外的绕行空间，便于对比 R5 路径几何优化
+# R5 演示场景：仅桌面 + 单立柱挡在示教短直连上，绕行折线清晰，便于对比 path_optimize 开/关
 collision_mode: mesh
 check_self_collision: false
 obstacles:
@@ -8,76 +8,15 @@ obstacles:
   - id: table
     type: aabb
     pose:
-      xyz: [-0.50, -0.10, 0.05]
+      xyz: [-0.45, -0.05, 0.05]
       rpy: [0.0, 0.0, 0.0]
-    size: [0.35, 0.50, 0.10]
+    size: [0.40, 0.50, 0.08]
     enabled: true
-  # 双立柱 + 横梁：迫使关节折线绕行（R5 演示主障碍）
-  - id: pillar_a
+  # 单立柱：挡住 A↔B 直连，迫使 BiRRT 绕行；R5 再短路/光滑
+  - id: pillar
     type: aabb
     pose:
-      xyz: [-0.40, 0.0, 0.35]
+      xyz: [-0.38, -0.08, 0.38]
       rpy: [0.0, 0.0, 0.0]
-    size: [0.12, 0.12, 0.50]
-    enabled: true
-  - id: pillar_b
-    type: aabb
-    pose:
-      xyz: [-0.40, -0.25, 0.35]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.12, 0.12, 0.50]
-    enabled: true
-  - id: cross_beam
-    type: aabb
-    pose:
-      xyz: [-0.40, -0.12, 0.58]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.14, 0.40, 0.06]
-    enabled: true
-  # 侧向料架
-  - id: side_rack
-    type: aabb
-    pose:
-      xyz: [-0.25, 0.25, 0.30]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.30, 0.08, 0.40]
-    enabled: true
-  # 后方围板
-  - id: back_wall
-    type: aabb
-    pose:
-      xyz: [-0.75, 0.0, 0.40]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.05, 0.80, 0.70]
-    enabled: true
-  # 左右料箱
-  - id: tote_l
-    type: aabb
-    pose:
-      xyz: [-0.55, 0.25, 0.15]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.14, 0.14, 0.16]
-    enabled: true
-  - id: tote_r
-    type: aabb
-    pose:
-      xyz: [-0.55, -0.35, 0.15]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.14, 0.14, 0.16]
-    enabled: true
-  # 安全围栏条
-  - id: fence
-    type: aabb
-    pose:
-      xyz: [-0.15, -0.48, 0.28]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.55, 0.04, 0.35]
-    enabled: true
-  # 顶部横杆（限制过高抬升）
-  - id: overhead
-    type: aabb
-    pose:
-      xyz: [-0.42, -0.12, 0.88]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.36, 0.36, 0.04]
+    size: [0.12, 0.12, 0.55]
     enabled: true

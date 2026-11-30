@@ -1874,6 +1874,9 @@ async function syncPoseFromQ(which) {
   return res.pose;
 }
 
+/** true: plan/compare trust joint fields (FK→pose only). false: pose was edited → IK→joints. */
+let jointSpaceAuthority = true;
+
 async function syncQFromPose(which) {
   const pose = which === "start" ? readStartPose() : readGoalPose();
   if (!pose.xyz || pose.xyz.length < 3) return null;
@@ -1888,14 +1891,28 @@ async function syncQFromPose(which) {
   });
   document.getElementById(which === "start" ? "start" : "goal").value = fmtVec(res.q, 4);
   if (!res.ok) {
+    const kept = res.kept_seed ? "，已保留原关节角" : "，已用近似关节角";
     const msg =
       (which === "start" ? "起点" : "终点") +
       " IK 未完全收敛 (residual=" +
       Number(res.residual).toFixed(4) +
-      ")，已用近似关节角";
+      ")" +
+      kept;
     setStatus(msg, "warn");
   }
   return res;
+}
+
+/** Joint-space plan: refresh poses from q. Pose-edited: IK into q first. */
+async function syncEndpointsForPlan() {
+  if (jointSpaceAuthority) {
+    await syncPoseFromQ("start");
+    await syncPoseFromQ("goal");
+    return;
+  }
+  await syncQFromPose("start");
+  await syncQFromPose("goal");
+  jointSpaceAuthority = true;
 }
 
 async function previewArmAtStart(opts) {
@@ -3062,9 +3079,8 @@ async function runPlan() {
   setStatus("规划中…", "info");
   try {
     await pushTrajDefaults();
-    // Pose → IK → joints, then plan in joint space
-    await syncQFromPose("start");
-    await syncQFromPose("goal");
+    // Default joint-space: do not re-IK from possibly stale pose fields.
+    await syncEndpointsForPlan();
     drawEndpointPosesLive();
     if (!validatePlanInputs()) {
       setStatus("请修正起终点后重试", "warn");
@@ -3108,11 +3124,13 @@ function schedulePoseLiveUpdate(fromPoseEdit) {
     syncLock = true;
     try {
       if (fromPoseEdit) {
+        jointSpaceAuthority = false;
         await syncQFromPose("start");
         await syncQFromPose("goal");
         renderJointScales();
         await previewArmAtStart({ keepCamera: true });
       } else {
+        jointSpaceAuthority = true;
         await syncPoseFromQ("start");
         await syncPoseFromQ("goal");
         renderJointScales();
@@ -3131,9 +3149,11 @@ function schedulePoseLiveUpdate(fromPoseEdit) {
 ["startX", "startY", "startZ", "startRx", "startRy", "startRz", "goalX", "goalY", "goalZ", "goalRx", "goalRy", "goalRz"].forEach(function (id) {
   const el = document.getElementById(id);
   el.addEventListener("input", function () {
+    jointSpaceAuthority = false;
     schedulePoseLiveUpdate(true);
   });
   el.addEventListener("change", function () {
+    jointSpaceAuthority = false;
     schedulePoseLiveUpdate(true);
   });
 });
@@ -3145,10 +3165,12 @@ document.querySelectorAll("[data-copy-vec]").forEach(function (btn) {
 ["start", "goal"].forEach(function (id) {
   const el = document.getElementById(id);
   el.addEventListener("input", function () {
+    jointSpaceAuthority = true;
     renderJointScales();
     schedulePoseLiveUpdate(false);
   });
   el.addEventListener("change", function () {
+    jointSpaceAuthority = true;
     renderJointScales();
     schedulePoseLiveUpdate(false);
   });
@@ -3208,6 +3230,81 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
 });
 
 document.getElementById("btnRun").addEventListener("click", runPlan);
+(function bindR6Ui() {
+  const box = document.getElementById("r6ReportBox");
+  function setR6(text, kind) {
+    if (!box) return;
+    box.textContent = text || "";
+    box.className = "r5-report " + (kind === "ok" ? "" : "muted");
+  }
+  async function refreshR6() {
+    const cal = await api("/api/model/calibration");
+    const iner = cal.inertia || {};
+    const viz = cal.viz || {};
+    const lines = [
+      "profile=" + (cal.profile_id || "—"),
+      "viz offset=[" +
+        (viz.joint_offset_rad || [])
+          .map(function (v) {
+            return Number(v).toFixed(3);
+          })
+          .join(", ") +
+        "]",
+      "inertia: " + (iner.message || "—") + (iner.usable ? " · usable" : ""),
+      cal.store_path ? "store=" + cal.store_path : "store=—",
+    ];
+    setR6(lines.join("\n"), iner.usable ? "ok" : "off");
+    return cal;
+  }
+  const btnRef = document.getElementById("btnR6Refresh");
+  if (btnRef) {
+    btnRef.addEventListener("click", async function () {
+      try {
+        await refreshR6();
+        notify("已刷新 R6 标定快照", "ok");
+      } catch (e) {
+        notify(String(e.message || e), "err");
+      }
+    });
+  }
+  const btnFk = document.getElementById("btnR6FkCheck");
+  if (btnFk) {
+    btnFk.addEventListener("click", async function () {
+      try {
+        const q = parseVec(document.getElementById("start").value);
+        const pose = readStartPose();
+        const body = { q: q };
+        if (pose && pose.xyz && pose.xyz.length === 3) {
+          body.measured_xyz = pose.xyz;
+          body.measured_rpy = pose.rpy;
+        }
+        const rep = await api("/api/model/calibration/fk-check", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        setR6(rep.message || JSON.stringify(rep), rep.ok ? "ok" : "off");
+        notify(rep.message || "FK 核对完成", rep.ok ? "ok" : "warn");
+      } catch (e) {
+        notify(String(e.message || e), "err");
+      }
+    });
+  }
+  const btnPersist = document.getElementById("btnR6Persist");
+  if (btnPersist) {
+    btnPersist.addEventListener("click", async function () {
+      try {
+        const rep = await api("/api/model/calibration/persist", {
+          method: "POST",
+          body: "{}",
+        });
+        await refreshR6();
+        notify("已写入 " + (rep.persisted_to || "calibration.yaml"), "ok");
+      } catch (e) {
+        notify(String(e.message || e), "err");
+      }
+    });
+  }
+})();
 (function bindR5Ui() {
   const demoBtn = document.getElementById("btnR5DemoPose");
   const teachBtn = document.getElementById("btnR5TeachPose");
@@ -3255,8 +3352,8 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
         });
         await refreshModelScene();
         const n = (sc.obstacles || []).length;
-        notify("已恢复内置工位场景 · 障碍 " + n + " 个", "ok");
-        setStatus("内置工位场景已加载（" + n + " 障碍）", "ok");
+        notify("已恢复演示场景 · 障碍 " + n + " 个", "ok");
+        setStatus("演示场景已加载（" + n + " 障碍）", "ok");
       } catch (e) {
         notify(String(e.message || e), "err");
       }
@@ -3270,8 +3367,7 @@ document.getElementById("btnCompare").addEventListener("click", async function (
   setPlanning(true);
   document.getElementById("status").textContent = "对比中…";
   try {
-    await syncQFromPose("start");
-    await syncQFromPose("goal");
+    await syncEndpointsForPlan();
     const shared = collectPlanParams();
     delete shared.algorithm;
     const body = {
@@ -3614,6 +3710,7 @@ document.getElementById("btnExport").addEventListener("click", async function ()
 async function afterLoadJoints(startQ, goalQ, msg) {
   document.getElementById("start").value = startQ;
   document.getElementById("goal").value = goalQ;
+  jointSpaceAuthority = true;
   await syncPoseFromQ("start");
   await syncPoseFromQ("goal");
   renderJointScales();

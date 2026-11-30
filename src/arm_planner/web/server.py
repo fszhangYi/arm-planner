@@ -24,6 +24,7 @@ from arm_planner.service import PlanningService, ServiceError
 from arm_planner.web.api_models import (
     AdapterPreviewBody,
     ApiCatalogOut,
+    CalibrateFkBody,
     CaseDirBody,
     CompareBody,
     CompareSelectBody,
@@ -56,6 +57,7 @@ from arm_planner.web.api_models import (
     TrajectoryParamsBody,
     TrajectoryVerifyBody,
     VideoRecordBody,
+    VizCalibBody,
     WorkspaceVizOut,
 )
 from arm_planner.web.deps import get_service, set_service
@@ -81,7 +83,10 @@ PUBLIC_PREFIXES = (
 OPENAPI_TAGS = [
     {"name": "system", "description": "健康检查与服务目录"},
     {"name": "auth", "description": "登录会话（可关闭）"},
-    {"name": "model", "description": "机械臂模型、工具、FK/IK"},
+    {
+        "name": "model",
+        "description": "机械臂模型、工具、FK/IK、R6 标定（FK 核对 / viz / 惯性审计）",
+    },
     {"name": "scene", "description": "场景与障碍物（支持用户覆盖持久化）"},
     {"name": "plan", "description": "路径规划、多算法对比/切换、取消、导出、画布 FK"},
     {
@@ -1061,6 +1066,44 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.put("/api/model/tool", tags=["model"], summary="设置末端工具碰撞配置")
     def put_tool(body: ToolBody) -> dict[str, Any]:
         return get_service().set_tool(body.model_dump())
+
+    @app.get(
+        "/api/model/calibration",
+        tags=["model"],
+        summary="R6：读取标定快照（viz / TCP / 惯性审计）",
+    )
+    def get_calibration() -> dict[str, Any]:
+        return get_service().get_calibration()
+
+    @app.post(
+        "/api/model/calibration/fk-check",
+        tags=["model"],
+        summary="R6：模型 FK(q) 与实测位姿对比",
+    )
+    def calibrate_fk_check(body: CalibrateFkBody) -> dict[str, Any]:
+        return get_service().calibrate_fk_check(
+            body.q,
+            measured_xyz=body.measured_xyz,
+            measured_rpy=body.measured_rpy,
+        )
+
+    @app.put(
+        "/api/model/calibration/viz",
+        tags=["model"],
+        summary="R6：写入 viz 偏移（可选持久化）",
+    )
+    def put_viz_calibration(body: VizCalibBody) -> dict[str, Any]:
+        data = body.model_dump(exclude={"persist"}, exclude_none=True)
+        return get_service().set_viz_calibration(data, persist=bool(body.persist))
+
+    @app.post(
+        "/api/model/calibration/persist",
+        tags=["model"],
+        summary="R6：将当前 viz+TCP 写入构型 calibration.yaml",
+    )
+    def persist_calibration() -> dict[str, Any]:
+        path = get_service().persist_calibration()
+        return {"ok": True, "persisted_to": path}
 
     # ---- scene ----
     @app.get("/api/scene", tags=["scene"], summary="当前场景")

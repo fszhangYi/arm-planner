@@ -299,7 +299,7 @@
         <details class="adv" id="r5Params" open>
           <summary>R5 路径几何优化（定时之前）</summary>
           <p class="muted r5-hint">
-            改折线形状（短路 / 光滑 / 势场），不是再赋时。建议加载 EC616 后点「载入 R5 演示起终点」，再开关对比。
+            改折线形状（短路 / 光滑 / 势场），不是再赋时。EC616 演示场景为桌面+单立柱；载入演示起终点后开关 path_optimize 对比折线。
           </p>
           <div class="r5-checks">
             <label class="check"><input id="r5Enable" type="checkbox" checked /> 启用 path_optimize</label>
@@ -325,11 +325,26 @@
             <button type="button" id="btnR5TeachPose" class="btn ghost compact" title="恢复构型默认示教起终点">
               恢复示教起终点
             </button>
-            <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复 EC616 内置复杂工位场景">
-              恢复内置工位场景
+            <button type="button" id="btnR5ReloadScene" class="btn ghost compact" title="恢复 EC616 内置桌面+立柱演示场景">
+              恢复演示场景
             </button>
           </div>
           <div id="r5ReportBox" class="r5-report muted">规划后显示 R5 指标（路点数 / 长度 / 折角）。</div>
+        </details>
+
+        <details class="adv" id="r6Params">
+          <summary>R6 标定与模型核对（TCP / viz / 惯性）</summary>
+          <p class="muted r5-hint">
+            不重新发明 URDF/TCP：用已有模型做 FK↔实测对比、读写 viz 偏移，并审计 URDF 惯性是否可用于动力学。
+          </p>
+          <div class="row" style="margin-top:6px">
+            <button type="button" id="btnR6Refresh" class="btn compact">刷新标定快照</button>
+            <button type="button" id="btnR6FkCheck" class="btn ghost compact" title="用当前起点 q 与 Pose 栏位姿做 FK 核对">
+              FK 核对（起点）
+            </button>
+            <button type="button" id="btnR6Persist" class="btn ghost compact">持久化 viz+TCP</button>
+          </div>
+          <div id="r6ReportBox" class="r5-report muted">加载构型后可刷新 R6 快照。</div>
         </details>
 
         <details class="adv" id="extraParams">
