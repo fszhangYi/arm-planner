@@ -253,13 +253,28 @@ def parse_urdf_collision_meshes(
 
 
 def guess_cs66_urdf() -> Path | None:
-    from arm_planner.paths_models import sensors_arm_models_dir
+    from arm_planner.paths_models import models_mount_dir, sensors_arm_models_dir
 
-    root = sensors_arm_models_dir()
-    if root is None:
-        return None
-    p = root / "cs66" / "cs66.urdf"
-    return p if p.is_file() else None
+    for root in (models_mount_dir(), sensors_arm_models_dir()):
+        if root is None:
+            continue
+        p = root / "cs66" / "cs66.urdf"
+        if p.is_file():
+            return p
+    return None
+
+
+def guess_ec616_urdf() -> Path | None:
+    from arm_planner.paths_models import models_mount_dir, resolve_ec616_models_dir
+
+    for root in (resolve_ec616_models_dir(), models_mount_dir()):
+        if root is None:
+            continue
+        # resolve_ec616_models_dir already points at …/ec616
+        p = root / "ec616.urdf" if root.name == "ec616" else root / "ec616" / "ec616.urdf"
+        if p.is_file():
+            return p
+    return None
 
 
 def default_arm_chain_names(dof: int) -> list[str]:

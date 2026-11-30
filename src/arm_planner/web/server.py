@@ -102,7 +102,7 @@ API_DESCRIPTION = (
     "- OpenAPI JSON：[`/openapi.json`](/openapi.json)\n"
     "- 服务目录：[`GET /api`](/api)\n\n"
     "## 典型调用链\n\n"
-    "1. （可选）`POST /api/runtime/profiles` 创建机械臂构型；或 `POST /api/runtime/load-profile`（`demo_6r` | `elite_cs66` | 用户 id）\n"
+    "1. （可选）`POST /api/runtime/profiles` 创建机械臂构型；或 `POST /api/runtime/load-profile`（`demo_6r` | `elite_cs66` | `elite_ec616` | 用户 id）\n"
     "2. （可选）`PUT /api/model/tool`、`PUT /api/scene`（场景默认持久化到用户目录）\n"
     "3. `POST /api/plan/run` → 成功时**自动**生成时间轨迹\n"
     "4. `GET /api/plan/last` / `GET /api/plan/last/trajectory`\n"
@@ -272,6 +272,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/runtime/load-case",
                     "/api/runtime/load-examples",
                     "/api/runtime/load-cs66",
+                    "/api/runtime/load-ec616",
                     "/api/runtime/models-status",
                     "GET|PUT /api/runtime/planner-backend",
                     "/api/runtime/apply-config",
@@ -1047,7 +1048,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "按 DH/MDH 参数（或 from_path 导入 robot.yaml）创建**用户构型**，"
             "持久化到用户目录 `configs/user_profiles/<id>/`，"
             "随后可被 `GET/POST /api/runtime/profiles` 与 `load-profile` 使用。"
-            "不可覆盖内置 `demo_6r` / `elite_cs66`。"
+            "不可覆盖内置 `demo_6r` / `elite_cs66` / `elite_ec616`。"
         ),
     )
     def create_profile(body: CreateRobotProfileBody) -> dict[str, Any]:
@@ -1078,7 +1079,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         "/api/runtime/profiles/{profile_id}",
         tags=["runtime"],
         summary="删除用户机械臂构型",
-        description="仅可删除用户创建的构型；内置 demo_6r / elite_cs66 不可删。",
+        description="仅可删除用户创建的构型；内置 demo_6r / elite_cs66 / elite_ec616 不可删。",
     )
     def delete_profile(profile_id: str) -> dict[str, Any]:
         from arm_planner.runtime.profiles import delete_user_profile
@@ -1222,6 +1223,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def load_cs66() -> dict[str, Any]:
         return _load_profile("elite_cs66")
 
+    @app.post("/api/runtime/load-ec616", tags=["runtime"], summary="加载 EC616（兼容）")
+    def load_ec616() -> dict[str, Any]:
+        return _load_profile("elite_ec616")
+
     @app.get(
         "/api/runtime/planner-backend",
         tags=["runtime"],
@@ -1241,15 +1246,19 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
 
     @app.get("/api/runtime/models-status", tags=["runtime"], summary="外部模型资源状态")
     def models_status() -> dict[str, Any]:
-        from arm_planner.paths_models import sensors_arm_models_dir
+        from arm_planner.paths_models import models_mount_dir, resolve_ec616_models_dir
         from arm_planner.runtime.assets import SESSION_ASSETS
 
-        root = sensors_arm_models_dir()
+        root = models_mount_dir()
         return {
             "mounted": root is not None,
             "path": str(root) if root else None,
             "cs66_urdf": "/models/cs66/cs66.urdf"
             if root and (root / "cs66" / "cs66.urdf").is_file()
+            else None,
+            "ec616_urdf": "/models/ec616/ec616.urdf"
+            if resolve_ec616_models_dir() is not None
+            or (root and (root / "ec616" / "ec616.urdf").is_file())
             else None,
             "session_asset_roots": SESSION_ASSETS.roots(),
         }
@@ -1306,9 +1315,9 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             if folder.is_dir():
                 app.mount(f"/{name}", StaticFiles(directory=str(folder)), name=name)
 
-    from arm_planner.paths_models import sensors_arm_models_dir
+    from arm_planner.paths_models import models_mount_dir
 
-    models_root = sensors_arm_models_dir()
+    models_root = models_mount_dir()
     if models_root is not None:
         app.mount("/models", StaticFiles(directory=str(models_root)), name="models")
 
@@ -1347,22 +1356,17 @@ def run_uvicorn(host: str = "127.0.0.1", port: int = 7050, load_examples: bool =
 
         ex = examples_dir()
         try:
+            from arm_planner.runtime.profiles import builtin_bundle_paths
+
             last = read_last_profile_id() or "demo_6r"
-            if last == "elite_cs66":
-                case = ex / "cs66"
-                svc.load_examples_bundle(
-                    case / "robot_cs66.yaml",
-                    case / "scene_cs66.yaml",
-                    case / "plan_defaults.yaml",
-                    profile_id="elite_cs66",
-                )
-            else:
-                svc.load_examples_bundle(
-                    ex / "robot_dh_6r.yaml",
-                    ex / "scene_table.yaml",
-                    ex / "plan_defaults.yaml",
-                    profile_id="demo_6r",
-                )
+            try:
+                robot_y, scene_y, plan_y = builtin_bundle_paths(last)
+            except KeyError:
+                last = "demo_6r"
+                robot_y, scene_y, plan_y = builtin_bundle_paths(last)
+            svc.load_examples_bundle(
+                robot_y, scene_y, plan_y, profile_id=last
+            )
         except Exception:
             pass
     app = create_app(svc)

@@ -1,0 +1,5 @@
+frame: world
+# mesh: use EC616 URDF STL (Link1…Link6); self-collision off until calibrated
+collision_mode: mesh
+check_self_collision: false
+obstacles: []

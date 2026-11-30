@@ -108,13 +108,20 @@ class DHRobot:
         from arm_planner.robot.urdf_collision import (
             default_arm_chain_names,
             guess_cs66_urdf,
+            guess_ec616_urdf,
             parse_urdf_collision_meshes,
         )
 
         path = Path(urdf_path) if urdf_path else None
         if path is None or not path.is_file():
-            # Builtin CS66 only — temporary models must pass urdf_path explicitly.
-            path = guess_cs66_urdf() if "cs66" in self.name.lower() else None
+            # Builtin CS66 / EC616 — temporary models must pass urdf_path explicitly.
+            key = self.name.lower()
+            if "ec616" in key:
+                path = guess_ec616_urdf()
+            elif "cs66" in key:
+                path = guess_cs66_urdf()
+            else:
+                path = None
         if path is None or not path.is_file():
             self.warnings.append("urdf collision: no URDF path available")
             return False
@@ -476,9 +483,12 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         ),
         viz_mirror_y=bool(viz.get("mirror_y", False)),
     )
-    # Auto-attach: explicit urdf_path, or builtin CS66 fixed models.
+    # Auto-attach: explicit urdf_path, or builtin CS66 / EC616 fixed models.
     auto = bool(data.get("auto_load_collision_mesh", True))
-    if auto and (robot.urdf_path or "cs66" in robot.name.lower()):
+    name_l = robot.name.lower()
+    if auto and (
+        robot.urdf_path or "cs66" in name_l or "ec616" in name_l
+    ):
         robot.attach_urdf_collision(robot.urdf_path, mesh_unit=robot.mesh_unit)
     robot.refresh_tool_meshes()
     return robot

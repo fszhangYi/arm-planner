@@ -31,6 +31,29 @@ BUILTIN_PROFILES: list[dict[str, Any]] = [
         "start_q": [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060],
         "goal_q": [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061],
     },
+    {
+        "id": "elite_ec616",
+        "label": "Elite EC616",
+        "description": "精英 EC616 标准 DH 构型（内置 URDF/STL）",
+        "default": False,
+        "builtin": True,
+        "start_q": [
+            3.11804816198,
+            -2.044827751637,
+            2.061949431599,
+            -1.47262155637,
+            1.569749129244,
+            -0.047088983219,
+        ],
+        "goal_q": [
+            3.178000221786,
+            -2.180509647687,
+            1.852195762094,
+            -1.517022732541,
+            1.453126228625,
+            -0.209177710852,
+        ],
+    },
 ]
 
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,63}$")
@@ -117,6 +140,13 @@ def builtin_bundle_paths(profile_id: str) -> tuple[Path, Path, Path]:
         return (
             case / "robot_cs66.yaml",
             case / "scene_cs66.yaml",
+            case / "plan_defaults.yaml",
+        )
+    if profile_id == "elite_ec616":
+        case = ex / "ec616"
+        return (
+            case / "robot_ec616.yaml",
+            case / "scene_ec616.yaml",
             case / "plan_defaults.yaml",
         )
     raise KeyError(profile_id)

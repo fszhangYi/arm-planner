@@ -689,10 +689,25 @@ class PlanningService:
             if urdf is None:
                 urdf_path = getattr(self.robot, "urdf_path", None)
                 urdf = models_public_url(urdf_path) or SESSION_ASSETS.public_url(urdf_path)
-            # Builtin CS66 fixed URL
-            if urdf is None and sensors_arm_models_dir() is not None:
-                if "cs66" in str(name).lower() or name == "elite_cs66":
-                    urdf = "/models/cs66/cs66.urdf"
+            # Builtin CS66 / EC616 fixed URLs
+            if urdf is None:
+                from arm_planner.paths_models import (
+                    models_mount_dir,
+                    resolve_ec616_models_dir,
+                )
+
+                key = str(name).lower()
+                mount = models_mount_dir()
+                if "ec616" in key or name == "elite_ec616":
+                    if resolve_ec616_models_dir() is not None or (
+                        mount and (mount / "ec616" / "ec616.urdf").is_file()
+                    ):
+                        urdf = "/models/ec616/ec616.urdf"
+                elif "cs66" in key or name == "elite_cs66":
+                    if sensors_arm_models_dir() is not None or (
+                        mount and (mount / "cs66" / "cs66.urdf").is_file()
+                    ):
+                        urdf = "/models/cs66/cs66.urdf"
         return {
             "robot_name": name,
             "urdf": urdf,

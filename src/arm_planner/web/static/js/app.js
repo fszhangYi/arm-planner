@@ -738,7 +738,7 @@ function demoSleep(ms) {
 }
 
 function pickDemoProfileId() {
-  const prefer = ["elite_cs66", "demo_6r"];
+  const prefer = ["elite_cs66", "elite_ec616", "demo_6r"];
   for (let i = 0; i < prefer.length; i++) {
     if (profileCatalog.some(function (p) { return p.id === prefer[i]; })) {
       return prefer[i];
@@ -838,7 +838,8 @@ function waitDemoAdvance() {
 async function applyDemoScene(pid) {
   const demoScene = {
     frame: "world",
-    collision_mode: pid === "elite_cs66" ? "mesh" : "sphere_approx",
+    collision_mode:
+      pid === "elite_cs66" || pid === "elite_ec616" ? "mesh" : "sphere_approx",
     check_self_collision: pid === "elite_cs66",
     obstacles: [
       {
@@ -3499,7 +3500,10 @@ async function loadProfileById(profileId, opts) {
     const acc = loadAcceptState();
     acc.model = true;
     saveAcceptState(acc);
-    if (profile.id === "elite_cs66" && !opts.silent) {
+    if (
+      (profile.id === "elite_cs66" || profile.id === "elite_ec616") &&
+      !opts.silent
+    ) {
       document.querySelector('.tab[data-tab="viz"]').click();
     }
     await afterLoadJoints(

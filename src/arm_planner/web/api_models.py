@@ -102,7 +102,10 @@ class PathBody(BaseModel):
 
 
 class ProfileBody(BaseModel):
-    id: str = Field(..., description="构型 id：demo_6r | elite_cs66 | 用户创建 id")
+    id: str = Field(
+        ...,
+        description="构型 id：demo_6r | elite_cs66 | elite_ec616 | 用户创建 id",
+    )
 
 
 class DhRowBody(BaseModel):
@@ -117,7 +120,7 @@ class CreateRobotProfileBody(BaseModel):
 
     id: str = Field(
         ...,
-        description="构型 id（字母开头，字母数字_-，不可与内置 demo_6r/elite_cs66 冲突）",
+        description="构型 id（字母开头，字母数字_-，不可与内置 demo_6r/elite_cs66/elite_ec616 冲突）",
         examples=["my_6r"],
     )
     label: Optional[str] = Field(None, description="显示名；默认用 name/id")

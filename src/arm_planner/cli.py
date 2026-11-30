@@ -64,22 +64,17 @@ def main(argv: list[str] | None = None) -> int:
             from arm_planner.paths import read_last_profile_id
 
             ex = examples_dir()
+            from arm_planner.runtime.profiles import builtin_bundle_paths
+
             last = read_last_profile_id() or "demo_6r"
-            if last == "elite_cs66":
-                case = ex / "cs66"
-                svc.load_examples_bundle(
-                    case / "robot_cs66.yaml",
-                    case / "scene_cs66.yaml",
-                    case / "plan_defaults.yaml",
-                    profile_id="elite_cs66",
-                )
-            else:
-                svc.load_examples_bundle(
-                    ex / "robot_dh_6r.yaml",
-                    ex / "scene_table.yaml",
-                    ex / "plan_defaults.yaml",
-                    profile_id="demo_6r",
-                )
+            try:
+                robot_y, scene_y, plan_y = builtin_bundle_paths(last)
+            except KeyError:
+                last = "demo_6r"
+                robot_y, scene_y, plan_y = builtin_bundle_paths(last)
+            svc.load_examples_bundle(
+                robot_y, scene_y, plan_y, profile_id=last
+            )
         print(f"[arm-planner] GUI     http://{args.host}:{args.port}/")
         print(f"[arm-planner] Swagger http://{args.host}:{args.port}/docs")
         print(f"[arm-planner] API     http://{args.host}:{args.port}/api")

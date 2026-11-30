@@ -1,6 +1,6 @@
 """Tool / EOAT collision meshes (flange-fixed STL parts).
 
-Builtin CS66 EFG-C65 parts resolve from the fixed models mount.
+Builtin CS66 EFG-C65 and EC616 AG95 parts resolve from the fixed models mount.
 Any other tool (temporary robots) **must** pass explicit ``mesh_paths`` via API/YAML.
 """
 
@@ -12,7 +12,11 @@ from typing import Any, Optional, Sequence
 
 import numpy as np
 
-from arm_planner.paths_models import models_public_url, resolve_cs66_tool_meshes_dir
+from arm_planner.paths_models import (
+    models_public_url,
+    resolve_cs66_tool_meshes_dir,
+    resolve_ec616_tool_meshes_dir,
+)
 from arm_planner.robot.convex import convex_hull_vertices
 from arm_planner.robot.mesh_io import TriangleMesh, load_stl, world_obb_from_local_aabb
 from arm_planner.robot.pose_math import T_from_pose
@@ -27,6 +31,8 @@ DEFAULT_EFG_C65_MESHES = (
     "efg_c65_camera_bracket.STL",
     "efg_c65_camera_clamp.STL",
 )
+
+DEFAULT_EC616_AG95_MESHES = ("AG95.STL",)
 
 
 @dataclass
@@ -97,17 +103,26 @@ def _is_builtin_efg_tool(name: str) -> bool:
     return "efg" in key or "c65" in key or key in {"cs66_efg_c65", "cs66_efg", ""}
 
 
+def _is_builtin_ec616_tool(name: str) -> bool:
+    key = str(name or "").lower()
+    return "ag95" in key or "dahuan" in key or key in {"dahuan_ag95", "ec616_ag95"}
+
+
 def resolve_tool_mesh_dir(name: str | None = None) -> Path | None:
-    """Builtin EFG dir only; temporary tools use absolute mesh_paths."""
+    """Builtin EFG / AG95 dirs; temporary tools use absolute mesh_paths."""
     if _is_builtin_efg_tool(name or ""):
         return resolve_cs66_tool_meshes_dir()
+    if _is_builtin_ec616_tool(name or ""):
+        return resolve_ec616_tool_meshes_dir()
     return None
 
 
 def default_mesh_paths_for_tool(name: str) -> list[str]:
-    """Default filenames only for builtin CS66 EFG-C65; others must pass mesh_paths."""
+    """Default filenames for builtin tools; others must pass mesh_paths."""
     if _is_builtin_efg_tool(name):
         return list(DEFAULT_EFG_C65_MESHES)
+    if _is_builtin_ec616_tool(name):
+        return list(DEFAULT_EC616_AG95_MESHES)
     return []
 
 
@@ -123,7 +138,7 @@ def _build_fcl(geom: ToolMeshGeom) -> None:
 
 
 def _file_public_url(path: Path) -> str | None:
-    # Builtin CS66 under /models/cs66 only; everything else → session assets.
+    # Builtin under /models/cs66|ec616; everything else → session assets.
     url = models_public_url(path)
     if url:
         return url
