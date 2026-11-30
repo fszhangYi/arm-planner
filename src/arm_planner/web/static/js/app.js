@@ -2832,10 +2832,15 @@ function syncExecAdapterFields() {
   const id =
     (document.getElementById("execAdapterId") || {}).value || "cs66_servoj";
   const isTraj = id === "cs66_trajectory";
+  const isEc = id === "ec616_tt";
   const fServo = document.getElementById("execFieldServojTime");
   const fBlend = document.getElementById("execFieldBlend");
   const fStride = document.getElementById("execFieldStride");
-  if (fServo) fServo.hidden = isTraj;
+  if (fServo) {
+    fServo.hidden = isTraj;
+    const lab = fServo.querySelector(".exec-field-label");
+    if (lab) lab.textContent = isEc ? "tt_t" : "servoj_time";
+  }
   if (fBlend) fBlend.hidden = !isTraj;
   if (fStride) fStride.hidden = !isTraj;
 }
@@ -2865,6 +2870,8 @@ async function previewAdapterTranslation(opts) {
     if (adapterId === "cs66_trajectory") {
       body.blend_radius = blend;
       body.waypoint_stride = Math.max(1, stride | 0);
+    } else if (adapterId === "ec616_tt") {
+      body.tt_t = servojTime;
     } else {
       body.servoj_time = servojTime;
     }

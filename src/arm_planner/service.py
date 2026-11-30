@@ -1092,6 +1092,8 @@ class PlanningService:
         max_commands: int = 80,
         seed_joints_rad: Optional[list[float]] = None,
         servoj_time: Optional[float] = None,
+        tt_t: Optional[float] = None,
+        max_delta_deg: Optional[float] = None,
         stream_max_rad_s: Optional[float] = None,
         blend_radius: Optional[float] = None,
         waypoint_stride: Optional[int] = None,
@@ -1108,6 +1110,8 @@ class PlanningService:
         adapter = self.materialize_execution_adapter(
             adapter_id,
             servoj_time=servoj_time,
+            tt_t=tt_t,
+            max_delta_deg=max_delta_deg,
             stream_max_rad_s=stream_max_rad_s,
             blend_radius=blend_radius,
             waypoint_stride=waypoint_stride,
@@ -1208,9 +1212,11 @@ class PlanningService:
 
     def export_execution_contract(
         self,
-        adapter_id: str = "cs66_servoj",
+        adapter_id: Optional[str] = None,
         *,
         servoj_time: Optional[float] = None,
+        tt_t: Optional[float] = None,
+        max_delta_deg: Optional[float] = None,
         blend_radius: Optional[float] = None,
         waypoint_stride: Optional[int] = None,
         max_commands: int = 20000,
@@ -1223,6 +1229,8 @@ class PlanningService:
             include_commands=True,
             max_commands=max(8, int(max_commands)),
             servoj_time=servoj_time,
+            tt_t=tt_t,
+            max_delta_deg=max_delta_deg,
             blend_radius=blend_radius,
             waypoint_stride=waypoint_stride,
         )

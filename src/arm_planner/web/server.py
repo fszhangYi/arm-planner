@@ -498,6 +498,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             max_commands=body.max_commands,
             seed_joints_rad=body.seed_joints_rad,
             servoj_time=body.servoj_time,
+            tt_t=getattr(body, "tt_t", None),
+            max_delta_deg=getattr(body, "max_delta_deg", None),
             stream_max_rad_s=body.stream_max_rad_s,
             blend_radius=body.blend_radius,
             waypoint_stride=body.waypoint_stride,
@@ -513,6 +515,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         return get_service().export_execution_contract(
             body.adapter_id,
             servoj_time=body.servoj_time,
+            tt_t=getattr(body, "tt_t", None),
+            max_delta_deg=getattr(body, "max_delta_deg", None),
             blend_radius=body.blend_radius,
             waypoint_stride=body.waypoint_stride,
             max_commands=body.max_commands,

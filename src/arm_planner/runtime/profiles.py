@@ -53,6 +53,16 @@ BUILTIN_PROFILES: list[dict[str, Any]] = [
             1.453126228625,
             -0.209177710852,
         ],
+        # Default pull-mode binding (EC series — not CS writeServoj).
+        "adapter": {
+            "adapter_id": "ec616_tt",
+            "robot_ip": "10.111.34.200",
+            "robot_tcp_port": 54321,
+            "monitor_port": 8056,
+            "tt_t": 0.008,
+            "max_delta_deg": 2.0,
+            "notes": "builtin elite_ec616 → elite.EC TT stream",
+        },
     },
 ]
 

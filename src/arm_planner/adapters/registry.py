@@ -6,17 +6,24 @@ from typing import Any
 
 from arm_planner.adapters.cs66_servoj import Cs66ServojAdapter
 from arm_planner.adapters.cs66_trajectory import Cs66TrajectoryAdapter
+from arm_planner.adapters.ec616_tt import Ec616TtAdapter
 
 _CLASSES = {
     Cs66ServojAdapter.id: Cs66ServojAdapter,
     Cs66TrajectoryAdapter.id: Cs66TrajectoryAdapter,
+    Ec616TtAdapter.id: Ec616TtAdapter,
 }
 
 # Fields a profile may persist besides adapter_id (no executable payload).
 ADAPTER_OPT_KEYS = (
     "robot_ip",
     "primary_port",
+    "robot_tcp_port",
+    "monitor_port",
     "servoj_time",
+    "tt_t",
+    "max_delta_deg",
+    "response_enable",
     "stream_max_rad_s",
     "blend_radius",
     "waypoint_stride",

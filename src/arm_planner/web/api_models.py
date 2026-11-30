@@ -284,13 +284,22 @@ class ProfileAdapterBody(BaseModel):
 
     adapter_id: str = Field(
         ...,
-        description="已注册 adapter：cs66_servoj | cs66_trajectory",
+        description="已注册 adapter：cs66_servoj | cs66_trajectory | ec616_tt",
     )
     robot_ip: Optional[str] = Field(None, description="控臂客户端使用的机器人 IP（写入契约，服务端不连臂）")
     primary_port: Optional[int] = Field(
-        None, ge=1, le=65535, description="主端口，默认 30001"
+        None, ge=1, le=65535, description="CS 主端口，默认 30001"
+    )
+    robot_tcp_port: Optional[int] = Field(
+        None, ge=1, le=65535, description="EC TCP 端口，默认 54321"
+    )
+    monitor_port: Optional[int] = Field(
+        None, ge=1, le=65535, description="EC monitor 端口，默认 8056"
     )
     servoj_time: Optional[float] = Field(None, gt=0)
+    tt_t: Optional[float] = Field(None, gt=0, description="EC TT_init 周期 (s)")
+    max_delta_deg: Optional[float] = Field(None, gt=0, description="EC 单步最大 |Δq| (°)")
+    response_enable: Optional[int] = Field(None, description="EC TT_init response_enable")
     stream_max_rad_s: Optional[float] = Field(None, gt=0)
     blend_radius: Optional[float] = Field(None, ge=0)
     waypoint_stride: Optional[int] = Field(None, ge=1)
@@ -316,8 +325,14 @@ class AdapterPreviewBody(BaseModel):
     servoj_time: Optional[float] = Field(
         None, gt=0, description="cs66_servoj：覆盖 servoj 周期 (s)，默认 0.008"
     )
+    tt_t: Optional[float] = Field(
+        None, gt=0, description="ec616_tt：TT_init / 重采样周期 (s)"
+    )
+    max_delta_deg: Optional[float] = Field(
+        None, gt=0, description="ec616_tt：单步最大 |Δq| (°)"
+    )
     stream_max_rad_s: Optional[float] = Field(
-        None, gt=0, description="cs66_servoj：覆盖流式 |Δq|/dt 上限 (rad/s)"
+        None, gt=0, description="cs66_servoj / ec616_tt：覆盖流式 |Δq|/dt 上限 (rad/s)"
     )
     blend_radius: Optional[float] = Field(
         None, ge=0, description="cs66_trajectory：中间路点 blend_radius"
@@ -361,6 +376,8 @@ class ExecutionExportBody(BaseModel):
         None, description="省略则用当前构型已上传的 adapter，否则 cs66_servoj"
     )
     servoj_time: Optional[float] = Field(None, gt=0)
+    tt_t: Optional[float] = Field(None, gt=0)
+    max_delta_deg: Optional[float] = Field(None, gt=0)
     blend_radius: Optional[float] = Field(None, ge=0)
     waypoint_stride: Optional[int] = Field(None, ge=1)
     max_commands: int = Field(20000, ge=8, le=50000)

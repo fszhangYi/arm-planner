@@ -21,7 +21,7 @@ def nominal_from_commands(commands: Sequence[dict[str, Any]]) -> list[dict[str, 
     out: list[dict[str, Any]] = []
     for c in commands:
         op = str(c.get("op") or "")
-        if op not in {"writeServoj", "writeTrajectoryPoint"}:
+        if op not in {"writeServoj", "writeTrajectoryPoint", "tt_add_joint"}:
             continue
         q = _cmd_q(c)
         if q is None:
