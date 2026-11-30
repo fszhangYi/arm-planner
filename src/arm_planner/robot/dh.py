@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import yaml
@@ -433,8 +433,27 @@ def _rows_from_mdh(mdh: dict[str, Any]) -> list[dict[str, float]]:
     return rows
 
 
+def _resolve_robot_asset_path(raw: str | Path | None, *, base_dir: Path) -> Optional[str]:
+    """Absolutize mesh/URDF paths relative to the robot.yaml directory when needed."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    # Public/session URLs stay as-is.
+    if s.startswith("/api/") or s.startswith("/models/") or "://" in s:
+        return s
+    p = Path(s)
+    if not p.is_absolute():
+        p = (base_dir / p).resolve()
+    else:
+        p = p.resolve()
+    return str(p)
+
+
 def load_robot_yaml(path: str | Path) -> DHRobot:
     path = Path(path)
+    base_dir = path.resolve().parent
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     errors, warnings = _precheck(data)
@@ -451,6 +470,16 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         rows = list(data["dh"])
     viz = data.get("viz") if isinstance(data.get("viz"), dict) else {}
     link_names = data.get("urdf_link_names")
+    tool_raw = data.get("tool")
+    if isinstance(tool_raw, dict) and isinstance(tool_raw.get("mesh_paths"), list):
+        tool_raw = dict(tool_raw)
+        tool_raw["mesh_paths"] = [
+            _resolve_robot_asset_path(p, base_dir=base_dir) or str(p)
+            for p in tool_raw["mesh_paths"]
+            if str(p).strip()
+        ]
+    urdf_resolved = _resolve_robot_asset_path(data.get("urdf_path"), base_dir=base_dir)
+    viz_urdf_resolved = _resolve_robot_asset_path(viz.get("urdf"), base_dir=base_dir) if viz else None
     robot = DHRobot(
         name=str(data.get("name") or path.stem),
         joint_names=list(data["joint_names"]),
@@ -461,11 +490,11 @@ def load_robot_yaml(path: str | Path) -> DHRobot:
         warnings=warnings,
         source=source,
         convention=convention,
-        tool=tool_from_dict(data.get("tool")),
+        tool=tool_from_dict(tool_raw if isinstance(tool_raw, dict) else data.get("tool")),
         mesh_unit=str(data.get("mesh_unit") or "m"),
-        urdf_path=str(data["urdf_path"]) if data.get("urdf_path") else None,
+        urdf_path=urdf_resolved,
         urdf_link_names=[str(x) for x in link_names] if isinstance(link_names, list) else None,
-        viz_urdf=str(viz["urdf"]) if viz.get("urdf") else None,
+        viz_urdf=viz_urdf_resolved,
         viz_joint_names=(
             [str(x) for x in viz["joint_names"]]
             if isinstance(viz.get("joint_names"), list)
