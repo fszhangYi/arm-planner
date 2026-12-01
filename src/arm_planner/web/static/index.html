@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261201r8viz" />
+  <link rel="stylesheet" href="/css/app.css?v=20261201numinput" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -32,6 +32,10 @@
         </label>
         <button id="btnDemo" class="btn compact primary" type="button" title="分步演示：框出设置区并说明" aria-label="分步演示">演示</button>
         <button id="btnTopOptimizeCompare" class="btn compact" type="button" title="R5/R9 一键对比叠画（Ctrl+Shift+O）" aria-label="路径对比">路径对比</button>
+        <span id="panelExpandTop" class="panel-expand-top" hidden aria-label="展开侧栏">
+          <button type="button" id="btnExpandModel" class="btn compact panel-expand-btn" data-expand-col="model" hidden title="展开模型 / 场景">模型</button>
+          <button type="button" id="btnExpandPlan" class="btn compact panel-expand-btn" data-expand-col="plan" hidden title="展开规划">规划</button>
+        </span>
         <button id="btnAccept" class="btn compact" type="button" title="验收清单">验收</button>
         <button id="btnTheme" class="btn compact" type="button" title="切换浅色/深色主题" aria-label="切换主题">主题</button>
         <a class="btn compact" href="/docs" target="_blank" rel="noopener" title="Swagger API 文档">API</a>
@@ -56,9 +60,12 @@
       </div>
     </nav>
 
-    <main class="layout">
-      <section class="panel side-panel">
-        <h2><img class="icon" src="/icons/model.png" alt="" />模型 / 场景</h2>
+    <main class="layout" id="mainLayout">
+      <section class="panel side-panel" id="modelPanel" data-col="model">
+        <h2>
+          <span class="panel-title"><img class="icon" src="/icons/model.png" alt="" />模型 / 场景</span>
+          <button type="button" class="btn ghost compact panel-collapse-btn" data-collapse-col="model" title="收起模型栏" aria-label="收起模型栏">收起</button>
+        </h2>
 
         <div class="subhead"><img class="icon icon-sm" src="/icons/model.png" alt="" />机器人</div>
         <div id="modelCard" class="info-card">
@@ -164,8 +171,11 @@
         </details>
       </section>
 
-      <section class="panel" id="planPanel">
-        <h2><img class="icon" src="/icons/plan.png" alt="" />规划</h2>
+      <section class="panel" id="planPanel" data-col="plan">
+        <h2>
+          <span class="panel-title"><img class="icon" src="/icons/plan.png" alt="" />规划</span>
+          <button type="button" class="btn ghost compact panel-collapse-btn" data-collapse-col="plan" title="收起规划栏" aria-label="收起规划栏">收起</button>
+        </h2>
         <label>规划后端
           <select id="plannerBackend" title="python=当前实现；native=C++ DLL/pyd（L0+Bi-RRT）">
             <option value="python" selected>python（原生 Python）</option>
@@ -553,7 +563,7 @@
         </div>
       </section>
 
-      <section class="panel grow">
+      <section class="panel grow" id="resultPanel">
         <h2><img class="icon" src="/icons/viz.png" alt="" />结果</h2>
         <div class="tabs">
           <button class="tab" data-tab="metrics">
@@ -952,6 +962,6 @@
 
   <script src="/js/api.js?v=20261129p5"></script>
   <script src="/js/viz3d.js?v=20261129u3"></script>
-  <script src="/js/app.js?v=20261201r8viz"></script>
+  <script src="/js/app.js?v=20261201numinput"></script>
 </body>
 </html>

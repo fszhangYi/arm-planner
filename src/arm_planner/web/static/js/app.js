@@ -347,6 +347,90 @@ function applyTheme(theme) {
   }
 }
 
+function getSideCollapseState() {
+  const layout = document.getElementById("mainLayout");
+  return {
+    model: !!(layout && layout.classList.contains("col-hide-model")),
+    plan: !!(layout && layout.classList.contains("col-hide-plan")),
+  };
+}
+
+function syncPanelExpandRail(state) {
+  const top = document.getElementById("panelExpandTop");
+  if (!top) return;
+  const btnModel = top.querySelector('[data-expand-col="model"]');
+  const btnPlan = top.querySelector('[data-expand-col="plan"]');
+  if (btnModel) btnModel.hidden = !state.model;
+  if (btnPlan) btnPlan.hidden = !state.plan;
+  top.hidden = !(state.model || state.plan);
+}
+
+function applySideCollapse(state, opts) {
+  opts = opts || {};
+  const layout = document.getElementById("mainLayout");
+  const modelPanel = document.getElementById("modelPanel");
+  const planPanel = document.getElementById("planPanel");
+  if (!layout) return;
+  const next = {
+    model: !!state.model,
+    plan: !!state.plan,
+  };
+  layout.classList.toggle("col-hide-model", next.model);
+  layout.classList.toggle("col-hide-plan", next.plan);
+  if (modelPanel) modelPanel.classList.toggle("is-collapsed", next.model);
+  if (planPanel) planPanel.classList.toggle("is-collapsed", next.plan);
+  syncPanelExpandRail(next);
+  if (!opts.skipSave) {
+    savePrefs({ collapseModel: next.model, collapsePlan: next.plan });
+  }
+  if (window.ArmViz && ArmViz.resize) {
+    requestAnimationFrame(function () {
+      ArmViz.resize();
+      setTimeout(function () {
+        if (ArmViz.resize) ArmViz.resize();
+      }, 40);
+    });
+  }
+}
+
+function setSideCollapsed(col, collapsed) {
+  const cur = getSideCollapseState();
+  if (col === "model") cur.model = !!collapsed;
+  if (col === "plan") cur.plan = !!collapsed;
+  applySideCollapse(cur);
+}
+
+function wireSideCollapse() {
+  document.querySelectorAll("[data-collapse-col]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const col = btn.getAttribute("data-collapse-col");
+      if (!col) return;
+      setSideCollapsed(col, true);
+    });
+  });
+  document.querySelectorAll("[data-expand-col]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const col = btn.getAttribute("data-expand-col");
+      if (!col) return;
+      setSideCollapsed(col, false);
+    });
+  });
+}
+
+/** Block mouse-wheel from nudging focused/hovered number inputs. */
+function wireDisableNumberWheel() {
+  document.addEventListener(
+    "wheel",
+    function (ev) {
+      const t = ev.target;
+      if (!t || t.tagName !== "INPUT") return;
+      if (String(t.type || "").toLowerCase() !== "number") return;
+      ev.preventDefault();
+    },
+    { passive: false, capture: true }
+  );
+}
+
 function restoreUiPrefs() {
   const p = loadPrefs();
   if (p.theme) applyTheme(p.theme);
@@ -367,6 +451,10 @@ function restoreUiPrefs() {
       cb.checked = p.recordCams.indexOf(cb.value) >= 0;
     });
   }
+  applySideCollapse(
+    { model: !!p.collapseModel, plan: !!p.collapsePlan },
+    { skipSave: true }
+  );
 }
 
 function persistRecordPrefs() {
@@ -5030,6 +5118,8 @@ function wireR8Panel() {
     el.addEventListener("change", scheduleToolLiveUpdate);
   });
   await refreshHealth();
+  wireSideCollapse();
+  wireDisableNumberWheel();
   wireR8Panel();
   refreshR8Status().then(function () { return previewR8Command(); }).catch(function () {});
   await loadAlgorithms();

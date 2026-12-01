@@ -336,9 +336,34 @@ html, body {
   align-items: stretch;
   overflow: hidden;
 }
+/* Collapsed side columns leave no empty grid track / gap stub */
+.layout.col-hide-model {
+  grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+}
+.layout.col-hide-plan {
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+}
+.layout.col-hide-model.col-hide-plan {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.panel.is-collapsed {
+  display: none !important;
+}
 @media (min-width: 1400px) {
   .layout {
     grid-template-columns: 280px 300px minmax(0, 1fr);
+  }
+  .layout.col-hide-model {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .layout.col-hide-plan {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .layout.col-hide-model.col-hide-plan {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 1100px) {
@@ -351,12 +376,22 @@ html, body {
     max-height: none;
     overflow: visible;
   }
-  .layout {
+  .layout,
+  .layout.col-hide-model,
+  .layout.col-hide-plan,
+  .layout.col-hide-model.col-hide-plan {
     grid-template-columns: 1fr;
     overflow: visible;
+    gap: 10px;
   }
-  .layout > .panel {
+  .layout > .panel:not(.is-collapsed) {
     max-height: min(70vh, 720px);
+  }
+  .layout.col-hide-model.col-hide-plan {
+    gap: 0;
+  }
+  .layout.col-hide-model.col-hide-plan > .panel.grow {
+    max-height: none;
   }
 }
 
@@ -405,9 +440,65 @@ html, body {
   scrollbar-gutter: stable;
 }
 .panel.grow {
+  position: relative;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.panel-collapse-btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11px;
+  padding: 2px 8px;
+  opacity: 0.75;
+}
+.panel-collapse-btn:hover {
+  opacity: 1;
+}
+.panel-expand-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.panel-expand-top[hidden] {
+  display: none !important;
+}
+.panel-expand-btn {
+  --expand-accent: #f0b429;
+  --expand-accent-soft: rgba(240, 180, 41, 0.18);
+  color: var(--expand-accent) !important;
+  border-color: rgba(240, 180, 41, 0.55) !important;
+  background: var(--expand-accent-soft) !important;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.12), 0 0 12px rgba(240, 180, 41, 0.18);
+}
+.panel-expand-btn:hover {
+  color: #ffe08a !important;
+  border-color: rgba(240, 180, 41, 0.85) !important;
+  background: rgba(240, 180, 41, 0.28) !important;
+  box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.2), 0 0 16px rgba(240, 180, 41, 0.28);
+}
+.panel-expand-btn[hidden] {
+  display: none !important;
+}
+html[data-theme="light"] .panel-expand-btn {
+  --expand-accent: #b45309;
+  --expand-accent-soft: rgba(180, 83, 9, 0.12);
+  color: #b45309 !important;
+  border-color: rgba(180, 83, 9, 0.45) !important;
+}
+html[data-theme="light"] .panel-expand-btn:hover {
+  color: #92400e !important;
+  background: rgba(180, 83, 9, 0.2) !important;
 }
 .panel.grow > .tabs {
   flex: 0 0 auto;
@@ -429,7 +520,7 @@ html, body {
 .panel h2 {
   margin: 0 0 12px; font-size: 12px; letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--muted); font-weight: 600;
-  display: flex; align-items: center; gap: 2px;
+  display: flex; align-items: center; gap: 8px;
   flex: 0 0 auto;
 }
 label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
@@ -438,6 +529,18 @@ input, select {
   background: var(--input-bg); color: var(--text);
   border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; font: 13px var(--mono);
+}
+/* Number fields: drop OS spinner chrome (clashes with dark/light lab UI) */
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  display: none;
 }
 .row { display: flex; gap: 8px; margin-top: 8px; }
 /* Sidebar action groups: stack full-width so compact buttons never clip */
