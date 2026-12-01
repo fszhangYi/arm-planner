@@ -51,6 +51,9 @@
   let pendingUrdf = null;
   let loadToken = 0;
   let urdfReadyWaiters = [];
+  // Last pose we want on the mesh (start preview / plan frame). Survives async URDF load
+  // when preserveRoutes skips writing `frames` (otherwise mesh stays at URDF zero).
+  let lastDisplayFrame = null;
 
   let playbackSpeed = 1;
   let playbackPaused = false;
@@ -1401,10 +1404,16 @@
         setVizEmpty(false);
         setHint("已加载网格 " + pathOnly + " · 拖拽旋转 / 滚轮缩放");
         notifyUrdfReady();
-        if (frames.length) {
-          // Re-apply full frame so tool mesh can snap to URDF EOAT link.
-          applyFrame(frames[frameIndex] || frames[0]);
-          if (!userLockedView && !cameraFitted) fitCamera(frames[0].links);
+        // Prefer last explicit display pose (e.g. start_q preview with preserveRoutes).
+        // Falling back to playback `frames` alone left the mesh at URDF zeros after load.
+        const paintFr =
+          lastDisplayFrame ||
+          (frames.length ? frames[frameIndex] || frames[0] : null);
+        if (paintFr) {
+          applyFrame(paintFr);
+          if (!userLockedView && !cameraFitted && paintFr.links) {
+            fitCamera(paintFr.links);
+          }
         }
       },
       undefined,
@@ -1796,6 +1805,7 @@
         : null;
 
     if (poseFrame) {
+      lastDisplayFrame = poseFrame;
       applyFrame(poseFrame);
       // Keep already-loaded STL/URDF when caller omits / leaves `urdf` undefined
       // (R8 MoveIt overlay used to wipe meshes by redrawing without urdf).
@@ -2201,6 +2211,65 @@
     });
   }
 
+  /**
+   * Capture the current live canvas view as a PNG Blob (WYSIWYG).
+   * Returns null if the renderer is not ready.
+   */
+  function captureSnapshotBlob(opts) {
+    opts = opts || {};
+    if (!renderer || !scene || camera == null) return null;
+    if (controls) controls.update();
+    renderer.render(scene, camera);
+    const mime = opts.mime || "image/png";
+    const quality = opts.quality != null ? opts.quality : undefined;
+    try {
+      const dataUrl = renderer.domElement.toDataURL(mime, quality);
+      if (!dataUrl || dataUrl === "data:,") return null;
+      const comma = dataUrl.indexOf(",");
+      const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    } catch (e) {
+      console.warn("captureSnapshotBlob failed", e);
+      return null;
+    }
+  }
+
+  /** Trigger a browser download of the current canvas as PNG. */
+  function downloadSnapshot(filename) {
+    const blob = captureSnapshotBlob({ mime: "image/png" });
+    if (!blob) return { ok: false, reason: "capture_failed" };
+    const stamp = new Date();
+    const pad = function (n) {
+      return n < 10 ? "0" + n : String(n);
+    };
+    const name =
+      filename ||
+      "arm-planner-canvas-" +
+        stamp.getFullYear() +
+        pad(stamp.getMonth() + 1) +
+        pad(stamp.getDate()) +
+        "-" +
+        pad(stamp.getHours()) +
+        pad(stamp.getMinutes()) +
+        pad(stamp.getSeconds()) +
+        ".png";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 2000);
+    return { ok: true, filename: name, bytes: blob.size };
+  }
+
   global.ArmViz = {
     init: init,
     resize: resize,
@@ -2227,6 +2296,8 @@
     restartPlayback: restartPlayback,
     getPlaybackProgress: getPlaybackProgress,
     capturePlaybackFrames: capturePlaybackFrames,
+    captureSnapshotBlob: captureSnapshotBlob,
+    downloadSnapshot: downloadSnapshot,
     whenUrdfReady: whenUrdfReady,
     whenToolMeshReady: whenToolMeshReady,
     setDrawMode: setDrawMode,

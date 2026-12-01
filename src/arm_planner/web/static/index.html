@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261201r8cmdmodal1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261201snap1" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -235,10 +235,10 @@
         <details class="adv">
           <summary>关节空间 q（由 Pose IK/FK 同步）</summary>
           <label>起点 q
-            <input id="start" class="mono" value="0,0,0,0,0,0" />
+            <input id="start" class="mono" value="3.1180,-2.0448,2.0619,-1.4726,1.5697,-0.0471" />
           </label>
           <label>终点 q
-            <input id="goal" class="mono" value="-0.6,0.3,0.2,-0.2,0.4,0.1" />
+            <input id="goal" class="mono" value="3.1780,-2.1805,1.8522,-1.5170,1.4531,-0.2092" />
           </label>
         </details>
 
@@ -513,13 +513,12 @@
           </div>
           <div id="r8Panel" class="r8-panel-body">
             <p class="muted plan-section-hint">
-              代替终端跑 <code>ec616_moveit_ws</code>：改参数 → 看原始命令 → 执行。
-              不替代本栏「规划」；需本机 Foxy + 已 build 的 MoveIt 包。
+              打开 <strong>MotionPlanning 设置</strong>：无头规划，或同步到 RViz 再拉回结果。需 Foxy + <code>ec616_moveit_ws</code>。
             </p>
             <div class="r8-status-row">
               <span id="r8StatusPill" class="pill warn">R8 …</span>
-              <button type="button" id="btnR8Refresh" class="btn ghost compact">刷新状态 / 命令</button>
-              <button type="button" id="btnR8PullPath" class="btn primary compact" title="读取 RViz /display_planned_path 锁存并画到 MoveIt 图层（与下方「拉取」相同）">同步 RViz 结果</button>
+              <button type="button" id="btnR8OpenMp" class="btn primary compact" title="打开类似 RViz MotionPlanning 的设置面板">MotionPlanning 设置</button>
+              <button type="button" id="btnR8Refresh" class="btn ghost compact">刷新状态</button>
               <button type="button" id="btnR8ClearViz" class="btn ghost compact">清除 MoveIt 图层</button>
             </div>
             <div id="r8GateBanner" class="r8-gate-banner muted" hidden></div>
@@ -548,7 +547,7 @@
               <label class="check r8-check"><input id="r8ForceRelaunch" type="checkbox" /> 重启 move</label>
               <label class="check r8-check"><input id="r8ShowViz" type="checkbox" checked /> 绘制到画布</label>
             </div>
-            <p class="muted r8-sync-hint">启动 RViz 后自动同步前端起点/终点/场景；之后改完关节或障碍可点「同步到 RViz」。规划/对照也会带同步。</p>
+            <p class="muted r8-sync-hint">下方为命令级调试；日常请用上方设置面板。</p>
 
             <div class="r8-action-list">
               <div class="r8-action" data-r8-action="launch">
@@ -566,7 +565,7 @@
               <div class="r8-action" data-r8-action="pull_path">
                 <span class="r8-action-title">同步 RViz 结果</span>
                 <button type="button" class="btn ghost compact" data-r8-cmd="pull_path" title="查看拉取命令">查看命令</button>
-                <button type="button" class="btn primary compact" data-r8-run="pull_path">拉取</button>
+                <button type="button" id="btnR8PullPath" class="btn primary compact" data-r8-run="pull_path">拉取</button>
                 <textarea id="r8CmdPullPath" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
               </div>
               <div class="r8-action" data-r8-action="status">
@@ -595,7 +594,7 @@
               </div>
             </div>
 
-            <div id="r8VizHint" class="muted r8-viz-hint">建议：启动（自动同步）→ 改参数后点「同步到 RViz」→ 规划/对照。紫线=MoveIt，青虚线=本仓对照。</div>
+            <div id="r8VizHint" class="muted r8-viz-hint">打开「MotionPlanning 设置」完成配置后执行。紫线=MoveIt；RViz 路径需先同步再拉回结果。</div>
             <pre id="r8Log" class="mono r8-log muted">尚未执行。</pre>
           </div>
         </div>
@@ -772,6 +771,9 @@
                 <span class="inline-label">高度 z</span>
                 <input id="drawHeight" type="number" min="0.02" max="1.2" step="0.02" value="0.12" />
               </label>
+              <button id="btnCanvasSnapshot" class="btn compact" type="button" title="将当前三维画面保存为 PNG 并下载">
+                <img class="icon" src="/icons/export.png" alt="" />快照
+              </button>
               <button id="btnRecordOpen" class="btn compact" type="button" title="导出多机位 MP4 录像">录像</button>
             </div>
             <div id="recordPanel" class="record-panel" hidden>
@@ -936,12 +938,207 @@
           </ol>
         </div>
       </div>
-      <p class="muted help-note">中栏自上而下：构型核对(R6) → 规划参数 →「规划」流水线 → 栏底 R5/R9 叠画与 <strong>R8 MoveIt</strong>（Linux：启动→同步→规划/「同步 RViz 结果」）。图层：本地路径 / 本地轨迹 / MoveIt 可单独开关。全部能力见 Swagger <code>/docs</code>。</p>
+      <p class="muted help-note">中栏自上而下：构型核对(R6) → 规划参数 →「规划」流水线 → 栏底 R5/R9 叠画与 <strong>R8 MoveIt</strong>（Linux：MotionPlanning 设置 → 无头规划，或同步到 RViz 再拉回结果）。图层：本地路径 / 本地轨迹 / MoveIt 可单独开关。全部能力见 Swagger <code>/docs</code>。</p>
       <div class="modal-actions">
         <button type="button" class="btn" id="btnHelpDemo">跑一遍演示</button>
         <span class="modal-spacer"></span>
         <button type="button" class="btn primary" data-help-close>知道了</button>
       </div>
+    </div>
+  </div>
+
+
+  <div id="r8MpModal" class="modal" hidden>
+    <div class="modal-backdrop" data-r8-mp-close></div>
+    <div class="modal-card r8-mp-card" role="dialog" aria-modal="true" aria-labelledby="r8MpTitle">
+      <header class="r8-mp-header">
+        <div class="r8-mp-title-row">
+          <h3 id="r8MpTitle">MotionPlanning</h3>
+          <span class="muted r8-mp-sub">无头规划 · 同步 RViz · 拉回结果</span>
+        </div>
+        <nav class="r8-mp-tabs" role="tablist" aria-label="MotionPlanning sections">
+          <button type="button" class="r8-mp-tab is-active" data-r8-mp-tab="query" role="tab" aria-selected="true">Query</button>
+          <button type="button" class="r8-mp-tab" data-r8-mp-tab="planning" role="tab" aria-selected="false">Planning</button>
+          <button type="button" class="r8-mp-tab" data-r8-mp-tab="scene" role="tab" aria-selected="false">Scene &amp; IO</button>
+        </nav>
+        <button type="button" class="btn ghost compact r8-mp-close" data-r8-mp-close aria-label="关闭">关闭</button>
+      </header>
+
+      <div class="r8-mp-body">
+        <section class="r8-mp-pane is-active" data-r8-mp-pane="query" role="tabpanel">
+          <div class="r8-mp-toolbar">
+            <label class="r8-mp-field"><span class="r8-mp-fl">Group</span>
+              <select id="r8MpGroup"><option value="arm" selected>arm</option></select>
+            </label>
+            <label class="r8-mp-field"><span class="r8-mp-fl">Goal</span>
+              <select id="r8MpGoalType">
+                <option value="joint" selected>Joint</option>
+                <option value="pose" disabled>Pose（未接）</option>
+              </select>
+            </label>
+            <label class="r8-mp-field r8-mp-field-grow"><span class="r8-mp-fl">Tip link</span>
+              <input id="r8MpTipLink" class="mono" value="Link6" />
+            </label>
+            <label class="r8-mp-check"><input id="r8MpApproxIk" type="checkbox" /><span>Approx IK</span></label>
+            <span class="r8-mp-toolbar-gap"></span>
+            <button type="button" class="btn compact" id="btnR8MpSwapSG">互换 S↔G</button>
+            <button type="button" class="btn compact" id="btnR8MpCopyStoG">S→G</button>
+            <button type="button" class="btn compact" id="btnR8MpCopyGtoS">G→S</button>
+            <span id="r8MpSceneHint" class="muted r8-mp-scene-hint">场景：—</span>
+          </div>
+
+          <div class="r8-mp-query">
+            <div class="r8-mp-state">
+              <div class="r8-mp-state-head">
+                <h4>Start</h4>
+                <div class="r8-mp-mini-actions">
+                  <button type="button" class="btn ghost compact" id="btnR8MpImportStart">主栏</button>
+                  <button type="button" class="btn ghost compact" id="btnR8MpRandStart">随机</button>
+                  <button type="button" class="btn ghost compact" id="btnR8MpExportStart">写回</button>
+                </div>
+              </div>
+              <div class="r8-mp-joints" id="r8MpStartJoints"></div>
+            </div>
+            <div class="r8-mp-state">
+              <div class="r8-mp-state-head">
+                <h4>Goal</h4>
+                <div class="r8-mp-mini-actions">
+                  <button type="button" class="btn ghost compact" id="btnR8MpImportGoal">主栏</button>
+                  <button type="button" class="btn ghost compact" id="btnR8MpRandGoal">随机</button>
+                  <button type="button" class="btn ghost compact" id="btnR8MpExportGoal">写回</button>
+                </div>
+              </div>
+              <div class="r8-mp-joints" id="r8MpGoalJoints"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="r8-mp-pane" data-r8-mp-pane="planning" role="tabpanel" hidden>
+          <div class="r8-mp-section">
+            <div class="r8-mp-section-h">Planner</div>
+            <div class="r8-mp-fields r8-mp-fields-8">
+              <label class="r8-mp-field"><span class="r8-mp-fl">Pipeline</span>
+                <select id="r8MpPipeline">
+                  <option value="ompl" selected>OMPL</option>
+                  <option value="chomp" disabled>CHOMP（未接）</option>
+                  <option value="pilz" disabled>Pilz（未接）</option>
+                </select>
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Planner</span>
+                <select id="r8MpPlannerId">
+                  <option value="RRTConnectkConfigDefault">RRTConnect</option>
+                  <option value="RRTstarkConfigDefault">RRTstar</option>
+                  <option value="RRTkConfigDefault">RRT</option>
+                  <option value="PRMkConfigDefault">PRM</option>
+                </select>
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Attempts</span>
+                <input id="r8MpAttempts" type="number" value="4" min="1" max="32" step="1" />
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Time (s)</span>
+                <input id="r8MpPlanningTime" type="number" value="10" min="0.5" max="120" step="0.5" />
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Vel scale</span>
+                <input id="r8MpVelScale" type="number" value="1" min="0.01" max="1" step="0.05" />
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Acc scale</span>
+                <input id="r8MpAccScale" type="number" value="1" min="0.01" max="1" step="0.05" />
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Goal tol (rad)</span>
+                <input id="r8MpGoalTol" type="number" value="0.01" min="0.0001" max="0.5" step="0.001" />
+              </label>
+              <label class="r8-mp-field"><span class="r8-mp-fl">Longest seg</span>
+                <input id="r8MpLongestSeg" type="number" value="0.005" min="0.0001" max="0.1" step="0.001" title="写入请求；OMPL yaml 默认 0.005" />
+              </label>
+            </div>
+          </div>
+
+          <div class="r8-mp-section r8-mp-section-split">
+            <div class="r8-mp-ws-block">
+              <div class="r8-mp-section-h">Workspace (m)</div>
+              <table class="r8-mp-ws-table">
+                <thead>
+                  <tr><th></th><th>X</th><th>Y</th><th>Z</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">min</th>
+                    <td><input id="r8MpWsMinX" type="number" step="0.01" value="-1.5" /></td>
+                    <td><input id="r8MpWsMinY" type="number" step="0.01" value="-1.5" /></td>
+                    <td><input id="r8MpWsMinZ" type="number" step="0.01" value="-0.2" /></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">max</th>
+                    <td><input id="r8MpWsMaxX" type="number" step="0.01" value="1.5" /></td>
+                    <td><input id="r8MpWsMaxY" type="number" step="0.01" value="1.5" /></td>
+                    <td><input id="r8MpWsMaxZ" type="number" step="0.01" value="1.8" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="r8-mp-opt-block">
+              <div class="r8-mp-section-h">Options</div>
+              <div class="r8-mp-checks">
+                <label class="r8-mp-check"><input id="r8MpReplan" type="checkbox" /><span>Allow replan</span></label>
+                <label class="r8-mp-check"><input id="r8MpLookAround" type="checkbox" disabled /><span>Look around（未接）</span></label>
+                <label class="r8-mp-check"><input id="r8MpCartesian" type="checkbox" disabled /><span>Cartesian（未接）</span></label>
+                <label class="r8-mp-check"><input id="r8MpConstraints" type="checkbox" disabled /><span>Path constraints（未接）</span></label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="r8-mp-pane" data-r8-mp-pane="scene" role="tabpanel" hidden>
+          <div class="r8-mp-section">
+            <div class="r8-mp-section-h">Paths &amp; runtime</div>
+            <div class="r8-mp-path-rows">
+              <label class="r8-mp-path"><span class="r8-mp-fl">ec616_moveit_ws</span>
+                <input id="r8MpWorkspace" class="mono" placeholder="空 = 自动同级目录" />
+              </label>
+              <label class="r8-mp-path"><span class="r8-mp-fl">Plan out</span>
+                <input id="r8MpOutPath" class="mono" value="/tmp/ec616_r5_moveit.json" />
+              </label>
+              <label class="r8-mp-path"><span class="r8-mp-fl">Compare out</span>
+                <input id="r8MpCompareOut" class="mono" value="/tmp/ec616_r8_compare.json" />
+              </label>
+              <label class="r8-mp-path"><span class="r8-mp-fl">Planner base</span>
+                <input id="r8MpPlannerBase" class="mono" value="http://127.0.0.1:7050" />
+              </label>
+              <div class="r8-mp-path-pair">
+                <label class="r8-mp-path"><span class="r8-mp-fl">Timeout (s)</span>
+                  <input id="r8MpTimeout" type="number" value="90" min="10" max="600" step="5" />
+                </label>
+                <label class="r8-mp-path r8-mp-path-grow"><span class="r8-mp-fl">Latched path</span>
+                  <input id="r8MpLatch" class="mono" value="/tmp/ec616_last_display_path.json" readonly />
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="r8-mp-section">
+            <div class="r8-mp-section-h">Sync / viz flags</div>
+            <div class="r8-mp-checks r8-mp-checks-row">
+              <label class="r8-mp-check"><input id="r8MpSyncScene" type="checkbox" checked /><span>Publish canvas obstacles</span></label>
+              <label class="r8-mp-check"><input id="r8MpSkipScene" type="checkbox" /><span>Skip scene apply</span></label>
+              <label class="r8-mp-check"><input id="r8MpShowViz" type="checkbox" checked /><span>Paint on canvas</span></label>
+              <label class="r8-mp-check"><input id="r8MpUseRviz" type="checkbox" /><span>Launch with RViz</span></label>
+              <label class="r8-mp-check"><input id="r8MpForceRelaunch" type="checkbox" /><span>Force relaunch</span></label>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="r8-mp-footer">
+        <pre id="r8MpLog" class="mono r8-mp-log muted">就绪。</pre>
+        <div class="r8-mp-actions">
+          <button type="button" class="btn compact" id="btnR8MpLaunch">启动</button>
+          <button type="button" class="btn compact" id="btnR8MpStatus">状态</button>
+          <span class="modal-spacer"></span>
+          <button type="button" class="btn" data-r8-mp-close>关闭</button>
+          <button type="button" class="btn" id="btnR8MpPull">拉回结果</button>
+          <button type="button" class="btn" id="btnR8MpSync">同步到 RViz</button>
+          <button type="button" class="btn primary" id="btnR8MpPlan">无头规划</button>
+        </div>
+      </footer>
     </div>
   </div>
 
@@ -1030,7 +1227,7 @@
   </div>
 
   <script src="/js/api.js?v=20261129p5"></script>
-  <script src="/js/viz3d.js?v=20261201p6u5"></script>
-  <script src="/js/app.js?v=20261201p6u5"></script>
+  <script src="/js/viz3d.js?v=20261201snap1"></script>
+  <script src="/js/app.js?v=20261201snap1"></script>
 </body>
 </html>

@@ -959,3 +959,8 @@ class R8Body(BaseModel):
     timeout_s: Optional[float] = Field(
         None, gt=0, le=600, description="oneshot 超时；默认 plan=90 compare=120"
     )
+    motion_plan: Optional[dict[str, Any]] = Field(
+        None,
+        description="RViz-like MotionPlanRequest 扩展",
+    )
+    latched_path: Optional[str] = None

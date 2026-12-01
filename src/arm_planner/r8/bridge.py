@@ -171,7 +171,14 @@ class R8Bridge:
         goal = kwargs.get("goal")
         obstacles = kwargs.get("obstacles")
         viz = kwargs.get("viz")
-        if start is None and goal is None and obstacles is None and viz is None:
+        motion_plan = kwargs.get("motion_plan")
+        if (
+            start is None
+            and goal is None
+            and obstacles is None
+            and viz is None
+            and not isinstance(motion_plan, dict)
+        ):
             return None
         path = self._request_path(kwargs)
         payload: dict[str, Any] = {}
@@ -189,6 +196,10 @@ class R8Bridge:
                 "mirror_y": bool(viz.get("mirror_y", False)),
                 "joint_names": list(viz.get("joint_names") or []),
             }
+        if isinstance(motion_plan, dict) and motion_plan:
+            payload["motion_plan"] = motion_plan
+            if motion_plan.get("skip_scene"):
+                payload["skip_scene"] = True
         Path(path).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         kwargs["request_path"] = path
         return path

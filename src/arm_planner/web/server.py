@@ -1614,6 +1614,10 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             kw["start"] = list(body.start)
         if body.goal is not None:
             kw["goal"] = list(body.goal)
+        if getattr(body, "motion_plan", None):
+            kw["motion_plan"] = dict(body.motion_plan)
+        if getattr(body, "latched_path", None):
+            kw["latched_path"] = body.latched_path
         # Scene sync: explicit obstacles win; else pull live Planner scene
         if body.obstacles is not None:
             kw["obstacles"] = list(body.obstacles)

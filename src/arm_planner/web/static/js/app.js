@@ -4500,6 +4500,26 @@ if (playSourceEl) {
   playSourceEl.addEventListener("change", syncVizRouteControls);
 }
 
+(function () {
+  const btnSnap = document.getElementById("btnCanvasSnapshot");
+  if (!btnSnap) return;
+  btnSnap.addEventListener("click", function () {
+    try {
+      if (!window.ArmViz || !ArmViz.downloadSnapshot) {
+        notify("画布未就绪", "warn", 2000);
+        return;
+      }
+      const out = ArmViz.downloadSnapshot();
+      if (!out || !out.ok) {
+        notify("快照失败：无法读取画布", "err", 2400);
+        return;
+      }
+      notify("已下载快照 " + (out.filename || "PNG"), "ok", 2200);
+    } catch (e) {
+      notify("快照失败: " + (e.message || String(e)), "err", 2600);
+    }
+  });
+})();
 document.getElementById("btnRecordOpen").addEventListener("click", function () {
   const panel = document.getElementById("recordPanel");
   panel.hidden = !panel.hidden;
@@ -5218,6 +5238,429 @@ async function runR8Action(action) {
   }
 }
 
+
+/* ---- R8 MotionPlanning settings modal (RViz-like) ---- */
+const R8_MP_JOINT_NAMES = ["Joint1", "Joint2", "Joint3", "Joint4", "Joint5", "Joint6"];
+
+function setR8MpLog(text, kind) {
+  const el = document.getElementById("r8MpLog");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.remove("is-ok", "is-err", "muted");
+  if (kind === "ok") el.classList.add("is-ok");
+  else if (kind === "err") el.classList.add("is-err");
+  else el.classList.add("muted");
+}
+
+
+function r8MpJointLimits(i) {
+  const lim = [
+    [-6.28318530718, 6.28318530718],
+    [-6.28318530718, 6.28318530718],
+    [-2.722713633111, 2.722713633111],
+    [-6.28318530718, 6.28318530718],
+    [-6.28318530718, 6.28318530718],
+    [-6.28318530718, 6.28318530718],
+  ];
+  return lim[i] || [-3.14, 3.14];
+}
+
+function ensureR8MpJointInputs() {
+  ["r8MpStartJoints", "r8MpGoalJoints"].forEach(function (hostId) {
+    const host = document.getElementById(hostId);
+    if (!host) return;
+    if (host.dataset.ready === "1") return;
+    host.innerHTML = "";
+    const prefix = hostId === "r8MpStartJoints" ? "r8MpStart" : "r8MpGoal";
+    R8_MP_JOINT_NAMES.forEach(function (name, i) {
+      const lim = r8MpJointLimits(i);
+      const row = document.createElement("div");
+      row.className = "r8-mp-joint-row";
+      const lab = document.createElement("span");
+      lab.className = "jname";
+      lab.textContent = "J" + (i + 1);
+      lab.title = name;
+      const range = document.createElement("input");
+      range.type = "range";
+      range.id = prefix + "R" + i;
+      range.min = String(lim[0]);
+      range.max = String(lim[1]);
+      range.step = "0.001";
+      range.value = "0";
+      const num = document.createElement("input");
+      num.type = "number";
+      num.id = prefix + i;
+      num.className = "mono";
+      num.step = "any";
+      num.min = String(lim[0]);
+      num.max = String(lim[1]);
+      num.value = "0";
+      function syncFromRange() {
+        num.value = String(Number(range.value));
+      }
+      function syncFromNum() {
+        let v = Number(num.value);
+        if (!Number.isFinite(v)) v = 0;
+        v = Math.max(lim[0], Math.min(lim[1], v));
+        num.value = String(v);
+        range.value = String(v);
+      }
+      range.addEventListener("input", syncFromRange);
+      num.addEventListener("change", syncFromNum);
+      row.appendChild(lab);
+      row.appendChild(range);
+      row.appendChild(num);
+      host.appendChild(row);
+    });
+    host.dataset.ready = "1";
+  });
+}
+
+function readR8MpJoints(prefix) {
+  const out = [];
+  for (let i = 0; i < 6; i++) {
+    const el = document.getElementById(prefix + i);
+    const v = el ? Number(el.value) : NaN;
+    if (!Number.isFinite(v)) throw new Error(prefix + " " + R8_MP_JOINT_NAMES[i] + " 无效");
+    out.push(v);
+  }
+  return out;
+}
+
+function writeR8MpJoints(prefix, arr) {
+  const vals = Array.isArray(arr) ? arr : [];
+  for (let i = 0; i < 6; i++) {
+    const lim = r8MpJointLimits(i);
+    let v = vals[i] != null && Number.isFinite(Number(vals[i])) ? Number(vals[i]) : 0;
+    v = Math.max(lim[0], Math.min(lim[1], v));
+    const num = document.getElementById(prefix + i);
+    const range = document.getElementById(prefix + "R" + i);
+    if (num) num.value = String(v);
+    if (range) range.value = String(v);
+  }
+}
+
+function randomizeR8MpJoints(prefix) {
+  const vals = [];
+  for (let i = 0; i < 6; i++) {
+    const lim = r8MpJointLimits(i);
+    vals.push(lim[0] + Math.random() * (lim[1] - lim[0]));
+  }
+  writeR8MpJoints(prefix, vals);
+}
+
+function importR8MpFromMain(which) {
+  try {
+    if (which === "start" || which === "both") {
+      writeR8MpJoints("r8MpStart", parseVec(document.getElementById("start").value));
+    }
+    if (which === "goal" || which === "both") {
+      writeR8MpJoints("r8MpGoal", parseVec(document.getElementById("goal").value));
+    }
+  } catch (e) {
+    notify("导入失败: " + (e.message || String(e)), "warn", 2200);
+  }
+}
+
+function exportR8MpToMain(which) {
+  try {
+    if (which === "start" || which === "both") {
+      const startEl = document.getElementById("start");
+      if (startEl) startEl.value = readR8MpJoints("r8MpStart").join(", ");
+    }
+    if (which === "goal" || which === "both") {
+      const goalEl = document.getElementById("goal");
+      if (goalEl) goalEl.value = readR8MpJoints("r8MpGoal").join(", ");
+    }
+    if (typeof validatePlanInputs === "function") validatePlanInputs();
+  } catch (e) {
+    notify("写回失败: " + (e.message || String(e)), "warn", 2200);
+  }
+}
+
+function setR8MpTab(name) {
+  const tab = name || "query";
+  document.querySelectorAll("[data-r8-mp-tab]").forEach(function (btn) {
+    const on = btn.getAttribute("data-r8-mp-tab") === tab;
+    btn.classList.toggle("is-active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll("[data-r8-mp-pane]").forEach(function (pane) {
+    const on = pane.getAttribute("data-r8-mp-pane") === tab;
+    pane.classList.toggle("is-active", on);
+    pane.hidden = !on;
+  });
+}
+
+function syncR8MpMetaFromPanel() {
+  const map = [
+    ["r8MpPlanningTime", "r8PlanningTime"],
+    ["r8MpPlannerId", "r8PlannerId"],
+    ["r8MpWorkspace", "r8Workspace"],
+    ["r8MpOutPath", "r8OutPath"],
+    ["r8MpCompareOut", "r8CompareOut"],
+    ["r8MpPlannerBase", "r8PlannerBase"],
+    ["r8MpUseRviz", "r8UseRviz"],
+    ["r8MpShowViz", "r8ShowViz"],
+    ["r8MpForceRelaunch", "r8ForceRelaunch"],
+  ];
+  map.forEach(function (pair) {
+    const a = document.getElementById(pair[0]);
+    const b = document.getElementById(pair[1]);
+    if (!a || !b) return;
+    if (a.type === "checkbox") a.checked = !!b.checked;
+    else if (a.tagName === "SELECT") {
+      a.value = b.value;
+      if (a.value !== b.value) {
+        // keep modal default if panel value unknown
+      }
+    } else a.value = b.value;
+  });
+  const obsN =
+    window.ArmViz && ArmViz.getObstacles
+      ? ArmViz.getObstacles().filter(function (o) {
+          return o && o.enabled !== false;
+        }).length
+      : 0;
+  const hint = document.getElementById("r8MpSceneHint");
+  if (hint) hint.textContent = "场景障碍（启用）: " + obsN;
+}
+
+function applyR8MpMetaToPanel() {
+  const pairs = [
+    ["r8MpPlanningTime", "r8PlanningTime"],
+    ["r8MpPlannerId", "r8PlannerId"],
+    ["r8MpWorkspace", "r8Workspace"],
+    ["r8MpOutPath", "r8OutPath"],
+    ["r8MpCompareOut", "r8CompareOut"],
+    ["r8MpPlannerBase", "r8PlannerBase"],
+    ["r8MpUseRviz", "r8UseRviz"],
+    ["r8MpShowViz", "r8ShowViz"],
+    ["r8MpForceRelaunch", "r8ForceRelaunch"],
+  ];
+  pairs.forEach(function (pair) {
+    const a = document.getElementById(pair[0]);
+    const b = document.getElementById(pair[1]);
+    if (!a || !b) return;
+    if (a.type === "checkbox") b.checked = !!a.checked;
+    else b.value = a.value;
+  });
+}
+
+function numEl(id, fallback) {
+  const el = document.getElementById(id);
+  const v = el ? Number(el.value) : NaN;
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function collectR8BodyFromMp(action) {
+  ensureR8MpJointInputs();
+  applyR8MpMetaToPanel();
+  // Keep main start/goal aligned with what we actually send (modal already imported on open).
+  try {
+    exportR8MpToMain("both");
+  } catch (_) {}
+  const body = collectR8Body(action);
+  const pt = document.getElementById("r8MpPlanningTime");
+  const pid = document.getElementById("r8MpPlannerId");
+  const ws = document.getElementById("r8MpWorkspace");
+  const useRviz = document.getElementById("r8MpUseRviz");
+  const syncScene = document.getElementById("r8MpSyncScene");
+  const skipScene = document.getElementById("r8MpSkipScene");
+  const outPath = document.getElementById("r8MpOutPath");
+  const cmpOut = document.getElementById("r8MpCompareOut");
+  const base = document.getElementById("r8MpPlannerBase");
+  const force = document.getElementById("r8MpForceRelaunch");
+  const timeout = document.getElementById("r8MpTimeout");
+  if (pt) body.planning_time = Number(pt.value) || 10;
+  if (pid) body.planner_id = pid.value || body.planner_id;
+  if (ws && ws.value.trim()) body.workspace = ws.value.trim();
+  if (useRviz) body.use_rviz = !!useRviz.checked;
+  if (force) body.force_relaunch = !!force.checked;
+  if (outPath && outPath.value.trim()) body.out_path = outPath.value.trim();
+  if (cmpOut && cmpOut.value.trim()) body.compare_out = cmpOut.value.trim();
+  if (base && base.value.trim()) body.planner_base = base.value.trim();
+  if (timeout && Number(timeout.value) > 0) body.timeout_s = Number(timeout.value);
+  body.sync_scene = (!syncScene || !!syncScene.checked) && !(skipScene && skipScene.checked);
+  if (!body.sync_scene || (skipScene && skipScene.checked)) {
+    delete body.obstacles;
+  }
+  body.start = readR8MpJoints("r8MpStart");
+  body.goal = readR8MpJoints("r8MpGoal");
+  const latch = document.getElementById("r8MpLatch");
+  if (latch && latch.value.trim()) body.latched_path = latch.value.trim();
+  body.motion_plan = {
+    group_name: (document.getElementById("r8MpGroup") && document.getElementById("r8MpGroup").value) || "arm",
+    pipeline: (document.getElementById("r8MpPipeline") && document.getElementById("r8MpPipeline").value) || "ompl",
+    planner_id: body.planner_id,
+    num_planning_attempts: Math.max(1, Math.round(numEl("r8MpAttempts", 4))),
+    allowed_planning_time: body.planning_time,
+    max_velocity_scaling_factor: Math.min(1, Math.max(0.01, numEl("r8MpVelScale", 1))),
+    max_acceleration_scaling_factor: Math.min(1, Math.max(0.01, numEl("r8MpAccScale", 1))),
+    goal_joint_tolerance: Math.max(1e-4, numEl("r8MpGoalTol", 0.01)),
+    longest_valid_segment_fraction: Math.max(1e-4, numEl("r8MpLongestSeg", 0.005)),
+    tip_link: (document.getElementById("r8MpTipLink") && document.getElementById("r8MpTipLink").value) || "Link6",
+    goal_type: (document.getElementById("r8MpGoalType") && document.getElementById("r8MpGoalType").value) || "joint",
+    approximate_ik: !!(document.getElementById("r8MpApproxIk") && document.getElementById("r8MpApproxIk").checked),
+    allow_replanning: !!(document.getElementById("r8MpReplan") && document.getElementById("r8MpReplan").checked),
+    skip_scene: !!(skipScene && skipScene.checked),
+    workspace_parameters: {
+      min_corner: {
+        x: numEl("r8MpWsMinX", -1.5),
+        y: numEl("r8MpWsMinY", -1.5),
+        z: numEl("r8MpWsMinZ", -0.2),
+      },
+      max_corner: {
+        x: numEl("r8MpWsMaxX", 1.5),
+        y: numEl("r8MpWsMaxY", 1.5),
+        z: numEl("r8MpWsMaxZ", 1.8),
+      },
+    },
+  };
+  return body;
+}
+
+function openR8MpModal() {
+  ensureR8MpJointInputs();
+  syncR8MpMetaFromPanel();
+  importR8MpFromMain("both");
+  setR8MpTab("query");
+  setR8MpLog("已载入主栏起终点与参数。Query → Planning → 无头规划，或同步到 RViz。", "muted");
+  const m = document.getElementById("r8MpModal");
+  if (m) {
+    m.hidden = false;
+    if (typeof trapFocus === "function") trapFocus(m);
+  }
+  refreshR8Status().catch(function () {});
+}
+
+function closeR8MpModal() {
+  const m = document.getElementById("r8MpModal");
+  if (m) {
+    m.hidden = true;
+    m.onkeydown = null;
+  }
+  _focusTrap = null;
+}
+
+async function runR8FromMp(action, label) {
+  const act = action || "plan";
+  const showViz = document.getElementById("r8MpShowViz");
+  // Align panel checkbox used by runR8Action paint path
+  const panelShow = document.getElementById("r8ShowViz");
+  if (panelShow && showViz) panelShow.checked = !!showViz.checked;
+  let body;
+  try {
+    body = collectR8BodyFromMp(act);
+  } catch (e) {
+    setR8MpLog(String(e.message || e), "err");
+    notify(String(e.message || e), "warn", 2400);
+    return;
+  }
+  // Strip UI-only payload before API
+  delete body._mp;
+  setTaskProgress(true, (label || ("R8 " + act)) + "…");
+  setR8MpLog("执行中: " + act + " …", "muted");
+  setR8Log("执行中: " + act + " …", "muted");
+  try {
+    if (act === "sync" || act === "plan" || act === "launch" || act === "compare") {
+      try {
+        if (typeof persistObstaclesFromViz === "function") await persistObstaclesFromViz();
+      } catch (_) {}
+      // refresh obstacles after persist
+      body = collectR8BodyFromMp(act);
+      delete body._mp;
+    }
+    // Path B convenience: sync while move_group down → launch first (honor use_rviz)
+    if (act === "sync") {
+      try {
+        const st = await api("/api/r8/status");
+        if (st && st.workspace_ok && !st.move_group_services) {
+          setR8MpLog("move_group 未就绪，先启动再同步…", "muted");
+          const launchBody = Object.assign({}, body, { action: "launch" });
+          const launched = await api("/api/r8/run", {
+            method: "POST",
+            body: JSON.stringify(launchBody),
+          });
+          if (!launched.ok) {
+            setR8MpLog("启动失败，无法同步到 RViz:\n" + (launched.stderr || launched.stdout || ""), "err");
+            setStatus("R8 launch 失败", "err");
+            await refreshR8Status();
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+    if (act !== "status" && act !== "stop" && act !== "pull_path") {
+      try { await previewR8Command(act); } catch (_) {}
+    }
+    const data = await api("/api/r8/run", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (data.command) setR8CommandText(act, data.command);
+    const lines = [
+      "action=" + data.action + "  ok=" + data.ok + "  rc=" + data.returncode +
+        "  elapsed=" + (data.elapsed_s != null ? Number(data.elapsed_s).toFixed(2) + "s" : "—"),
+    ];
+    if (data.stdout) lines.push("— stdout —", String(data.stdout).slice(0, 4000));
+    if (data.stderr) lines.push("— stderr —", String(data.stderr).slice(0, 1500));
+    if (data.viz) {
+      lines.push(
+        "— viz —",
+        JSON.stringify(
+          {
+            source: data.viz.source,
+            ok: data.viz.ok,
+            n: data.viz.n_waypoints,
+          },
+          null,
+          2
+        )
+      );
+    }
+    const kind = data.ok ? "ok" : "err";
+    setR8MpLog(lines.join("\n"), kind);
+    setR8Log(lines.join("\n"), kind);
+    setStatus(data.ok ? "R8 " + act + " 完成" : "R8 " + act + " 失败", kind === "ok" ? "ok" : "err");
+    if (data.ok && act === "sync") {
+      notify("已同步 Query/场景到 MoveIt·RViz — 可在 RViz 点 Plan", "ok", 3200);
+    }
+    if (data.ok && act === "launch") {
+      notify(body.use_rviz ? "已启动（含 RViz）" : "已启动无头 move_group", "ok", 2600);
+    }
+    await refreshR8Status();
+    const paint = !showViz || showViz.checked;
+    if (data.ok && paint && data.viz && (act === "plan" || act === "compare" || act === "pull_path")) {
+      try {
+        const painted = await showR8VizOnCanvas(data.viz);
+        if (painted && painted.shown) {
+          try {
+            const stAcc = loadAcceptState();
+            stAcc.r8 = true;
+            saveAcceptState(stAcc);
+          } catch (_) {}
+          notify(
+            act === "pull_path" ? "RViz 结果已同步回画布" : "无头规划路径已叠画",
+            "ok",
+            2800
+          );
+        } else if (act === "pull_path") {
+          notify("未拿到路径 — 请先在 RViz MotionPlanning 点 Plan", "warn", 3400);
+        }
+      } catch (ve) {
+        notify("叠画失败: " + (ve.message || String(ve)), "warn", 2800);
+      }
+    }
+  } catch (e) {
+    setR8MpLog("失败: " + (e.message || String(e)), "err");
+    setR8Log("执行失败: " + (e.message || String(e)), "err");
+    setStatus(e.message || String(e), "err");
+  } finally {
+    setTaskProgress(false);
+  }
+}
+
 function wireR8Panel() {
   if (!document.getElementById("r8Panel")) return;
   const ids = [
@@ -5284,6 +5727,69 @@ function wireR8Panel() {
       runR8Action("pull_path").catch(function () {});
     });
   }
+  const btnOpenMp = document.getElementById("btnR8OpenMp");
+  if (btnOpenMp) {
+    btnOpenMp.addEventListener("click", function () {
+      openR8MpModal();
+    });
+  }
+  document.querySelectorAll("[data-r8-mp-close]").forEach(function (el) {
+    el.addEventListener("click", closeR8MpModal);
+  });
+  document.querySelectorAll("[data-r8-mp-tab]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setR8MpTab(btn.getAttribute("data-r8-mp-tab"));
+    });
+  });
+  const btnImpS = document.getElementById("btnR8MpImportStart");
+  if (btnImpS) btnImpS.addEventListener("click", function () { importR8MpFromMain("start"); });
+  const btnImpG = document.getElementById("btnR8MpImportGoal");
+  if (btnImpG) btnImpG.addEventListener("click", function () { importR8MpFromMain("goal"); });
+  const btnExpS = document.getElementById("btnR8MpExportStart");
+  if (btnExpS) btnExpS.addEventListener("click", function () { exportR8MpToMain("start"); });
+  const btnExpG = document.getElementById("btnR8MpExportGoal");
+  if (btnExpG) btnExpG.addEventListener("click", function () { exportR8MpToMain("goal"); });
+  const btnRandS = document.getElementById("btnR8MpRandStart");
+  if (btnRandS) btnRandS.addEventListener("click", function () { randomizeR8MpJoints("r8MpStart"); });
+  const btnRandG = document.getElementById("btnR8MpRandGoal");
+  if (btnRandG) btnRandG.addEventListener("click", function () { randomizeR8MpJoints("r8MpGoal"); });
+  const btnSwap = document.getElementById("btnR8MpSwapSG");
+  if (btnSwap) btnSwap.addEventListener("click", function () {
+    try {
+      const s = readR8MpJoints("r8MpStart");
+      const g = readR8MpJoints("r8MpGoal");
+      writeR8MpJoints("r8MpStart", g);
+      writeR8MpJoints("r8MpGoal", s);
+    } catch (e) { notify(String(e.message || e), "warn", 2000); }
+  });
+  const btnStoG = document.getElementById("btnR8MpCopyStoG");
+  if (btnStoG) btnStoG.addEventListener("click", function () {
+    try { writeR8MpJoints("r8MpGoal", readR8MpJoints("r8MpStart")); } catch (e) { notify(String(e.message || e), "warn", 2000); }
+  });
+  const btnGtoS = document.getElementById("btnR8MpCopyGtoS");
+  if (btnGtoS) btnGtoS.addEventListener("click", function () {
+    try { writeR8MpJoints("r8MpStart", readR8MpJoints("r8MpGoal")); } catch (e) { notify(String(e.message || e), "warn", 2000); }
+  });
+  const btnMpPlan = document.getElementById("btnR8MpPlan");
+  if (btnMpPlan) btnMpPlan.addEventListener("click", function () {
+    runR8FromMp("plan", "无头规划").catch(function () {});
+  });
+  const btnMpSync = document.getElementById("btnR8MpSync");
+  if (btnMpSync) btnMpSync.addEventListener("click", function () {
+    runR8FromMp("sync", "同步到 RViz").catch(function () {});
+  });
+  const btnMpPull = document.getElementById("btnR8MpPull");
+  if (btnMpPull) btnMpPull.addEventListener("click", function () {
+    runR8FromMp("pull_path", "同步 RViz 结果").catch(function () {});
+  });
+  const btnMpLaunch = document.getElementById("btnR8MpLaunch");
+  if (btnMpLaunch) btnMpLaunch.addEventListener("click", function () {
+    runR8FromMp("launch", "启动 move_group").catch(function () {});
+  });
+  const btnMpStatus = document.getElementById("btnR8MpStatus");
+  if (btnMpStatus) btnMpStatus.addEventListener("click", function () {
+    runR8FromMp("status", "查询状态").catch(function () {});
+  });
   const btnClear = document.getElementById("btnR8ClearViz");
   if (btnClear) btnClear.addEventListener("click", function () {
     clearR8VizOverlay();
@@ -5318,6 +5824,7 @@ function wireR8Panel() {
     const obsOpen = document.getElementById("obsModal") && !document.getElementById("obsModal").hidden;
     const coachOpen = document.getElementById("coachModal") && !document.getElementById("coachModal").hidden;
     const acceptOpen = document.getElementById("acceptModal") && !document.getElementById("acceptModal").hidden;
+    const r8MpOpen = document.getElementById("r8MpModal") && !document.getElementById("r8MpModal").hidden;
     const r8CmdOpen = document.getElementById("r8CmdModal") && !document.getElementById("r8CmdModal").hidden;
     if (ev.key === "Escape") {
       if (demoTour.active) {
@@ -5334,6 +5841,10 @@ function wireR8Panel() {
       }
       if (helpOpen) {
         closeHelpModal();
+        return;
+      }
+      if (r8MpOpen) {
+        closeR8MpModal();
         return;
       }
       if (r8CmdOpen) {
@@ -5503,7 +6014,6 @@ function wireR8Panel() {
   wireSideCollapse();
   wireDisableNumberWheel();
   wireR8Panel();
-  refreshR8Status().then(function () { return previewAllR8Commands(); }).catch(function () {});
   await loadAlgorithms();
   await loadPlannerBackend();
   let startupProfile = "elite_ec616";
@@ -5517,7 +6027,10 @@ function wireR8Panel() {
   restoreUiPrefs();
   tickFooterClock();
   setInterval(tickFooterClock, 1000);
+  // Load Elite EC616 (or last profile) BEFORE R8 command preview, so start/goal are not
+  // still the HTML placeholders when collectR8Body runs.
   await loadProfileById(startupProfile || "elite_ec616", { silent: true });
+  refreshR8Status().then(function () { return previewAllR8Commands(); }).catch(function () {});
   const stAcc = loadAcceptState();
   if (lastModel && lastModel.name) {
     stAcc.model = true;
