@@ -355,14 +355,22 @@ function getSideCollapseState() {
   };
 }
 
+function isR8Collapsed() {
+  const el = document.getElementById("r8Section");
+  return !el || el.classList.contains("is-collapsed");
+}
+
 function syncPanelExpandRail(state) {
   const top = document.getElementById("panelExpandTop");
   if (!top) return;
   const btnModel = top.querySelector('[data-expand-col="model"]');
   const btnPlan = top.querySelector('[data-expand-col="plan"]');
+  const btnR8 = top.querySelector("[data-expand-r8]");
+  const r8 = state && state.r8 != null ? !!state.r8 : isR8Collapsed();
   if (btnModel) btnModel.hidden = !state.model;
   if (btnPlan) btnPlan.hidden = !state.plan;
-  top.hidden = !(state.model || state.plan);
+  if (btnR8) btnR8.hidden = !r8;
+  top.hidden = !(state.model || state.plan || r8);
 }
 
 function applySideCollapse(state, opts) {
@@ -374,6 +382,7 @@ function applySideCollapse(state, opts) {
   const next = {
     model: !!state.model,
     plan: !!state.plan,
+    r8: state.r8 != null ? !!state.r8 : isR8Collapsed(),
   };
   layout.classList.toggle("col-hide-model", next.model);
   layout.classList.toggle("col-hide-plan", next.plan);
@@ -391,6 +400,16 @@ function applySideCollapse(state, opts) {
       }, 40);
     });
   }
+}
+
+function applyR8Collapse(collapsed, opts) {
+  opts = opts || {};
+  const el = document.getElementById("r8Section");
+  if (el) el.classList.toggle("is-collapsed", !!collapsed);
+  const side = getSideCollapseState();
+  side.r8 = !!collapsed;
+  syncPanelExpandRail(side);
+  if (!opts.skipSave) savePrefs({ collapseR8: !!collapsed });
 }
 
 function setSideCollapsed(col, collapsed) {
@@ -415,6 +434,25 @@ function wireSideCollapse() {
       setSideCollapsed(col, false);
     });
   });
+  const btnCollapseR8 = document.getElementById("btnCollapseR8");
+  if (btnCollapseR8) {
+    btnCollapseR8.addEventListener("click", function () {
+      applyR8Collapse(true);
+    });
+  }
+  const btnExpandR8 = document.querySelector("[data-expand-r8]");
+  if (btnExpandR8) {
+    btnExpandR8.addEventListener("click", function () {
+      applyR8Collapse(false);
+      const planPanel = document.getElementById("planPanel");
+      if (planPanel && planPanel.classList.contains("is-collapsed")) {
+        setSideCollapsed("plan", false);
+      }
+      if (planPanel && planPanel.scrollIntoView) {
+        planPanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    });
+  }
 }
 
 /** Block mouse-wheel from nudging focused/hovered number inputs. */
@@ -455,6 +493,11 @@ function restoreUiPrefs() {
     { model: !!p.collapseModel, plan: !!p.collapsePlan },
     { skipSave: true }
   );
+  // MoveIt defaults collapsed when preference is unset
+  const r8Collapsed = Object.prototype.hasOwnProperty.call(p, "collapseR8")
+    ? !!p.collapseR8
+    : true;
+  applyR8Collapse(r8Collapsed, { skipSave: true });
 }
 
 function persistRecordPrefs() {
@@ -4606,10 +4649,19 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
 });
 
 /* ---- R8 MoveIt command panel (Linux Foxy bridge) ---- */
-function collectR8Body() {
+const R8_ACTIONS = ["launch", "status", "stop", "plan", "compare"];
+const R8_CMD_IDS = {
+  launch: "r8CmdLaunch",
+  status: "r8CmdStatus",
+  stop: "r8CmdStop",
+  plan: "r8CmdPlan",
+  compare: "r8CmdCompare",
+};
+
+function collectR8Body(action) {
   const ws = (document.getElementById("r8Workspace") && document.getElementById("r8Workspace").value || "").trim();
   const body = {
-    action: (document.getElementById("r8Action") && document.getElementById("r8Action").value) || "plan",
+    action: action || "plan",
     planning_time: Number(document.getElementById("r8PlanningTime").value) || 10,
     out_path: (document.getElementById("r8OutPath") && document.getElementById("r8OutPath").value) || "/tmp/ec616_r5_moveit.json",
     compare_out: (document.getElementById("r8CompareOut") && document.getElementById("r8CompareOut").value) || "/tmp/ec616_r8_compare.json",
@@ -4665,15 +4717,25 @@ async function refreshR8Status() {
   }
 }
 
-async function previewR8Command() {
-  const body = collectR8Body();
+async function previewR8Command(action) {
+  const body = collectR8Body(action);
   const data = await api("/api/r8/preview", {
     method: "POST",
     body: JSON.stringify(body),
   });
-  const ta = document.getElementById("r8CommandPreview");
+  const ta = document.getElementById(R8_CMD_IDS[action] || "");
   if (ta) ta.value = data.command || "";
   return data;
+}
+
+async function previewAllR8Commands() {
+  const jobs = R8_ACTIONS.map(function (a) {
+    return previewR8Command(a).catch(function (e) {
+      const ta = document.getElementById(R8_CMD_IDS[a] || "");
+      if (ta) ta.value = "# preview failed: " + (e.message || String(e));
+    });
+  });
+  await Promise.all(jobs);
 }
 
 function clearR8VizOverlay() {
@@ -4792,17 +4854,19 @@ async function showR8VizOnCanvas(viz) {
   return { shown: true, layers: drawList.length, activate: activateId };
 }
 
-async function runR8Action() {
-  const body = collectR8Body();
-  const action = body.action;
-  setTaskProgress(true, "R8 执行中 · " + action + "…");
-  setR8Log("执行中: " + action + " …", "muted");
+async function runR8Action(action) {
+  const act = action || "plan";
+  const body = collectR8Body(act);
+  setTaskProgress(true, "R8 执行中 · " + act + "…");
+  setR8Log("执行中: " + act + " …", "muted");
   try {
-    await previewR8Command();
+    await previewR8Command(act);
     const data = await api("/api/r8/run", {
       method: "POST",
       body: JSON.stringify(body),
     });
+    const ta = document.getElementById(R8_CMD_IDS[act] || "");
+    if (ta && data.command) ta.value = data.command;
     const lines = [
       "action=" + data.action + "  ok=" + data.ok + "  rc=" + data.returncode +
         "  elapsed=" + (data.elapsed_s != null ? Number(data.elapsed_s).toFixed(2) + "s" : "—"),
@@ -4825,9 +4889,9 @@ async function runR8Action() {
       }, null, 2));
     }
     setR8Log(lines.join("\n"), data.ok ? "ok" : "err");
-    setStatus(data.ok ? "R8 " + action + " 完成" : "R8 " + action + " 失败", data.ok ? "ok" : "err");
+    setStatus(data.ok ? "R8 " + act + " 完成" : "R8 " + act + " 失败", data.ok ? "ok" : "err");
     await refreshR8Status();
-    if (data.ok && data.viz && (action === "plan" || action === "compare")) {
+    if (data.ok && data.viz && (act === "plan" || act === "compare")) {
       try {
         const painted = await showR8VizOnCanvas(data.viz);
         if (painted && painted.shown) {
@@ -4853,7 +4917,6 @@ async function runR8Action() {
 function wireR8Panel() {
   if (!document.getElementById("r8Panel")) return;
   const ids = [
-    "r8Action",
     "r8PlanningTime",
     "r8PlannerId",
     "r8OutPath",
@@ -4866,46 +4929,24 @@ function wireR8Panel() {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener("change", function () {
-      previewR8Command().catch(function () {});
+      previewAllR8Commands().catch(function () {});
     });
     el.addEventListener("input", function () {
-      previewR8Command().catch(function () {});
+      previewAllR8Commands().catch(function () {});
     });
   });
-  const btnPrev = document.getElementById("btnR8Preview");
-  if (btnPrev) btnPrev.addEventListener("click", function () {
-    previewR8Command().catch(function (e) {
-      setR8Log(e.message || String(e), "err");
+  document.querySelectorAll("[data-r8-run]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const act = btn.getAttribute("data-r8-run");
+      if (!act) return;
+      runR8Action(act).catch(function () {});
     });
-  });
-  const btnRun = document.getElementById("btnR8Run");
-  if (btnRun) btnRun.addEventListener("click", function () {
-    runR8Action().catch(function () {});
   });
   const btnRef = document.getElementById("btnR8Refresh");
   if (btnRef) btnRef.addEventListener("click", function () {
-    refreshR8Status().then(function () {
-      return previewR8Command();
-    }).catch(function () {});
-  });
-  const btnCopy = document.getElementById("btnR8CopyCmd");
-  if (btnCopy) btnCopy.addEventListener("click", function () {
-    const ta = document.getElementById("r8CommandPreview");
-    const text = (ta && ta.value) || "";
-    if (!text) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () {
-        notify("已复制 R8 命令", "ok", 1800);
-      }).catch(function () {
-        ta.select();
-        document.execCommand("copy");
-        notify("已复制 R8 命令", "ok", 1800);
-      });
-    } else {
-      ta.select();
-      document.execCommand("copy");
-      notify("已复制 R8 命令", "ok", 1800);
-    }
+    refreshR8Status()
+      .then(function () { return previewAllR8Commands(); })
+      .catch(function () {});
   });
   const btnClear = document.getElementById("btnR8ClearViz");
   if (btnClear) btnClear.addEventListener("click", function () {
@@ -5121,7 +5162,7 @@ function wireR8Panel() {
   wireSideCollapse();
   wireDisableNumberWheel();
   wireR8Panel();
-  refreshR8Status().then(function () { return previewR8Command(); }).catch(function () {});
+  refreshR8Status().then(function () { return previewAllR8Commands(); }).catch(function () {});
   await loadAlgorithms();
   await loadPlannerBackend();
   let startupProfile = "demo_6r";
