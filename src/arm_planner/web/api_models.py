@@ -71,6 +71,13 @@ class PlanRunBody(BaseModel):
         None,
         description="覆盖默认规划参数；成功后服务会自动按轨迹默认参数生成 TimedTrajectory",
     )
+    store: bool = Field(
+        True,
+        description=(
+            "是否写入 last_result / last_trajectory。"
+            "R8 对照等旁路规划应传 false，避免覆盖画布本地路径。"
+        ),
+    )
 
     model_config = {
         "json_schema_extra": {
@@ -861,7 +868,7 @@ class R8Body(BaseModel):
 
     action: str = Field(
         ...,
-        description="launch | stop | plan | compare | status",
+        description="launch | stop | plan | compare | sync | status | pull_path",
         examples=["plan"],
     )
     workspace: Optional[str] = Field(
@@ -885,6 +892,26 @@ class R8Body(BaseModel):
         description="OMPL planner id",
     )
     use_rviz: bool = Field(False, description="launch 时是否启动 RViz2")
+    force_relaunch: bool = Field(
+        False,
+        description="launch 时先停止已有 move_group/RViz 再拉起",
+    )
+    start: Optional[list[float]] = Field(
+        None, description="规划起点关节角 rad（与 GUI「起点」同步）"
+    )
+    goal: Optional[list[float]] = Field(
+        None, description="规划终点关节角 rad（与 GUI「终点」同步）"
+    )
+    obstacles: Optional[list[Any]] = Field(
+        None,
+        description="场景障碍列表；空列表=清空；省略则服务端用当前 /api/scene",
+    )
+    sync_scene: bool = Field(
+        True,
+        description=(
+            "plan/compare/sync/launch 时若未显式传 obstacles，则从当前 Planner 场景同步"
+        ),
+    )
     timeout_s: Optional[float] = Field(
         None, gt=0, le=600, description="oneshot 超时；默认 plan=90 compare=120"
     )

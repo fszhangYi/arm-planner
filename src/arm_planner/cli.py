@@ -66,11 +66,11 @@ def main(argv: list[str] | None = None) -> int:
             ex = examples_dir()
             from arm_planner.runtime.profiles import builtin_bundle_paths
 
-            last = read_last_profile_id() or "demo_6r"
+            last = read_last_profile_id() or "elite_ec616"
             try:
                 robot_y, scene_y, plan_y = builtin_bundle_paths(last)
             except KeyError:
-                last = "demo_6r"
+                last = "elite_ec616"
                 robot_y, scene_y, plan_y = builtin_bundle_paths(last)
             svc.load_examples_bundle(
                 robot_y, scene_y, plan_y, profile_id=last

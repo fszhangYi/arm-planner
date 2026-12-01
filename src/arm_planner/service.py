@@ -627,6 +627,7 @@ class PlanningService:
         seed: int,
         message: str,
         warnings: Optional[list[str]] = None,
+        store: bool = True,
     ) -> PlanResult:
         result = make_result(
             algorithm=params.algorithm,
@@ -643,11 +644,12 @@ class PlanningService:
             n_iterations=0,
             warnings=list(warnings or []),
         )
-        with self._lock:
-            self.last_result = result
-            self.last_trajectory = None
-            self.last_trajectory_verify = None
-            self.last_executability = None
+        if store:
+            with self._lock:
+                self.last_result = result
+                self.last_trajectory = None
+                self.last_trajectory_verify = None
+                self.last_executability = None
         return result
 
     def run_plan(
@@ -655,6 +657,8 @@ class PlanningService:
         start: list[float],
         goal: list[float],
         params_override: Optional[dict[str, Any]] = None,
+        *,
+        store: bool = True,
     ) -> PlanResult:
         with self._lock:
             if self.planning:
@@ -728,6 +732,7 @@ class PlanningService:
                         seed=base_seed + attempt * seed_stride,
                         message="规划已取消",
                         warnings=attempt_notes + ["cancelled"],
+                        store=store,
                     )
                 seed = int(base_seed + attempt * seed_stride)
                 # Direct start→goal is deterministic: only try on first attempt.
@@ -800,43 +805,45 @@ class PlanningService:
                     )
                 if attempt_notes:
                     result.warnings.extend(attempt_notes)
-                with self._lock:
-                    self.last_result = result
-                    self.last_trajectory = traj
-                    self.last_trajectory_verify = dict(traj.collision_verify or {})
-                    self.last_executability = None
-                try:
-                    exec_rep = self.check_trajectory_executability(
-                        include_tt=False,
-                        store=True,
-                        triggered_by="auto",
-                    )
-                    if exec_rep.get("ok"):
-                        result.warnings.append(
-                            "可执行性 L1 通过：peak|qd|="
-                            f"{(exec_rep.get('peaks') or {}).get('qd_max_rad_s')} rad/s"
+                if store:
+                    with self._lock:
+                        self.last_result = result
+                        self.last_trajectory = traj
+                        self.last_trajectory_verify = dict(traj.collision_verify or {})
+                        self.last_executability = None
+                    try:
+                        exec_rep = self.check_trajectory_executability(
+                            include_tt=False,
+                            store=True,
+                            triggered_by="auto",
                         )
-                    else:
-                        codes = sorted(
-                            {
-                                str(f.get("code"))
-                                for f in (exec_rep.get("faults") or [])
-                                if f.get("code")
-                            }
-                        )
-                        result.warnings.append(
-                            f"可执行性 L1 未通过：{','.join(codes) or 'faults'}"
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    result.warnings.append(f"可执行性 L1 检查失败: {exc}")
+                        if exec_rep.get("ok"):
+                            result.warnings.append(
+                                "可执行性 L1 通过：peak|qd|="
+                                f"{(exec_rep.get('peaks') or {}).get('qd_max_rad_s')} rad/s"
+                            )
+                        else:
+                            codes = sorted(
+                                {
+                                    str(f.get("code"))
+                                    for f in (exec_rep.get("faults") or [])
+                                    if f.get("code")
+                                }
+                            )
+                            result.warnings.append(
+                                f"可执行性 L1 未通过：{','.join(codes) or 'faults'}"
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        result.warnings.append(f"可执行性 L1 检查失败: {exc}")
                 return result
 
             if hard_fail is not None:
-                with self._lock:
-                    self.last_result = hard_fail
-                    self.last_trajectory = None
-                    self.last_trajectory_verify = None
-                    self.last_executability = None
+                if store:
+                    with self._lock:
+                        self.last_result = hard_fail
+                        self.last_trajectory = None
+                        self.last_trajectory_verify = None
+                        self.last_executability = None
                 return hard_fail
 
             # Geometric path found, but every timed trajectory still collided:
@@ -853,13 +860,14 @@ class PlanningService:
                     last_geom.metrics.success = False
                     last_geom.metrics.message = msg
                 last_geom.warnings = list(last_geom.warnings or []) + list(attempt_notes)
-                with self._lock:
-                    self.last_result = last_geom
-                    self.last_trajectory = None
-                    self.last_trajectory_verify = (
-                        dict(last_traj_hit) if last_traj_hit else None
-                    )
-                    self.last_executability = None
+                if store:
+                    with self._lock:
+                        self.last_result = last_geom
+                        self.last_trajectory = None
+                        self.last_trajectory_verify = (
+                            dict(last_traj_hit) if last_traj_hit else None
+                        )
+                        self.last_executability = None
                 return last_geom
 
             msg = (
@@ -874,6 +882,7 @@ class PlanningService:
                 seed=base_seed,
                 message=msg,
                 warnings=attempt_notes,
+                store=store,
             )
         finally:
             with self._lock:

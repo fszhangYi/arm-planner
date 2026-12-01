@@ -869,7 +869,7 @@ function demoSleep(ms) {
 }
 
 function pickDemoProfileId() {
-  const prefer = ["elite_cs66", "elite_ec616", "demo_6r"];
+  const prefer = ["elite_ec616", "elite_cs66", "demo_6r"];
   for (let i = 0; i < prefer.length; i++) {
     if (profileCatalog.some(function (p) { return p.id === prefer[i]; })) {
       return prefer[i];
@@ -2134,10 +2134,14 @@ async function previewArmAtStart(opts) {
   traj.path_frames = traj.frames || [];
   traj.traj_frames = [];
   if (ArmViz.showWorkspace) {
+    // Pose preview only — must not wipe local path/traj or MoveIt layers.
     ArmViz.showWorkspace(traj, {
       keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
       fitCamera: !!opts.fitCamera,
+      preserveRoutes: true,
     });
+  } else if (ArmViz.applyFrame && traj.frames && traj.frames[0]) {
+    ArmViz.applyFrame(traj.frames[0]);
   } else {
     ArmViz.showTrajectory(traj, {
       keepCamera: opts.fitCamera ? false : opts.keepCamera !== false,
@@ -2191,12 +2195,31 @@ async function refreshVizFromLast(opts) {
 function syncVizRouteControls() {
   const pathCb = document.getElementById("showPathLine");
   const trajCb = document.getElementById("showTrajLine");
+  const moveitCb = document.getElementById("showMoveitLayer");
+  const robotCb = document.getElementById("showRobotLayer");
+  const sceneCb = document.getElementById("showSceneLayer");
   const src = document.getElementById("playSource");
-  if (ArmViz.setRouteVisibility) {
-    ArmViz.setRouteVisibility({
-      path: !pathCb || pathCb.checked,
-      traj: !trajCb || trajCb.checked,
+  const layerOpts = {
+    path: !pathCb || pathCb.checked,
+    traj: !trajCb || trajCb.checked,
+    moveit: !moveitCb || moveitCb.checked,
+    robot: !robotCb || robotCb.checked,
+    scene: !sceneCb || sceneCb.checked,
+  };
+  if (ArmViz.setLayerVisibility) {
+    ArmViz.setLayerVisibility({
+      local_path: layerOpts.path,
+      local_traj: layerOpts.traj,
+      moveit: layerOpts.moveit,
+      robot: layerOpts.robot,
+      scene: layerOpts.scene,
     });
+  } else if (ArmViz.setRouteVisibility) {
+    ArmViz.setRouteVisibility(layerOpts);
+  }
+  // Keep R8 arm compare overlay aligned with「本地路径」checkbox.
+  if (ArmViz.setOptimizeCompareVisibility) {
+    ArmViz.setOptimizeCompareVisibility({ r8_arm: layerOpts.path });
   }
   if (ArmViz.setPlayMode && src) {
     ArmViz.setPlayMode(src.value || "trajectory");
@@ -2232,7 +2255,7 @@ function renderMetricsView(result, extra) {
       '<div class="metrics-empty">' +
       '<div class="empty-title">还没有规划结果</div>' +
       '<p class="empty-desc">选好构型与起终点后，点击「运行规划」或按 Ctrl+Enter。成功后这里会显示耗时、路点与算法摘要。</p>' +
-      '<button type="button" class="btn primary compact" data-action="run-plan">运行规划</button>' +
+      '<button type="button" class="btn primary compact" data-action="run-plan">规划</button>' +
       "</div>";
     raw.textContent = "尚无结果";
     return;
@@ -2835,6 +2858,11 @@ function showResult(result, extra) {
         ? "有几何路径 · 赋时轨迹未通过（可三维查看路径）"
         : "规划未成功 · 检查起终点或障碍后重试"
   );
+  // New local plan replaces local path/traj (+ stale compare overlays).
+  // Do NOT clear MoveIt layer — cross-layer isolation.
+  if (window.ArmViz && ArmViz.clearOptimizeCompare) {
+    ArmViz.clearOptimizeCompare();
+  }
   refreshVizFromLast({ keepCamera: true });
   refreshTrajectoryView().then(async function (traj) {
     let cvBad = !!(traj && traj.collision_verify && traj.collision_verify.ok === false);
@@ -3356,6 +3384,7 @@ async function runPlan() {
     drawEndpointPosesLive();
     if (!validatePlanInputs()) {
       setStatus("请修正起终点后重试", "warn");
+      notify("请修正起终点后再点「运行规划」", "warn", 2800);
       return;
     }
     const body = {
@@ -3383,8 +3412,10 @@ async function runPlan() {
     }
   } catch (e) {
     setStatus(e.message || String(e), "err");
+    notify(e.message || String(e), "err", 4200);
   } finally {
     setPlanning(false);
+    setTaskProgress(false);
     refreshHealth();
   }
 }
@@ -3502,7 +3533,19 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
   });
 });
 
-document.getElementById("btnRun").addEventListener("click", runPlan);
+(function bindRunPlanButton() {
+  const btn = document.getElementById("btnRun");
+  if (!btn) return;
+  btn.disabled = false;
+  btn.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    runPlan().catch(function (e) {
+      setPlanning(false);
+      setTaskProgress(false);
+      notify((e && e.message) || String(e), "err", 4200);
+    });
+  });
+})();
 (function bindR6Ui() {
   const box = document.getElementById("r6ReportBox");
   function setR6(text, kind) {
@@ -3741,7 +3784,8 @@ document.getElementById("btnRun").addEventListener("click", runPlan);
       };
     });
     if (window.ArmViz && ArmViz.setOptimizeCompare) {
-      ArmViz.setOptimizeCompare(drawList, { hideMainPath: true });
+      // Compare is its own layer — never hide/replace local path or MoveIt.
+      ArmViz.setOptimizeCompare(drawList, { hideMainPath: false });
     }
     const act = data.activate || "";
     let html =
@@ -4392,7 +4436,7 @@ async function initProfiles() {
     data.last ||
     data.default ||
     (profileCatalog[0] && profileCatalog[0].id) ||
-    "demo_6r";
+    "elite_ec616";
   sel.value = startupId;
   sel.addEventListener("change", function () {
     loadProfileById(sel.value);
@@ -4445,7 +4489,7 @@ document.getElementById("drawHeight").addEventListener("change", function () {
 document.getElementById("drawHeight").addEventListener("input", function () {
   ArmViz.setDrawHeight(document.getElementById("drawHeight").value);
 });
-["showPathLine", "showTrajLine"].forEach(function (id) {
+["showPathLine", "showTrajLine", "showMoveitLayer", "showRobotLayer", "showSceneLayer"].forEach(function (id) {
   const el = document.getElementById(id);
   if (!el) return;
   el.addEventListener("change", syncVizRouteControls);
@@ -4649,14 +4693,107 @@ document.getElementById("btnRecordStart").addEventListener("click", function () 
 });
 
 /* ---- R8 MoveIt command panel (Linux Foxy bridge) ---- */
-const R8_ACTIONS = ["launch", "status", "stop", "plan", "compare"];
+const R8_ACTIONS = ["launch", "sync", "pull_path", "status", "stop", "plan", "compare"];
 const R8_CMD_IDS = {
   launch: "r8CmdLaunch",
+  sync: "r8CmdSync",
+  pull_path: "r8CmdPullPath",
   status: "r8CmdStatus",
   stop: "r8CmdStop",
   plan: "r8CmdPlan",
   compare: "r8CmdCompare",
 };
+const R8_CMD_TITLES = {
+  launch: "启动命令",
+  sync: "同步到 RViz · 命令",
+  pull_path: "同步 RViz 结果 · 命令",
+  status: "仅查询 · 命令",
+  stop: "停止命令",
+  plan: "规划命令",
+  compare: "对照命令",
+};
+let r8CmdModalAction = null;
+
+function getR8CommandText(action) {
+  const ta = document.getElementById(R8_CMD_IDS[action] || "");
+  return (ta && ta.value) || "";
+}
+
+function setR8CommandText(action, text) {
+  const ta = document.getElementById(R8_CMD_IDS[action] || "");
+  if (ta) ta.value = text || "";
+  if (r8CmdModalAction === action) {
+    const body = document.getElementById("r8CmdModalBody");
+    if (body) body.value = text || "";
+  }
+}
+
+function openR8CmdModal(action) {
+  const modal = document.getElementById("r8CmdModal");
+  if (!modal || !action) return;
+  r8CmdModalAction = action;
+  const title = document.getElementById("r8CmdModalTitle");
+  if (title) title.textContent = R8_CMD_TITLES[action] || ("命令 · " + action);
+  const body = document.getElementById("r8CmdModalBody");
+  if (body) {
+    body.value = getR8CommandText(action) || "（尚未预览，正在拉取…）";
+  }
+  modal.hidden = false;
+  previewR8Command(action)
+    .then(function (data) {
+      if (r8CmdModalAction !== action) return;
+      if (body) body.value = (data && data.command) || getR8CommandText(action) || "（空命令）";
+    })
+    .catch(function (e) {
+      if (r8CmdModalAction !== action || !body) return;
+      body.value = "# preview failed: " + (e.message || String(e));
+    });
+  const runBtn = document.getElementById("r8CmdRunFromModal");
+  if (runBtn) {
+    runBtn.textContent =
+      action === "stop"
+        ? "执行停止"
+        : action === "status"
+          ? "执行查询"
+          : action === "pull_path"
+            ? "执行拉取"
+            : action === "sync"
+              ? "执行同步"
+              : "执行";
+  }
+  if (typeof trapFocus === "function") trapFocus(modal);
+}
+
+function closeR8CmdModal() {
+  const modal = document.getElementById("r8CmdModal");
+  if (modal) {
+    modal.hidden = true;
+    modal.onkeydown = null;
+  }
+  r8CmdModalAction = null;
+  _focusTrap = null;
+}
+
+async function copyR8CmdModal() {
+  const body = document.getElementById("r8CmdModalBody");
+  const text = (body && body.value) || "";
+  if (!text) {
+    notify("没有可复制的命令", "warn", 1800);
+    return;
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else if (body) {
+      body.focus();
+      body.select();
+      document.execCommand("copy");
+    }
+    notify("命令已复制", "ok", 1600);
+  } catch (e) {
+    notify("复制失败: " + (e.message || String(e)), "err", 2200);
+  }
+}
 
 function collectR8Body(action) {
   const ws = (document.getElementById("r8Workspace") && document.getElementById("r8Workspace").value || "").trim();
@@ -4668,8 +4805,32 @@ function collectR8Body(action) {
     planner_base: (document.getElementById("r8PlannerBase") && document.getElementById("r8PlannerBase").value) || "http://127.0.0.1:7050",
     planner_id: (document.getElementById("r8PlannerId") && document.getElementById("r8PlannerId").value) || "RRTConnectkConfigDefault",
     use_rviz: !!(document.getElementById("r8UseRviz") && document.getElementById("r8UseRviz").checked),
+    force_relaunch: !!(document.getElementById("r8ForceRelaunch") && document.getElementById("r8ForceRelaunch").checked),
+    sync_scene: true,
   };
   if (ws) body.workspace = ws;
+  // Keep MoveIt plan/compare/sync aligned with GUI joint start/goal + live canvas obstacles
+  try {
+    const start = parseVec(document.getElementById("start").value);
+    const goal = parseVec(document.getElementById("goal").value);
+    if (start && start.length) body.start = start;
+    if (goal && goal.length) body.goal = goal;
+  } catch (_) {}
+  try {
+    if (window.ArmViz && ArmViz.getObstacles) {
+      body.obstacles = ArmViz.getObstacles().map(function (o) {
+        return {
+          id: o.id,
+          type: o.type || "aabb",
+          xyz: o.xyz || [0, 0, 0],
+          rpy: o.rpy || [0, 0, 0],
+          size: o.size,
+          radius: o.radius,
+          enabled: o.enabled !== false,
+        };
+      });
+    }
+  } catch (_) {}
   return body;
 }
 
@@ -4723,29 +4884,54 @@ async function previewR8Command(action) {
     method: "POST",
     body: JSON.stringify(body),
   });
-  const ta = document.getElementById(R8_CMD_IDS[action] || "");
-  if (ta) ta.value = data.command || "";
+  setR8CommandText(action, data.command || "");
   return data;
 }
 
 async function previewAllR8Commands() {
   const jobs = R8_ACTIONS.map(function (a) {
     return previewR8Command(a).catch(function (e) {
-      const ta = document.getElementById(R8_CMD_IDS[a] || "");
-      if (ta) ta.value = "# preview failed: " + (e.message || String(e));
+      setR8CommandText(a, "# preview failed: " + (e.message || String(e)));
     });
   });
   await Promise.all(jobs);
 }
 
 function clearR8VizOverlay() {
+  if (window.ArmViz && ArmViz.clearMoveitPath) ArmViz.clearMoveitPath();
   if (window.ArmViz && ArmViz.clearOptimizeCompare) ArmViz.clearOptimizeCompare();
-  if (window.ArmViz && ArmViz.setRouteVisibility) {
-    const pathCb = document.getElementById("showPathLine");
-    ArmViz.setRouteVisibility({ path: !pathCb || pathCb.checked });
-  }
+  syncVizRouteControls();
   const hint = document.getElementById("r8VizHint");
-  if (hint) hint.textContent = "规划/对照成功后，紫线=MoveIt，青虚线=本仓对照（若有）。";
+  if (hint) {
+    hint.textContent =
+      "图层：本地路径/本地轨迹/MoveIt 可单独开关。先在 RViz Plan，再点「同步 RViz 结果」。";
+  }
+}
+
+async function showMoveitPathOnCanvas(path, meta) {
+  meta = meta || {};
+  if (!path || path.length < 2) return { shown: false, reason: "empty_path" };
+  await ensureEc616ForR8Viz();
+  const fk = await pathFkForR8(path);
+  const ee = fk.ee || [];
+  if (window.ArmViz && ArmViz.setMoveitPath) {
+    ArmViz.setMoveitPath(ee, { color: meta.color != null ? meta.color : 0xc084fc });
+  }
+  const moveitCb = document.getElementById("showMoveitLayer");
+  if (moveitCb) moveitCb.checked = true;
+  syncVizRouteControls();
+  const vizTab = document.querySelector('.tab[data-tab="viz"]');
+  if (vizTab) vizTab.click();
+  const hint = document.getElementById("r8VizHint");
+  if (hint) {
+    hint.textContent =
+      "MoveIt 图层已更新 · " +
+      ((ee && ee.length) || 0) +
+      " 路点 EE（来源 " +
+      (meta.source || "moveit") +
+      "）";
+  }
+  return { shown: true, n: (ee && ee.length) || 0 };
 }
 
 async function ensureEc616ForR8Viz() {
@@ -4782,80 +4968,98 @@ async function showR8VizOnCanvas(viz) {
             path: viz.path,
             color: viz.color != null ? viz.color : 0xc084fc,
             style: "solid",
+            layer: viz.layer || "moveit",
           },
         ]
       : [];
   if (!layersIn.length) return { shown: false, reason: "empty_path" };
 
+  // Overlay only — never call showWorkspace here. Rewriting path_frames made
+  //「本地路径」变成 MoveIt 线，对照效果消失。
   const drawList = [];
-  let activateFk = null;
+  let moveitEe = null;
+  let moveitColor = 0xc084fc;
   let activateId = viz.activate || null;
   for (let i = 0; i < layersIn.length; i++) {
     const L = layersIn[i];
     if (!L || !L.path || L.path.length < 2) continue;
     const fk = await pathFkForR8(L.path);
     const id = L.id || "r8_" + i;
+    const isMoveit =
+      L.layer === "moveit" ||
+      id === "r8_moveit" ||
+      String(L.label || "").toLowerCase().indexOf("moveit") >= 0;
+    if (isMoveit) {
+      moveitEe = fk.ee || [];
+      moveitColor = L.color != null ? L.color : 0xc084fc;
+      if (!activateId) activateId = id;
+      continue;
+    }
+    // Skip r8_arm when it came from plan/last — local path layer already shows it.
+    if (id === "r8_arm" && (L.source === "plan/last" || viz.arm_from_last)) {
+      continue;
+    }
     drawList.push({
       id: id,
-      color: L.color != null ? L.color : 0xc084fc,
+      color: L.color != null ? L.color : 0x3dd6c6,
       ee: fk.ee || [],
       visible: true,
-      style: L.style || "solid",
+      style: L.style || "dashed",
       dashSize: 0.045,
       gapSize: 0.02,
       showMarkers: true,
     });
-    if (!activateId || activateId === id) {
-      activateFk = fk;
-      activateId = id;
-    }
+    if (!activateId) activateId = id;
   }
-  if (!drawList.length) return { shown: false, reason: "fk_failed" };
+  if (!drawList.length && !moveitEe) return { shown: false, reason: "fk_failed" };
 
-  if (window.ArmViz && ArmViz.setOptimizeCompare) {
-    ArmViz.setOptimizeCompare(drawList, { hideMainPath: false });
+  if (moveitEe && window.ArmViz && ArmViz.setMoveitPath) {
+    ArmViz.setMoveitPath(moveitEe, { color: moveitColor });
+    const moveitCb = document.getElementById("showMoveitLayer");
+    if (moveitCb) moveitCb.checked = true;
   }
-  if (activateFk && window.ArmViz) {
-    const pack = {
-      success: true,
-      algorithm: "r8_moveit",
-      path_frames: activateFk.path_frames || activateFk.frames || [],
-      traj_frames: [],
-      frames: activateFk.path_frames || activateFk.frames || [],
-      obstacles: activateFk.obstacles,
-      tool: activateFk.tool,
-      start_pose: readStartPose(),
-      goal_pose: readGoalPose(),
-    };
-    if (ArmViz.showWorkspace) {
-      ArmViz.showWorkspace(pack, { keepCamera: true });
-    } else if (ArmViz.showTrajectory) {
-      ArmViz.showTrajectory(pack, { keepCamera: true });
-    }
-    // Re-apply overlay after workspace redraw
-    if (ArmViz.setOptimizeCompare) {
-      ArmViz.setOptimizeCompare(drawList, { hideMainPath: false });
-    }
+  if (drawList.length && window.ArmViz && ArmViz.setOptimizeCompare) {
+    const pathCb = document.getElementById("showPathLine");
+    ArmViz.setOptimizeCompare(
+      drawList.map(function (d) {
+        if (d.id === "r8_arm" && d.visible == null) {
+          return Object.assign({}, d, { visible: !pathCb || pathCb.checked });
+        }
+        return d;
+      }),
+      { hideMainPath: false }
+    );
   }
+  syncVizRouteControls();
   const vizTab = document.querySelector('.tab[data-tab="viz"]');
   if (vizTab) vizTab.click();
-  const labels = drawList.map(function (d) { return d.id; }).join(" + ");
   const hint = document.getElementById("r8VizHint");
   if (hint) {
-    hint.textContent =
-      "已叠画 " +
-      labels +
-      "（" +
-      drawList.map(function (d) {
-        return (d.ee && d.ee.length) || 0;
-      }).join("/") +
-      " 路点 EE）· 可在三维回放主路径";
+    const bits = [];
+    if (moveitEe) bits.push("MoveIt图层 " + moveitEe.length);
+    drawList.forEach(function (d) {
+      bits.push(d.id + " " + ((d.ee && d.ee.length) || 0));
+    });
+    bits.push("本地路径保留");
+    hint.textContent = "已叠画：" + bits.join(" · ");
   }
-  return { shown: true, layers: drawList.length, activate: activateId };
+  return {
+    shown: true,
+    layers: drawList.length + (moveitEe ? 1 : 0),
+    activate: activateId,
+  };
 }
 
 async function runR8Action(action) {
   const act = action || "plan";
+  // Flush canvas obstacles into /api/scene before sync/plan so server + request agree.
+  if (act === "sync" || act === "plan" || act === "compare" || act === "launch") {
+    try {
+      if (typeof persistObstaclesFromViz === "function") {
+        await persistObstaclesFromViz();
+      }
+    } catch (_) {}
+  }
   const body = collectR8Body(act);
   setTaskProgress(true, "R8 执行中 · " + act + "…");
   setR8Log("执行中: " + act + " …", "muted");
@@ -4865,8 +5069,7 @@ async function runR8Action(action) {
       method: "POST",
       body: JSON.stringify(body),
     });
-    const ta = document.getElementById(R8_CMD_IDS[act] || "");
-    if (ta && data.command) ta.value = data.command;
+    if (data.command) setR8CommandText(act, data.command);
     const lines = [
       "action=" + data.action + "  ok=" + data.ok + "  rc=" + data.returncode +
         "  elapsed=" + (data.elapsed_s != null ? Number(data.elapsed_s).toFixed(2) + "s" : "—"),
@@ -4888,14 +5091,38 @@ async function runR8Action(action) {
         }),
       }, null, 2));
     }
+    if (data.detail && data.detail.auto_sync) {
+      lines.push(
+        "— auto_sync —",
+        JSON.stringify(data.detail.auto_sync, null, 2)
+      );
+    }
     setR8Log(lines.join("\n"), data.ok ? "ok" : "err");
     setStatus(data.ok ? "R8 " + act + " 完成" : "R8 " + act + " 失败", data.ok ? "ok" : "err");
+    if (data.ok && act === "sync") {
+      notify("已同步起点/终点/场景到 MoveIt · RViz", "ok", 2600);
+    }
+    if (data.ok && act === "launch" && data.detail && data.detail.auto_sync) {
+      notify(
+        data.detail.auto_sync.ok
+          ? "RViz 已启动，并完成与前端同步"
+          : "RViz 已启动，但自动同步失败 — 请点「同步到 RViz」",
+        data.detail.auto_sync.ok ? "ok" : "warn",
+        3200
+      );
+    }
     await refreshR8Status();
-    if (data.ok && data.viz && (act === "plan" || act === "compare")) {
+    if (data.ok && data.viz && (act === "plan" || act === "compare" || act === "pull_path")) {
       try {
         const painted = await showR8VizOnCanvas(data.viz);
         if (painted && painted.shown) {
-          notify("R8 路径已叠到三维画布", "ok", 2800);
+          notify(
+            act === "pull_path" ? "RViz 规划结果已画到 MoveIt 图层" : "R8 路径已叠到三维画布",
+            "ok",
+            2800
+          );
+        } else if (act === "pull_path") {
+          notify("未拿到路径 — 请先在 RViz 点 Plan", "warn", 3200);
         }
       } catch (ve) {
         setR8Log(
@@ -4924,6 +5151,9 @@ function wireR8Panel() {
     "r8PlannerBase",
     "r8Workspace",
     "r8UseRviz",
+    "r8ForceRelaunch",
+    "start",
+    "goal",
   ];
   ids.forEach(function (id) {
     const el = document.getElementById(id);
@@ -4942,16 +5172,45 @@ function wireR8Panel() {
       runR8Action(act).catch(function () {});
     });
   });
+  document.querySelectorAll("[data-r8-cmd]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const act = btn.getAttribute("data-r8-cmd");
+      if (!act) return;
+      openR8CmdModal(act);
+    });
+  });
+  document.querySelectorAll("[data-r8-cmd-close]").forEach(function (el) {
+    el.addEventListener("click", closeR8CmdModal);
+  });
+  const btnCopy = document.getElementById("r8CmdCopy");
+  if (btnCopy) btnCopy.addEventListener("click", function () {
+    copyR8CmdModal().catch(function () {});
+  });
+  const btnRunModal = document.getElementById("r8CmdRunFromModal");
+  if (btnRunModal) {
+    btnRunModal.addEventListener("click", function () {
+      const act = r8CmdModalAction;
+      if (!act) return;
+      closeR8CmdModal();
+      runR8Action(act).catch(function () {});
+    });
+  }
   const btnRef = document.getElementById("btnR8Refresh");
   if (btnRef) btnRef.addEventListener("click", function () {
     refreshR8Status()
       .then(function () { return previewAllR8Commands(); })
       .catch(function () {});
   });
+  const btnPull = document.getElementById("btnR8PullPath");
+  if (btnPull) {
+    btnPull.addEventListener("click", function () {
+      runR8Action("pull_path").catch(function () {});
+    });
+  }
   const btnClear = document.getElementById("btnR8ClearViz");
   if (btnClear) btnClear.addEventListener("click", function () {
     clearR8VizOverlay();
-    notify("已清除 R8 叠画", "info", 1600);
+    notify("已清除 MoveIt 图层", "info", 1600);
   });
 }
 
@@ -4982,6 +5241,7 @@ function wireR8Panel() {
     const obsOpen = document.getElementById("obsModal") && !document.getElementById("obsModal").hidden;
     const coachOpen = document.getElementById("coachModal") && !document.getElementById("coachModal").hidden;
     const acceptOpen = document.getElementById("acceptModal") && !document.getElementById("acceptModal").hidden;
+    const r8CmdOpen = document.getElementById("r8CmdModal") && !document.getElementById("r8CmdModal").hidden;
     if (ev.key === "Escape") {
       if (demoTour.active) {
         endDemoTour("已结束演示");
@@ -4997,6 +5257,10 @@ function wireR8Panel() {
       }
       if (helpOpen) {
         closeHelpModal();
+        return;
+      }
+      if (r8CmdOpen) {
+        closeR8CmdModal();
         return;
       }
       if (obsOpen) {
@@ -5165,7 +5429,7 @@ function wireR8Panel() {
   refreshR8Status().then(function () { return previewAllR8Commands(); }).catch(function () {});
   await loadAlgorithms();
   await loadPlannerBackend();
-  let startupProfile = "demo_6r";
+  let startupProfile = "elite_ec616";
   try {
     startupProfile = await initProfiles();
   } catch (e) {
@@ -5176,7 +5440,7 @@ function wireR8Panel() {
   restoreUiPrefs();
   tickFooterClock();
   setInterval(tickFooterClock, 1000);
-  await loadProfileById(startupProfile || "demo_6r", { silent: true });
+  await loadProfileById(startupProfile || "elite_ec616", { silent: true });
   const stAcc = loadAcceptState();
   if (lastModel && lastModel.name) {
     stAcc.model = true;

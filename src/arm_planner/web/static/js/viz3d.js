@@ -38,6 +38,10 @@
   let frameIndex = 0;
   let playMode = "trajectory"; // trajectory | path
   let showPathLine = true;
+  let showMoveitLayer = true;
+  let showRobotLayer = true;
+  let showSceneLayer = true;
+  let moveitGroup = null;
   let showTrajLine = true;
   let playTime = 0;
   let lastAnimWall = 0;
@@ -220,23 +224,32 @@
     root = new THREE.Group();
     scene.add(root);
     stickGroup = new THREE.Group();
+    stickGroup.name = "layer:robot_stick";
     obstacleGroup = new THREE.Group();
+    obstacleGroup.name = "layer:scene";
     collisionHitGroup = new THREE.Group();
     pathGroup = new THREE.Group();
+    pathGroup.name = "layer:local_path";
     compareGroup = new THREE.Group();
     compareGroup.name = "optimizeCompare";
+    moveitGroup = new THREE.Group();
+    moveitGroup.name = "layer:moveit";
     trajLineGroup = new THREE.Group();
+    trajLineGroup.name = "layer:local_traj";
     poseGroup = new THREE.Group();
     draftGroup = new THREE.Group();
+    draftGroup.name = "layer:scene_draft";
     toolGroup = new THREE.Group();
+    toolGroup.name = "layer:robot_tool";
     root.add(obstacleGroup);
+    root.add(draftGroup);
     root.add(collisionHitGroup);
     root.add(pathGroup);
-    root.add(compareGroup);
     root.add(trajLineGroup);
+    root.add(moveitGroup);
+    root.add(compareGroup);
     root.add(stickGroup);
     root.add(poseGroup);
-    root.add(draftGroup);
     root.add(toolGroup);
 
     controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -397,6 +410,7 @@
     obstacleList.forEach(function (obs) {
       obstacleGroup.add(makeObstacleMesh(obs, false));
     });
+    _applySceneLayerVisible();
   }
 
   function clearCollisionHit() {
@@ -896,6 +910,7 @@
   }
 
   function drawPathPreview(frameList) {
+    // Local-path layer: always replace previous local path (never touch traj/moveit).
     clearGroup(pathGroup);
     pathGroup.visible = showPathLine;
     const pts = _eePoints(frameList);
@@ -936,6 +951,7 @@
   /**
    * Overlay EE polylines for R5/R9 compare.
    * variants: [{ id, color, ee: [[x,y,z],...], visible?, showMarkers? }]
+   * Replaces compare-layer content only — does not clear/hide local path/traj/MoveIt.
    */
   function setOptimizeCompare(variants, opts) {
     opts = opts || {};
@@ -956,7 +972,14 @@
       const id = String(v.id || vi);
       const g = new THREE.Group();
       g.name = "compare:" + id;
-      g.visible = v.visible !== false;
+      // r8_arm follows「本地路径」checkbox unless caller sets visible explicitly.
+      if (v.visible != null) {
+        g.visible = !!v.visible;
+      } else if (id === "r8_arm") {
+        g.visible = showPathLine;
+      } else {
+        g.visible = true;
+      }
       const color = v.color != null ? Number(v.color) : 0x94a3b8;
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
       let line;
@@ -997,7 +1020,9 @@
       compareGroup.add(g);
     });
     compareGroup.visible = true;
-    if (opts.hideMainPath && pathGroup) pathGroup.visible = false;
+    // hideMainPath is deprecated: compare must not hide/overwrite other layers.
+    // Re-assert local path visibility from its own checkbox flag.
+    if (pathGroup) pathGroup.visible = showPathLine;
   }
 
   function setOptimizeCompareVisibility(map) {
@@ -1010,7 +1035,111 @@
     });
   }
 
+  function clearMoveitPath() {
+    if (!moveitGroup) return;
+    clearGroup(moveitGroup);
+  }
+
+  /**
+   * Draw MoveIt / RViz planned path on its own canvas layer.
+   * Replaces MoveIt-layer content only — never clears local path/traj/compare.
+   * ee: [[x,y,z], ...] in planning frame.
+   */
+  function setMoveitPath(ee, opts) {
+    opts = opts || {};
+    if (!moveitGroup) return;
+    clearGroup(moveitGroup);
+    const pts = (ee || [])
+      .filter(function (p) {
+        return p && p.length >= 3;
+      })
+      .map(function (p) {
+        return robotToThree(p[0], p[1], p[2]);
+      });
+    if (pts.length < 2) {
+      moveitGroup.visible = showMoveitLayer;
+      return;
+    }
+    const color = opts.color != null ? Number(opts.color) : 0xc084fc;
+    const geom = new THREE.BufferGeometry().setFromPoints(pts);
+    const line = new THREE.Line(
+      geom,
+      new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0.95 })
+    );
+    moveitGroup.add(line);
+    const step = Math.max(1, Math.floor(pts.length / 16));
+    pts.forEach(function (p, i) {
+      if (i !== 0 && i !== pts.length - 1 && i % step !== 0) return;
+      const r = i === 0 || i === pts.length - 1 ? 0.015 : 0.009;
+      const sph = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 10, 8),
+        new THREE.MeshStandardMaterial({
+          color: color,
+          transparent: true,
+          opacity: 0.9,
+        })
+      );
+      sph.position.copy(p);
+      moveitGroup.add(sph);
+    });
+    // Always honor current MoveIt layer checkbox (do not force-show).
+    moveitGroup.visible = showMoveitLayer;
+  }
+
+  function _applyRobotLayerVisible() {
+    // Mesh and stick are mutually exclusive; never leave stick on under a loaded URDF.
+    if (urdfRobot) {
+      urdfRobot.visible = showRobotLayer;
+      if (stickGroup) stickGroup.visible = false;
+    } else if (stickGroup) {
+      stickGroup.visible = showRobotLayer;
+    }
+    if (toolGroup) toolGroup.visible = showRobotLayer;
+  }
+
+  function _applySceneLayerVisible() {
+    if (obstacleGroup) obstacleGroup.visible = showSceneLayer;
+    if (draftGroup) draftGroup.visible = showSceneLayer;
+    // Start/goal markers + collision callouts belong with the scene layer.
+    if (poseGroup) poseGroup.visible = showSceneLayer;
+    if (collisionHitGroup) collisionHitGroup.visible = showSceneLayer;
+  }
+
+  function setLayerVisibility(opts) {
+    opts = opts || {};
+    if (opts.local_path != null || opts.path != null) {
+      showPathLine = !!(opts.local_path != null ? opts.local_path : opts.path);
+      if (pathGroup) pathGroup.visible = showPathLine;
+      // R8 arm-planner compare overlay rides with「本地路径」.
+      if (compareGroup) {
+        compareGroup.children.forEach(function (ch) {
+          const n = String(ch.name || "");
+          if (n === "compare:r8_arm" || n.indexOf("compare:r8_arm") === 0) {
+            ch.visible = showPathLine;
+          }
+        });
+      }
+    }
+    if (opts.local_traj != null || opts.traj != null) {
+      showTrajLine = !!(opts.local_traj != null ? opts.local_traj : opts.traj);
+      if (trajLineGroup) trajLineGroup.visible = showTrajLine;
+    }
+    if (opts.moveit != null) {
+      showMoveitLayer = !!opts.moveit;
+      if (moveitGroup) moveitGroup.visible = showMoveitLayer;
+    }
+    if (opts.robot != null) {
+      showRobotLayer = !!opts.robot;
+      _applyRobotLayerVisible();
+    }
+    if (opts.scene != null) {
+      showSceneLayer = !!opts.scene;
+      _applySceneLayerVisible();
+    }
+  }
+
   function drawTrajPreview(frameList) {
+    // Local-traj layer: always replace previous local traj (never touch path/moveit).
     clearGroup(trajLineGroup);
     trajLineGroup.visible = showTrajLine;
     const pts = _eePoints(frameList);
@@ -1267,6 +1396,7 @@
         });
         scene.add(urdfRobot);
         stickGroup.visible = false;
+        _applyRobotLayerVisible();
         setVizLoading(false);
         setVizEmpty(false);
         setHint("已加载网格 " + pathOnly + " · 拖拽旋转 / 滚轮缩放");
@@ -1283,7 +1413,8 @@
         setVizLoading(false);
         setVizEmpty(false);
         setHint("URDF 失败，改用连杆显示: " + (err && err.message ? err.message : err));
-        stickGroup.visible = true;
+        stickGroup.visible = showRobotLayer;
+        _applyRobotLayerVisible();
         notifyUrdfReady();
       }
     );
@@ -1604,29 +1735,46 @@
 
   function showWorkspace(data, opts) {
     opts = opts || {};
-    pathFrames = (data && data.path_frames) || [];
-    trajFrames = (data && data.traj_frames) || [];
-    if (!pathFrames.length && data && data.frames) pathFrames = data.frames;
-    // Playback source: timed trajectory when available.
-    if (playMode === "trajectory" && trajFrames.length) {
-      frames = trajFrames;
-    } else if (pathFrames.length) {
-      frames = pathFrames;
-    } else {
-      frames = trajFrames;
-    }
-    frameIndex = 0;
-    playTime = 0;
-    lastAnimWall = 0;
-    trajDuration = 0;
-    if (data && data.trajectory && data.trajectory.duration != null) {
-      trajDuration = Number(data.trajectory.duration) || 0;
-    } else if (trajFrames.length && trajFrames[trajFrames.length - 1].t != null) {
-      trajDuration = Number(trajFrames[trajFrames.length - 1].t) || 0;
+    // Layer isolation:
+    // - preserveRoutes: pose/meta only (do not touch local path/traj)
+    // - else: replace local path + local traj together (same「本地」结果相互覆盖)
+    // - never clear/replace MoveIt or compare layers here
+    const preserveRoutes = !!opts.preserveRoutes;
+    const previewFrames =
+      (data && data.path_frames) ||
+      (data && data.frames) ||
+      (data && data.traj_frames) ||
+      [];
+
+    if (!preserveRoutes) {
+      pathFrames = (data && data.path_frames) || [];
+      trajFrames = (data && data.traj_frames) || [];
+      if (!pathFrames.length && data && data.frames) pathFrames = data.frames;
+      // Playback source: timed trajectory when available.
+      if (playMode === "trajectory" && trajFrames.length) {
+        frames = trajFrames;
+      } else if (pathFrames.length) {
+        frames = pathFrames;
+      } else {
+        frames = trajFrames;
+      }
+      frameIndex = 0;
+      playTime = 0;
+      lastAnimWall = 0;
+      trajDuration = 0;
+      if (data && data.trajectory && data.trajectory.duration != null) {
+        trajDuration = Number(data.trajectory.duration) || 0;
+      } else if (trajFrames.length && trajFrames[trajFrames.length - 1].t != null) {
+        trajDuration = Number(trajFrames[trajFrames.length - 1].t) || 0;
+      }
     }
 
     if (data && data.obstacles) setObstacles(data.obstacles, false);
-    redrawRouteLines();
+    if (!preserveRoutes) redrawRouteLines();
+    // Re-assert each layer's own visibility — do not force-hide other layers.
+    if (pathGroup) pathGroup.visible = showPathLine;
+    if (trajLineGroup) trajLineGroup.visible = showTrajLine;
+    if (moveitGroup) moveitGroup.visible = showMoveitLayer;
 
     if (data) {
       urdfMeta = {
@@ -1641,50 +1789,64 @@
       applyUrdfMirrorScale();
     }
 
-    if (frames.length) {
-      applyFrame(frames[0]);
-      if (data.urdf) loadUrdf(data.urdf);
-      else {
-        stickGroup.visible = true;
+    const poseFrame = preserveRoutes
+      ? previewFrames[0] || null
+      : frames.length
+        ? frames[0]
+        : null;
+
+    if (poseFrame) {
+      applyFrame(poseFrame);
+      // Keep already-loaded STL/URDF when caller omits / leaves `urdf` undefined
+      // (R8 MoveIt overlay used to wipe meshes by redrawing without urdf).
+      // Only explicit null/"" clears mesh and falls back to stick figure.
+      if (data && data.urdf) {
+        loadUrdf(data.urdf);
+      } else if (data && (data.urdf === null || data.urdf === "")) {
         clearUrdf();
         pendingUrdf = null;
       }
-      if (urdfRobot) {
-        paintUrdfJoints(frames[0].q);
-        stickGroup.visible = false;
-      } else {
-        stickGroup.visible = true;
+      if (urdfRobot && poseFrame.q) {
+        paintUrdfJoints(poseFrame.q);
       }
+      _applyRobotLayerVisible();
       const forceFit = !!opts.fitCamera;
       const keep =
         !forceFit &&
         (opts.keepCamera === true || userLockedView || cameraFitted);
       if (!keep) {
-        fitCamera(frames[0].links, {
+        fitCamera(poseFrame.links, {
           includeObstacles: true,
           includeRoutes: true,
           padding: opts.fitPadding != null ? opts.fitPadding : 0.7,
         });
       }
 
-      const nPath = pathFrames.length;
-      const nTraj = trajFrames.length;
-      if (nTraj > 0) {
-        setHint(
-          "路径 " +
-            nPath +
-            " 路点（青虚线）· 轨迹 " +
-            nTraj +
-            " 采样（琥珀实线）· 播放跟真实轨迹时间"
-        );
-      } else if (nPath > 0) {
-        setHint("路径 " + nPath + " 路点 · 尚无时间轨迹");
+      if (!preserveRoutes) {
+        const nPath = pathFrames.length;
+        const nTraj = trajFrames.length;
+        if (nTraj > 0) {
+          setHint(
+            "路径 " +
+              nPath +
+              " 路点（青虚线）· 轨迹 " +
+              nTraj +
+              " 采样（琥珀实线）· 播放跟真实轨迹时间"
+          );
+        } else if (nPath > 0) {
+          setHint("路径 " + nPath + " 路点 · 尚无时间轨迹");
+        }
       }
-    } else {
+    } else if (!preserveRoutes) {
       drawToolViz(null, []);
+      _applyRobotLayerVisible();
+    } else {
+      _applyRobotLayerVisible();
     }
+    _applySceneLayerVisible();
     if (data && (data.start_pose || data.goal_pose)) {
       setEndpointPoses(data.start_pose, data.goal_pose);
+      _applySceneLayerVisible();
     }
   }
 
@@ -1702,7 +1864,23 @@
     opts = opts || {};
     if (opts.path != null) showPathLine = !!opts.path;
     if (opts.traj != null) showTrajLine = !!opts.traj;
+    if (opts.moveit != null) showMoveitLayer = !!opts.moveit;
+    if (opts.robot != null) showRobotLayer = !!opts.robot;
+    if (opts.scene != null) showSceneLayer = !!opts.scene;
     redrawRouteLines();
+    if (pathGroup) pathGroup.visible = showPathLine;
+    if (trajLineGroup) trajLineGroup.visible = showTrajLine;
+    if (moveitGroup) moveitGroup.visible = showMoveitLayer;
+    if (compareGroup) {
+      compareGroup.children.forEach(function (ch) {
+        const n = String(ch.name || "");
+        if (n === "compare:r8_arm" || n.indexOf("compare:r8_arm") === 0) {
+          ch.visible = showPathLine;
+        }
+      });
+    }
+    _applyRobotLayerVisible();
+    _applySceneLayerVisible();
   }
 
   function frameIntervalMs() {
@@ -2036,9 +2214,12 @@
     applyFrame: applyFrame,
     setPlayMode: setPlayMode,
     setRouteVisibility: setRouteVisibility,
+    setLayerVisibility: setLayerVisibility,
     setOptimizeCompare: setOptimizeCompare,
     clearOptimizeCompare: clearOptimizeCompare,
     setOptimizeCompareVisibility: setOptimizeCompareVisibility,
+    setMoveitPath: setMoveitPath,
+    clearMoveitPath: clearMoveitPath,
     setEndpointPoses: setEndpointPoses,
     loadUrdf: loadUrdf,
     setPlaybackSpeed: setPlaybackSpeed,

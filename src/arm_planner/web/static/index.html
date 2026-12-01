@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261201r8collapse" />
+  <link rel="stylesheet" href="/css/app.css?v=20261201r8cmdmodal1" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -432,7 +432,7 @@
             </p>
             <div class="row plan-actions">
               <button id="btnRun" class="btn primary" title="按当前 Pose + 算法 + ①R5/R9 开关跑一路">
-                <img class="icon" src="/icons/run.png" alt="" />运行规划
+                <img class="icon" src="/icons/run.png" alt="" />规划
               </button>
               <button id="btnCancel" class="btn" disabled>
                 <img class="icon" src="/icons/cancel.png" alt="" />取消
@@ -440,7 +440,7 @@
             </div>
             <div class="row plan-actions secondary">
               <button id="btnExport" class="btn ghost" title="将当前三维画布保存为 PNG 图片">
-                <img class="icon" src="/icons/export.png" alt="" />保存路径图 PNG
+                <img class="icon" src="/icons/export.png" alt="" />保存图
               </button>
             </div>
             <details class="adv plan-advanced">
@@ -519,7 +519,8 @@
             <div class="r8-status-row">
               <span id="r8StatusPill" class="pill warn">R8 …</span>
               <button type="button" id="btnR8Refresh" class="btn ghost compact">刷新状态 / 命令</button>
-              <button type="button" id="btnR8ClearViz" class="btn ghost compact">清除 R8 叠画</button>
+              <button type="button" id="btnR8PullPath" class="btn primary compact" title="读取 RViz /display_planned_path 锁存并画到 MoveIt 图层">同步 RViz 结果</button>
+              <button type="button" id="btnR8ClearViz" class="btn ghost compact">清除 MoveIt 图层</button>
             </div>
             <div class="param-grid r8-grid">
               <label>planning_time (s)
@@ -540,39 +541,60 @@
               <label>工作空间
                 <input id="r8Workspace" class="mono" placeholder="空=自动同级 ec616_moveit_ws" />
               </label>
-              <label class="check r8-check"><input id="r8UseRviz" type="checkbox" /> launch 时开 RViz</label>
-              <label class="check r8-check"><input id="r8ShowViz" type="checkbox" checked /> 结果叠到三维</label>
             </div>
+            <div class="r8-checks-row">
+              <label class="check r8-check"><input id="r8UseRviz" type="checkbox" /> 打开 rviz</label>
+              <label class="check r8-check"><input id="r8ForceRelaunch" type="checkbox" /> 重启 move</label>
+              <label class="check r8-check"><input id="r8ShowViz" type="checkbox" checked /> 绘制到画布</label>
+            </div>
+            <p class="muted r8-sync-hint">启动 RViz 后自动同步前端起点/终点/场景；之后改完关节或障碍可点「同步到 RViz」。规划/对照也会带同步。</p>
 
             <div class="r8-action-list">
               <div class="r8-action" data-r8-action="launch">
-                <label class="r8-action-title" for="r8CmdLaunch">启动命令</label>
-                <textarea id="r8CmdLaunch" class="mono r8-cmd" rows="2" readonly spellcheck="false"></textarea>
+                <span class="r8-action-title">启动</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="launch" title="查看启动命令">查看命令</button>
                 <button type="button" class="btn primary compact" data-r8-run="launch">启动</button>
+                <textarea id="r8CmdLaunch" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
+              </div>
+              <div class="r8-action" data-r8-action="sync">
+                <span class="r8-action-title">同步到 RViz</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="sync" title="查看同步命令">查看命令</button>
+                <button type="button" class="btn primary compact" data-r8-run="sync">同步</button>
+                <textarea id="r8CmdSync" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
+              </div>
+              <div class="r8-action" data-r8-action="pull_path">
+                <span class="r8-action-title">同步 RViz 结果</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="pull_path" title="查看拉取命令">查看命令</button>
+                <button type="button" class="btn primary compact" data-r8-run="pull_path">拉取</button>
+                <textarea id="r8CmdPullPath" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
               </div>
               <div class="r8-action" data-r8-action="status">
-                <label class="r8-action-title" for="r8CmdStatus">仅查询命令</label>
-                <textarea id="r8CmdStatus" class="mono r8-cmd" rows="2" readonly spellcheck="false"></textarea>
-                <button type="button" class="btn compact" data-r8-run="status">仅查询</button>
+                <span class="r8-action-title">仅查询</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="status" title="查看状态命令">查看命令</button>
+                <button type="button" class="btn compact" data-r8-run="status">查询</button>
+                <textarea id="r8CmdStatus" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
               </div>
               <div class="r8-action" data-r8-action="stop">
-                <label class="r8-action-title" for="r8CmdStop">停止命令</label>
-                <textarea id="r8CmdStop" class="mono r8-cmd" rows="2" readonly spellcheck="false"></textarea>
+                <span class="r8-action-title">停止</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="stop" title="查看停止命令">查看命令</button>
                 <button type="button" class="btn danger compact" data-r8-run="stop">停止</button>
+                <textarea id="r8CmdStop" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
               </div>
               <div class="r8-action" data-r8-action="plan">
-                <label class="r8-action-title" for="r8CmdPlan">规划命令</label>
-                <textarea id="r8CmdPlan" class="mono r8-cmd" rows="2" readonly spellcheck="false"></textarea>
+                <span class="r8-action-title">规划</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="plan" title="查看规划命令">查看命令</button>
                 <button type="button" class="btn primary compact" data-r8-run="plan">规划</button>
+                <textarea id="r8CmdPlan" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
               </div>
               <div class="r8-action" data-r8-action="compare">
-                <label class="r8-action-title" for="r8CmdCompare">对照命令</label>
-                <textarea id="r8CmdCompare" class="mono r8-cmd" rows="2" readonly spellcheck="false"></textarea>
+                <span class="r8-action-title">对照</span>
+                <button type="button" class="btn ghost compact" data-r8-cmd="compare" title="查看对照命令">查看命令</button>
                 <button type="button" class="btn primary compact" data-r8-run="compare">对照</button>
+                <textarea id="r8CmdCompare" class="mono r8-cmd r8-cmd-store" rows="2" readonly spellcheck="false" hidden aria-hidden="true"></textarea>
               </div>
             </div>
 
-            <div id="r8VizHint" class="muted r8-viz-hint">建议：启动 → 规划或对照；紫线=MoveIt，青虚线=本仓对照。</div>
+            <div id="r8VizHint" class="muted r8-viz-hint">建议：启动（自动同步）→ 改参数后点「同步到 RViz」→ 规划/对照。紫线=MoveIt，青虚线=本仓对照。</div>
             <pre id="r8Log" class="mono r8-log muted">尚未执行。</pre>
           </div>
         </div>
@@ -707,14 +729,26 @@
                   <option value="path">路径（路点）</option>
                 </select>
               </label>
-              <span class="viz-check-group" title="画布叠加显示">
+              <span class="viz-check-group" title="画布图层开关">
+                <label class="inline check">
+                  <input id="showRobotLayer" type="checkbox" checked />
+                  <span>机械臂</span>
+                </label>
+                <label class="inline check">
+                  <input id="showSceneLayer" type="checkbox" checked />
+                  <span>场景</span>
+                </label>
                 <label class="inline check">
                   <input id="showPathLine" type="checkbox" checked />
-                  <span>路径</span>
+                  <span>本地路径</span>
                 </label>
                 <label class="inline check">
                   <input id="showTrajLine" type="checkbox" checked />
-                  <span>轨迹</span>
+                  <span>本地轨迹</span>
+                </label>
+                <label class="inline check">
+                  <input id="showMoveitLayer" type="checkbox" checked />
+                  <span>MoveIt</span>
                 </label>
               </span>
               <label class="inline play-progress-wrap" title="播放进度">
@@ -909,6 +943,24 @@
     </div>
   </div>
 
+  <div id="r8CmdModal" class="modal" hidden>
+    <div class="modal-backdrop" data-r8-cmd-close></div>
+    <div class="modal-card r8-cmd-card" role="dialog" aria-modal="true" aria-labelledby="r8CmdModalTitle">
+      <div class="modal-title-row">
+        <h3 id="r8CmdModalTitle">命令</h3>
+        <button type="button" class="btn ghost compact" data-r8-cmd-close aria-label="关闭">关闭</button>
+      </div>
+      <p id="r8CmdModalHint" class="muted">只读预览 · 可复制后在终端执行</p>
+      <textarea id="r8CmdModalBody" class="mono r8-cmd-modal-body" rows="10" readonly spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn compact" id="r8CmdCopy">复制</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn" data-r8-cmd-close>取消</button>
+        <button type="button" class="btn primary" id="r8CmdRunFromModal">执行</button>
+      </div>
+    </div>
+  </div>
+
   <div id="obsModal" class="modal" hidden>
     <div class="modal-backdrop" data-obs-close></div>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="obsModalTitle">
@@ -976,7 +1028,7 @@
   </div>
 
   <script src="/js/api.js?v=20261129p5"></script>
-  <script src="/js/viz3d.js?v=20261129u3"></script>
-  <script src="/js/app.js?v=20261201r8collapse"></script>
+  <script src="/js/viz3d.js?v=20261201layerIso1"></script>
+  <script src="/js/app.js?v=20261201layerIso1"></script>
 </body>
 </html>

@@ -393,7 +393,12 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         ),
     )
     def plan_run(body: PlanRunBody) -> dict[str, Any]:
-        result = get_service().run_plan(body.start, body.goal, _params_dict(body.params))
+        result = get_service().run_plan(
+            body.start,
+            body.goal,
+            _params_dict(body.params),
+            store=bool(body.store),
+        )
         return result.to_dict()
 
     @app.get("/api/plan/last", tags=["plan"], summary="最近一次规划结果")
@@ -1443,7 +1448,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         from arm_planner.paths import profile_config_dir
 
         svc = get_service()
-        pid = svc.current_profile_id or "demo_6r"
+        pid = svc.current_profile_id or "elite_ec616"
         override = profile_config_dir(pid) / "scene.yaml"
         if override.exists():
             try:
@@ -1569,9 +1574,37 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "planner_base": body.planner_base,
             "planner_id": body.planner_id,
             "use_rviz": body.use_rviz,
+            "force_relaunch": body.force_relaunch,
         }
         if body.timeout_s is not None:
             kw["timeout_s"] = body.timeout_s
+        if body.start is not None:
+            kw["start"] = list(body.start)
+        if body.goal is not None:
+            kw["goal"] = list(body.goal)
+        # Scene sync: explicit obstacles win; else pull live Planner scene
+        if body.obstacles is not None:
+            kw["obstacles"] = list(body.obstacles)
+        elif body.sync_scene and body.action in ("plan", "compare", "sync", "launch"):
+            try:
+                # Flat xyz/rpy/size — same shape MoveIt scripts expect
+                kw["obstacles"] = get_service()._scene_obstacles()
+            except Exception:
+                pass
+        # Attach viz calibration for both directions:
+        #   frontend → RViz: machine → URDF (sync/plan)
+        #   RViz → frontend: URDF → machine (pull_path)
+        if body.action in ("plan", "compare", "sync", "launch", "pull_path"):
+            try:
+                meta = get_service()._viz_meta()
+                kw["viz"] = {
+                    "joint_offset_rad": list(meta.get("joint_offset_rad") or []),
+                    "joint_signs": list(meta.get("joint_signs") or []),
+                    "mirror_y": bool(meta.get("mirror_y", False)),
+                    "joint_names": list(meta.get("joint_names") or []),
+                }
+            except Exception:
+                pass
         return kw
 
     @app.get("/api/r8/status", tags=["r8"], summary="R8 工作空间与 move_group 状态")
@@ -1598,10 +1631,12 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post(
         "/api/r8/run",
         tags=["r8"],
-        summary="执行 R8 动作（launch/stop/plan/compare/status）",
+        summary="执行 R8 动作（launch/stop/plan/compare/sync/status）",
         description=(
             "仅允许枚举动作；服务端用系统 Python 3.8 + Foxy 环境跑 "
             "ec616_moveit_ws 脚本。GUI 中栏「R8 MoveIt」面板同源。"
+            "`sync` 将前端起点/终点/场景推到 MoveIt/RViz；`launch` 成功后会自动 sync。"
+            "`pull_path` 拉取 RViz `/display_planned_path` 锁存结果到前端 MoveIt 图层。"
         ),
     )
     def r8_run(body: R8Body) -> dict[str, Any]:
@@ -1695,11 +1730,11 @@ def run_uvicorn(host: str = "127.0.0.1", port: int = 7050, load_examples: bool =
         try:
             from arm_planner.runtime.profiles import builtin_bundle_paths
 
-            last = read_last_profile_id() or "demo_6r"
+            last = read_last_profile_id() or "elite_ec616"
             try:
                 robot_y, scene_y, plan_y = builtin_bundle_paths(last)
             except KeyError:
-                last = "demo_6r"
+                last = "elite_ec616"
                 robot_y, scene_y, plan_y = builtin_bundle_paths(last)
             svc.load_examples_bundle(
                 robot_y, scene_y, plan_y, profile_id=last

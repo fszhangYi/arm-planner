@@ -14,28 +14,10 @@ from arm_planner.robot.dh import load_robot_yaml
 
 BUILTIN_PROFILES: list[dict[str, Any]] = [
     {
-        "id": "demo_6r",
-        "label": "示例 6R",
-        "description": "DH 六轴示教示例（默认）",
-        "default": True,
-        "builtin": True,
-        "start_q": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        "goal_q": [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1],
-    },
-    {
-        "id": "elite_cs66",
-        "label": "Elite CS66",
-        "description": "精英 CS66 MDH 构型",
-        "default": False,
-        "builtin": True,
-        "start_q": [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060],
-        "goal_q": [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061],
-    },
-    {
         "id": "elite_ec616",
         "label": "Elite EC616",
-        "description": "精英 EC616 标准 DH 构型（内置 URDF/STL）",
-        "default": False,
+        "description": "精英 EC616 标准 DH 构型（内置 URDF/STL，应用默认）",
+        "default": True,
         "builtin": True,
         "start_q": [
             3.11804816198,
@@ -65,6 +47,24 @@ BUILTIN_PROFILES: list[dict[str, Any]] = [
             "max_delta_deg": 2.0,
             "notes": "builtin elite_ec616 → elite.EC TT stream; robot_ip 由客户端填写",
         },
+    },
+    {
+        "id": "demo_6r",
+        "label": "示例 6R",
+        "description": "DH 六轴示教示例",
+        "default": False,
+        "builtin": True,
+        "start_q": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "goal_q": [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1],
+    },
+    {
+        "id": "elite_cs66",
+        "label": "Elite CS66",
+        "description": "精英 CS66 MDH 构型",
+        "default": False,
+        "builtin": True,
+        "start_q": [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060],
+        "goal_q": [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061],
     },
 ]
 
