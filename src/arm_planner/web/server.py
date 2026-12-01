@@ -53,6 +53,8 @@ from arm_planner.web.api_models import (
     ProfileAdapterBody,
     ProfileBody,
     R8Body,
+    R8ParamsBody,
+    R8RecipeRunBody,
     SceneBody,
     SceneWriteOut,
     TimedTrajectoryOut,
@@ -109,7 +111,8 @@ OPENAPI_TAGS = [
     {
         "name": "r8",
         "description": (
-            "R8 MoveIt/OMPL（Linux Foxy）：status/preview/run（含 sync·pull_path）；"
+            "R8 MoveIt/OMPL（Linux Foxy）：专用 REST（sync/plan/compare/pull-path/launch/stop）"
+            "与 recipes 组合；兼容 preview/run；"
             "关节 machine↔URDF 见 POST /api/model/joint_convert；"
             "不替代本仓规划，旁路 ROS 工作空间 ec616_moveit_ws"
         ),
@@ -312,8 +315,16 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "r8": [
                     "GET /api/r8/actions",
                     "GET /api/r8/status",
+                    "GET /api/r8/recipes",
                     "POST /api/r8/preview",
                     "POST /api/r8/run",
+                    "POST /api/r8/sync",
+                    "POST /api/r8/plan",
+                    "POST /api/r8/compare",
+                    "POST /api/r8/pull-path",
+                    "POST /api/r8/launch",
+                    "POST /api/r8/stop",
+                    "POST /api/r8/recipes/{recipe_id}/run",
                 ],
             },
             "typical_flow": [
@@ -325,7 +336,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "GET /api/plan/last/trajectory",
                 "GET /api/plan/last/workspace_viz",
                 "POST /api/model/joint_convert（R8 同步关节空间）",
-                "GET /api/r8/status → POST /api/r8/preview|run",
+                "GET /api/r8/status → POST /api/r8/sync → POST /api/r8/plan → POST /api/r8/pull-path",
+                "或 POST /api/r8/recipes/headless_plan/run",
                 "POST /api/plan/last/video（多机位 MP4 下载）",
             ],
         }
@@ -1592,13 +1604,18 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         except ValueError as exc:
             raise ServiceError("config_invalid", str(exc), 400) from exc
 
-    # ---- R8 MoveIt (Linux Foxy · enumerated commands) ----
-    def _r8_kwargs(body: R8Body) -> dict[str, Any]:
+    # ---- R8 MoveIt (Linux Foxy · dedicated REST + recipes) ----
+    def _r8_kwargs(
+        body: R8ParamsBody | R8Body,
+        *,
+        action: str | None = None,
+    ) -> dict[str, Any]:
         from arm_planner.r8 import get_r8_bridge
 
         br = get_r8_bridge()
         if body.workspace:
             br.set_workspace(body.workspace)
+        act = action or getattr(body, "action", None)
         kw: dict[str, Any] = {
             "planning_time": body.planning_time,
             "out_path": body.out_path,
@@ -1621,7 +1638,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         # Scene sync: explicit obstacles win; else pull live Planner scene
         if body.obstacles is not None:
             kw["obstacles"] = list(body.obstacles)
-        elif body.sync_scene and body.action in ("plan", "compare", "sync", "launch"):
+        elif body.sync_scene and act in ("plan", "compare", "sync", "launch"):
             try:
                 # Flat xyz/rpy/size — same shape MoveIt scripts expect
                 kw["obstacles"] = get_service()._scene_obstacles()
@@ -1630,7 +1647,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         # Attach viz calibration for both directions:
         #   frontend → RViz: machine → URDF (sync/plan)
         #   RViz → frontend: URDF → machine (pull_path)
-        if body.action in ("plan", "compare", "sync", "launch", "pull_path"):
+        if act in ("plan", "compare", "sync", "launch", "pull_path"):
             try:
                 meta = get_service()._viz_meta()
                 kw["viz"] = {
@@ -1643,78 +1660,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 pass
         return kw
 
-    @app.get(
-        "/api/r8/actions",
-        tags=["r8"],
-        summary="R8 可枚举动作与关节空间约定",
-    )
-    def r8_actions() -> dict[str, Any]:
-        from arm_planner.r8 import ACTIONS
-
-        return {
-            "ok": True,
-            "actions": list(ACTIONS),
-            "endpoints": {
-                "status": "GET /api/r8/status",
-                "preview": "POST /api/r8/preview",
-                "run": "POST /api/r8/run",
-                "joint_convert": "POST /api/model/joint_convert",
-                "path_fk": "POST /api/model/path_fk",
-            },
-            "joint_space": {
-                "machine_to_urdf": "q_urdf = sign * (q_machine - offset)",
-                "urdf_to_machine": "q_machine = sign * q_urdf + offset",
-                "note": (
-                    "前端/DH 用 machine；RViz/MoveIt 用 URDF。"
-                    "sync/plan 推 URDF；pull_path 回 machine。"
-                ),
-            },
-            "safe_smoke": ["status", "preview+status"],
-            "needs_ros": ["launch", "sync", "plan", "compare", "pull_path", "stop"],
-        }
-
-    @app.get("/api/r8/status", tags=["r8"], summary="R8 工作空间与 move_group 状态")
-    def r8_status() -> dict[str, Any]:
-        from arm_planner.r8 import get_r8_bridge
-
-        return get_r8_bridge().status()
-
-    @app.post(
-        "/api/r8/preview",
-        tags=["r8"],
-        summary="预览 R8 原始 shell 命令（不执行）",
-    )
-    def r8_preview(body: R8Body) -> dict[str, Any]:
-        from arm_planner.r8 import get_r8_bridge
-
-        br = get_r8_bridge()
-        try:
-            kw = _r8_kwargs(body)
-            return br.preview(body.action, **kw)
-        except ValueError as exc:
-            raise ServiceError("validation_error", str(exc), 400) from exc
-
-    @app.post(
-        "/api/r8/run",
-        tags=["r8"],
-        summary="执行 R8 动作（launch/stop/plan/compare/sync/status/pull_path）",
-        description=(
-            "仅允许枚举动作；服务端用系统 Python 3.8 + Foxy 环境跑 "
-            "ec616_moveit_ws 脚本。GUI 中栏「R8 MoveIt」面板同源。"
-            "`sync` 将前端起点/终点/场景推到 MoveIt/RViz；`launch` 成功后会自动 sync。"
-            "`pull_path` 拉取 RViz `/display_planned_path` 锁存结果到前端 MoveIt 图层"
-            "（URDF→machine 转换）。无 ROS 时可用 action=status 做冒烟。"
-        ),
-    )
-    def r8_run(body: R8Body) -> dict[str, Any]:
-        from arm_planner.r8 import get_r8_bridge
-
-        br = get_r8_bridge()
-        try:
-            kw = _r8_kwargs(body)
-            result = br.run(body.action, **kw)
-        except ValueError as exc:
-            raise ServiceError("validation_error", str(exc), 400) from exc
+    def _r8_result_payload(br: Any, result: Any) -> dict[str, Any]:
         return {
             "ok": result.ok,
             "action": result.action,
@@ -1727,6 +1673,204 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "viz": (result.detail or {}).get("viz"),
             "workspace": str(br.workspace),
         }
+
+    def _r8_run_action(action: str, body: R8ParamsBody) -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        br = get_r8_bridge()
+        try:
+            kw = _r8_kwargs(body, action=action)
+            result = br.run(action, **kw)
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        return _r8_result_payload(br, result)
+
+    @app.get(
+        "/api/r8/actions",
+        tags=["r8"],
+        summary="R8 可枚举动作与关节空间约定",
+    )
+    def r8_actions() -> dict[str, Any]:
+        from arm_planner.r8 import ACTIONS, list_recipes
+
+        return {
+            "ok": True,
+            "actions": list(ACTIONS),
+            "endpoints": {
+                "status": "GET /api/r8/status",
+                "preview": "POST /api/r8/preview",
+                "run": "POST /api/r8/run",
+                "sync": "POST /api/r8/sync",
+                "plan": "POST /api/r8/plan",
+                "compare": "POST /api/r8/compare",
+                "pull_path": "POST /api/r8/pull-path",
+                "launch": "POST /api/r8/launch",
+                "stop": "POST /api/r8/stop",
+                "recipes": "GET /api/r8/recipes",
+                "recipe_run": "POST /api/r8/recipes/{recipe_id}/run",
+                "joint_convert": "POST /api/model/joint_convert",
+                "path_fk": "POST /api/model/path_fk",
+            },
+            "recipes": list_recipes().get("recipes") or [],
+            "joint_space": {
+                "machine_to_urdf": "q_urdf = sign * (q_machine - offset)",
+                "urdf_to_machine": "q_machine = sign * q_urdf + offset",
+                "note": (
+                    "前端/DH 用 machine；RViz/MoveIt 用 URDF。"
+                    "sync/plan 推 URDF；pull_path 回 machine。"
+                ),
+            },
+            "safe_smoke": ["status", "preview+status", "recipe:smoke"],
+            "needs_ros": ["launch", "sync", "plan", "compare", "pull_path", "stop"],
+        }
+
+    @app.get("/api/r8/status", tags=["r8"], summary="R8 工作空间与 move_group 状态")
+    def r8_status() -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        return get_r8_bridge().status()
+
+    @app.get(
+        "/api/r8/recipes",
+        tags=["r8"],
+        summary="列出 MoveIt/R8 命名功能组合",
+    )
+    def r8_recipes() -> dict[str, Any]:
+        from arm_planner.r8 import list_recipes
+
+        return list_recipes()
+
+    @app.get(
+        "/api/r8/recipes/{recipe_id}",
+        tags=["r8"],
+        summary="单个 MoveIt recipe 元数据",
+    )
+    def r8_recipe_get(recipe_id: str) -> dict[str, Any]:
+        from arm_planner.r8 import get_recipe
+
+        meta = get_recipe(recipe_id)
+        if meta is None:
+            raise ServiceError("not_found", f"unknown recipe: {recipe_id}", 404)
+        return {"ok": True, "recipe": meta}
+
+    @app.post(
+        "/api/r8/preview",
+        tags=["r8"],
+        summary="预览 R8 原始 shell 命令（不执行）",
+    )
+    def r8_preview(body: R8Body) -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge
+
+        br = get_r8_bridge()
+        try:
+            kw = _r8_kwargs(body, action=body.action)
+            return br.preview(body.action, **kw)
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+
+    @app.post(
+        "/api/r8/run",
+        tags=["r8"],
+        summary="执行 R8 动作（launch/stop/plan/compare/sync/status/pull_path）",
+        description=(
+            "兼容入口（body.action）。推荐改用专用 REST："
+            "`/api/r8/sync|plan|compare|pull-path|launch|stop`，"
+            "或 `POST /api/r8/recipes/{id}/run`。"
+        ),
+    )
+    def r8_run(body: R8Body) -> dict[str, Any]:
+        return _r8_run_action(body.action, body)
+
+    @app.post(
+        "/api/r8/sync",
+        tags=["r8"],
+        summary="同步起点/终点/场景到 MoveIt/RViz",
+    )
+    def r8_sync(body: Optional[R8ParamsBody] = None) -> dict[str, Any]:
+        return _r8_run_action("sync", body or R8ParamsBody())
+
+    @app.post(
+        "/api/r8/plan",
+        tags=["r8"],
+        summary="MoveIt/OMPL 无头规划",
+    )
+    def r8_plan(body: Optional[R8ParamsBody] = None) -> dict[str, Any]:
+        return _r8_run_action("plan", body or R8ParamsBody())
+
+    @app.post(
+        "/api/r8/compare",
+        tags=["r8"],
+        summary="MoveIt 与 Arm Planner 路径对照",
+    )
+    def r8_compare(body: Optional[R8ParamsBody] = None) -> dict[str, Any]:
+        return _r8_run_action("compare", body or R8ParamsBody())
+
+    @app.post(
+        "/api/r8/pull-path",
+        tags=["r8"],
+        summary="拉取 RViz/MoveIt 规划路径（URDF→machine）",
+    )
+    def r8_pull_path(body: Optional[R8ParamsBody] = None) -> dict[str, Any]:
+        return _r8_run_action("pull_path", body or R8ParamsBody())
+
+    @app.post(
+        "/api/r8/launch",
+        tags=["r8"],
+        summary="启动 move_group（可选 RViz）并自动 sync",
+    )
+    def r8_launch(body: Optional[R8ParamsBody] = None) -> dict[str, Any]:
+        return _r8_run_action("launch", body or R8ParamsBody())
+
+    @app.post(
+        "/api/r8/stop",
+        tags=["r8"],
+        summary="停止 move_group / RViz",
+    )
+    def r8_stop(body: Optional[R8ParamsBody] = None) -> dict[str, Any]:
+        return _r8_run_action("stop", body or R8ParamsBody())
+
+    @app.post(
+        "/api/r8/recipes/{recipe_id}/run",
+        tags=["r8"],
+        summary="执行命名 MoveIt 功能组合",
+        description=(
+            "smoke（无 ROS）| headless_plan / sync_plan_pull（sync→plan→pull_path）"
+            " | rviz_pull（仅 pull_path）"
+        ),
+    )
+    def r8_recipe_run(
+        recipe_id: str,
+        body: Optional[R8RecipeRunBody] = None,
+    ) -> dict[str, Any]:
+        from arm_planner.r8 import get_r8_bridge, get_recipe as _get_recipe, run_recipe
+
+        body = body or R8RecipeRunBody()
+        rid = (body.recipe_id or recipe_id or "").strip()
+        br = get_r8_bridge()
+        # Use first recipe step as action hint for scene/viz attach; recipes
+        # that need ROS will sync/plan/pull themselves.
+        hint = "sync"
+        meta = _get_recipe(rid)
+        if meta and meta.get("steps"):
+            hint = str(meta["steps"][0])
+        try:
+            kw = _r8_kwargs(body, action=hint)
+            # For multi-step recipes also attach viz for later pull_path
+            if "viz" not in kw:
+                kw2 = _r8_kwargs(body, action="pull_path")
+                if "viz" in kw2:
+                    kw["viz"] = kw2["viz"]
+            out = run_recipe(
+                br,
+                rid,
+                kwargs=kw,
+                stop_on_fail=bool(body.stop_on_fail),
+            )
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+        if out.get("error") == "unknown_recipe":
+            raise ServiceError("not_found", f"unknown recipe: {rid}", 404)
+        return out
 
     @app.post("/api/shutdown", tags=["runtime"], summary="安全关闭服务")
     def shutdown() -> dict[str, Any]:

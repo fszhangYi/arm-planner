@@ -907,14 +907,9 @@ class ApiCatalogOut(BaseModel):
     typical_flow: list[str] = Field(default_factory=list)
 
 
-class R8Body(BaseModel):
-    """R8 MoveIt GUI：仅允许枚举动作，服务端拼命令并可选执行。"""
+class R8ParamsBody(BaseModel):
+    """MoveIt/R8 共用参数（专用 REST 与 recipe 不含 action）。"""
 
-    action: R8Action = Field(
-        ...,
-        description="launch | stop | plan | compare | sync | status | pull_path",
-        examples=["plan"],
-    )
     workspace: Optional[str] = Field(
         None, description="ec616_moveit_ws 路径；空则用 EC616_MOVEIT_WS 或同级目录"
     )
@@ -963,4 +958,29 @@ class R8Body(BaseModel):
         None,
         description="RViz-like MotionPlanRequest 扩展",
     )
-    latched_path: Optional[str] = None
+    latched_path: Optional[str] = Field(
+        None, description="pull_path 锁存 JSON；默认 /tmp/ec616_last_display_path.json"
+    )
+
+
+class R8Body(R8ParamsBody):
+    """R8 MoveIt：枚举动作入口（兼容 POST /api/r8/run|preview）。"""
+
+    action: R8Action = Field(
+        ...,
+        description="launch | stop | plan | compare | sync | status | pull_path",
+        examples=["plan"],
+    )
+
+
+R8RecipeId = Literal["smoke", "headless_plan", "sync_plan_pull", "rviz_pull"]
+
+
+class R8RecipeRunBody(R8ParamsBody):
+    """命名 MoveIt 组合：一次请求跑多步 R8 action。"""
+
+    recipe_id: Optional[R8RecipeId] = Field(
+        None,
+        description="也可走路径参数 /api/r8/recipes/{recipe_id}/run",
+    )
+    stop_on_fail: bool = Field(True, description="任一步失败则中止后续步骤")
