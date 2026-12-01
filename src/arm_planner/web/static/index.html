@@ -263,7 +263,7 @@
 
         <div class="plan-section param-cluster">
           <div class="subhead plan-section-title">规划参数</div>
-          <p class="muted plan-section-hint">通用项 + 当前算法专属项；一并作用于「运行规划」。</p>
+          <p class="muted plan-section-hint">通用项 + 当前算法专属项；一并作用于「规划」。</p>
           <details class="adv" id="planParams">
             <summary>通用规划参数
               <span class="preset-row" data-stop-toggle>
@@ -332,15 +332,15 @@
             <div class="pipe-title">本栏怎么用</div>
             <ol class="pipe-steps">
               <li><strong>上面</strong>：起终点 →（可选）R6 核对 → 通用/算法参数。</li>
-              <li><strong>这里</strong>：①R5 / ①′R9 改路径 → ②赋时；点「运行规划」跑<strong>一路</strong>。</li>
-              <li><strong>栏底</strong>：旁路三路叠画，仅演示对比，不经过「运行规划」。</li>
+              <li><strong>这里</strong>：①R5 / ①′R9 改路径 → ②赋时；点「规划」跑<strong>一路</strong>。</li>
+              <li><strong>栏底</strong>：旁路三路叠画，仅演示对比，不经过「规划」。</li>
             </ol>
           </div>
 
           <details class="adv" id="r5Params" open>
             <summary><span class="adv-title">① 路径优化 · R5</span></summary>
             <p class="muted r5-hint">
-              改<strong>折线几何</strong>（短路/光滑/势场），在赋时之前。只影响「运行规划」那一路。
+              改<strong>折线几何</strong>（短路/光滑/势场），在赋时之前。只影响「规划」那一路。
             </p>
             <div class="r5-checks">
               <label class="check"><input id="r5Enable" type="checkbox" checked /> 启用 R5 path_optimize</label>
@@ -359,13 +359,13 @@
                 <input id="r5ClearancePasses" type="number" value="2" min="0" step="1" />
               </label>
             </div>
-            <div id="r5ReportBox" class="r5-report muted">运行规划后显示 R5 指标。</div>
+            <div id="r5ReportBox" class="r5-report muted">规划后显示 R5 指标。</div>
           </details>
 
           <details class="adv" id="r9Params">
             <summary><span class="adv-title">①′ 路径优化 · R9</span></summary>
             <p class="muted r5-hint">
-              R5 之后的 CHOMP-lite（光滑+障碍势）。默认关；勾选后才进入「运行规划」。栏底旁路演示自带 R9，不依赖此开关。
+              R5 之后的 CHOMP-lite（光滑+障碍势）。默认关；勾选后才进入「规划」。栏底旁路演示自带 R9，不依赖此开关。
             </p>
             <div class="r5-checks">
               <label class="check"><input id="r9Enable" type="checkbox" /> 启用 R9 traj_optimize</label>
@@ -384,7 +384,7 @@
                 <input id="r9Eps" type="number" value="0.10" min="0.01" step="0.01" />
               </label>
             </div>
-            <div id="r9ReportBox" class="r5-report muted">运行规划且启用 R9 后显示代价。</div>
+            <div id="r9ReportBox" class="r5-report muted">规划且启用 R9 后显示指标。</div>
           </details>
 
           <details class="adv" id="trajParams">
@@ -428,7 +428,7 @@
 
           <div class="plan-actions-card">
             <p class="muted plan-actions-hint">
-              「运行规划」= 一路：起终点 →（可选 R5/R9）→ 自动赋时。三路叠画请滚到<strong>栏底</strong>或顶栏「路径对比」。
+              「规划」= 一路：起终点 →（可选 R5/R9）→ 自动赋时。三路叠画请滚到<strong>栏底</strong>或顶栏「路径对比」。
             </p>
             <div class="row plan-actions">
               <button id="btnRun" class="btn primary" title="按当前 Pose + 算法 + ①R5/R9 开关跑一路">
@@ -471,11 +471,11 @@
 
         <div class="plan-section plan-section-demo">
           <div class="subhead plan-section-title">演示（旁路）</div>
-          <p class="muted plan-section-hint">不参与日常「运行规划」；仅用来叠画看 R5/R9 差异。</p>
+          <p class="muted plan-section-hint">不参与日常「规划」；仅用来叠画看 R5/R9 差异。</p>
           <details class="adv" id="r5r9Compare">
             <summary><span class="adv-title">R5/R9 三路叠画演示</span></summary>
             <p class="muted r5-hint">
-              <strong>独立于「运行规划」</strong>：点「一键对比」或顶栏「路径对比」。
+              <strong>独立于「规划」</strong>：点「一键对比」或顶栏「路径对比」。
               EC616 错位双墙、同种子三路 —
               <span class="cmp-swatch cmp-base">灰·基线</span>、
               <span class="cmp-swatch cmp-r5">青·仅 R5</span>、
@@ -514,14 +514,15 @@
           <div id="r8Panel" class="r8-panel-body">
             <p class="muted plan-section-hint">
               代替终端跑 <code>ec616_moveit_ws</code>：改参数 → 看原始命令 → 执行。
-              不替代本栏「运行规划」；需本机 Foxy + 已 build 的 MoveIt 包。
+              不替代本栏「规划」；需本机 Foxy + 已 build 的 MoveIt 包。
             </p>
             <div class="r8-status-row">
               <span id="r8StatusPill" class="pill warn">R8 …</span>
               <button type="button" id="btnR8Refresh" class="btn ghost compact">刷新状态 / 命令</button>
-              <button type="button" id="btnR8PullPath" class="btn primary compact" title="读取 RViz /display_planned_path 锁存并画到 MoveIt 图层">同步 RViz 结果</button>
+              <button type="button" id="btnR8PullPath" class="btn primary compact" title="读取 RViz /display_planned_path 锁存并画到 MoveIt 图层（与下方「拉取」相同）">同步 RViz 结果</button>
               <button type="button" id="btnR8ClearViz" class="btn ghost compact">清除 MoveIt 图层</button>
             </div>
+            <div id="r8GateBanner" class="r8-gate-banner muted" hidden></div>
             <div class="param-grid r8-grid">
               <label>planning_time (s)
                 <input id="r8PlanningTime" type="number" value="10" min="1" max="120" step="1" />
@@ -622,7 +623,7 @@
         </div>
         <div id="tab-metrics" class="tab-pane">
           <div id="metricsView" class="metrics-view">
-            <div class="metrics-empty muted">尚无结果 · 运行规划后在此查看摘要</div>
+            <div class="metrics-empty muted">尚无结果 · 规划后在此查看摘要</div>
           </div>
           <details class="adv metrics-raw">
             <summary>原始 JSON</summary>
@@ -751,6 +752,7 @@
                   <span>MoveIt</span>
                 </label>
               </span>
+              <span class="viz-layer-legend muted" title="路径色标">本地路径 · 本地轨迹 · <span class="leg-moveit">MoveIt 紫</span> · <span class="leg-cmp">对照青虚</span></span>
               <label class="inline play-progress-wrap" title="播放进度">
                 <span class="inline-label">进度</span>
                 <progress id="playProgress" max="100" value="0"></progress>
@@ -915,7 +917,7 @@
         <div class="help-block">
           <div class="subhead">快捷键</div>
           <ul class="help-list">
-            <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 运行规划</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Enter</kbd> 规划</li>
             <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> R5/R9 路径对比叠画</li>
             <li><kbd>Space</kbd> 暂停 / 继续播放</li>
             <li><kbd>R</kbd> 三维重播</li>
@@ -928,13 +930,13 @@
           <ol class="help-list numbered">
             <li>模型：点「演示」或选择构型（EC616）</li>
             <li>场景：障碍可选；或顶栏「路径对比」看双墙绕障</li>
-            <li>规划：确认起终点 → 运行（Ctrl+Enter）</li>
+            <li>规划：确认起终点 → 点「规划」（Ctrl+Enter）</li>
             <li>轨迹：三维回放；对比时灰/青/琥珀三色叠画</li>
             <li>导出：打开「录像」导出多机位 MP4</li>
           </ol>
         </div>
       </div>
-      <p class="muted help-note">中栏自上而下：构型核对(R6) → 规划参数 → 运行流水线 → 栏底旁路叠画。全部能力见 Swagger <code>/docs</code>。</p>
+      <p class="muted help-note">中栏自上而下：构型核对(R6) → 规划参数 →「规划」流水线 → 栏底 R5/R9 叠画与 <strong>R8 MoveIt</strong>（Linux：启动→同步→规划/「同步 RViz 结果」）。图层：本地路径 / 本地轨迹 / MoveIt 可单独开关。全部能力见 Swagger <code>/docs</code>。</p>
       <div class="modal-actions">
         <button type="button" class="btn" id="btnHelpDemo">跑一遍演示</button>
         <span class="modal-spacer"></span>
@@ -1028,7 +1030,7 @@
   </div>
 
   <script src="/js/api.js?v=20261129p5"></script>
-  <script src="/js/viz3d.js?v=20261201layerIso1"></script>
-  <script src="/js/app.js?v=20261201layerIso1"></script>
+  <script src="/js/viz3d.js?v=20261201p6u5"></script>
+  <script src="/js/app.js?v=20261201p6u5"></script>
 </body>
 </html>

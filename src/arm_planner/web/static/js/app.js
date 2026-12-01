@@ -520,6 +520,7 @@ const ACCEPT_ITEMS = [
   { id: "video", title: "多机位录像", desc: "已导出 MP4（画布或服务端）" },
   { id: "demo_pack", title: "演示包 ZIP", desc: "已导出含结果的演示压缩包" },
   { id: "api", title: "HTTP API", desc: "Swagger /docs 可调用主要接口" },
+  { id: "r8", title: "R8 MoveIt（可选）", desc: "Linux 旁路：启动→同步→规划或「同步 RViz 结果」叠到 MoveIt 图层" },
 ];
 
 function loadAcceptState() {
@@ -721,7 +722,7 @@ const COACH_STEPS = [
   },
   {
     title: "规划 → 回放 → 录像",
-    body: "Ctrl+Enter 运行规划；Ctrl+Shift+O 或顶栏「路径对比」可一眼看 R5/R9 差异。需要对外演示时打开「录像」导出 MP4。",
+    body: "Ctrl+Enter 点「规划」；Ctrl+Shift+O 或顶栏「路径对比」看 R5/R9。Linux 上可展开栏底「R8 MoveIt」做旁路对照（不替代本机规划）。对外演示打开「录像」导出 MP4。",
   },
 ];
 let coachIndex = 0;
@@ -1023,7 +1024,7 @@ async function runProductDemo() {
     },
     {
       title: "① 选择机械臂构型",
-      body: "这里切换内置或用户构型。演示会加载 CS66（或演示六轴），左侧会显示模型摘要。",
+      body: "这里切换内置或用户构型。演示会加载 EC616（或其它内置六轴），左侧会显示模型摘要。",
       selector: ".profile-select",
       wf: "model",
       run: async function () {
@@ -1060,12 +1061,12 @@ async function runProductDemo() {
     },
     {
       title: "③ 起终点与规划",
-      body: "中栏改起点/终点位姿，算法默认可先不管。点「运行规划」（或 Ctrl+Enter）。下一步会真正跑一次，稍等即可。",
+      body: "中栏改起点/终点位姿，算法默认可先不管。点「规划」（或 Ctrl+Enter）。下一步会真正跑一次，稍等即可。",
       selector: "#planPanel",
       wf: "plan",
     },
     {
-      title: "正在运行规划",
+      title: "正在规划",
       body: "规划在本机计算避障路径，成功后会自动生成可播放的时间轨迹。请稍候，不必催进度。",
       selector: ".plan-actions-card",
       wf: "plan",
@@ -1147,7 +1148,7 @@ async function runProductDemo() {
 function skipSceneStep() {
   setWorkflowSteps(
     { scene: true },
-    "③ 空场景已确认 · 确认起终点后点击「运行规划」"
+    "③ 空场景已确认 · 确认起终点后点击「规划」"
   );
   focusWorkflowStep("plan");
   notify("已跳过障碍布置（空场景规划）", "ok", 2200);
@@ -1692,7 +1693,7 @@ async function persistObstaclesFromViz() {
       if (n > 0) {
         setWorkflowSteps(
           { scene: true },
-          "③ 确认起终点后点击「运行规划」"
+          "③ 确认起终点后点击「规划」"
         );
       }
       if (saved.persisted_to) {
@@ -1744,7 +1745,7 @@ async function refreshModelScene() {
       : !hasScene
         ? "② 障碍可选：三维绘制，或点「跳过（空场景）」直接规划"
         : !workflowState.plan
-          ? "③ 确认起终点后点击「运行规划」"
+          ? "③ 确认起终点后点击「规划」"
           : null
   );
   if (ArmViz.setVizEmpty) ArmViz.setVizEmpty(!hasModel);
@@ -1872,7 +1873,7 @@ async function refreshR9Report() {
     setR9Report(msg, rep.ok === false ? "off" : "on");
     return rep;
   } catch (_) {
-    setR9Report("尚无 R9 报告（先启用并运行规划）。", "off");
+    setR9Report("尚无 R9 报告（先启用并规划）。", "off");
     return null;
   }
 }
@@ -1943,7 +1944,7 @@ async function refreshR5Report() {
     setR5Report(msg, "on");
     return rep;
   } catch (_) {
-    setR5Report("尚无 R5 报告（先运行规划）。", "off");
+    setR5Report("尚无 R5 报告（先规划）。", "off");
     return null;
   }
 }
@@ -2254,7 +2255,7 @@ function renderMetricsView(result, extra) {
     host.innerHTML =
       '<div class="metrics-empty">' +
       '<div class="empty-title">还没有规划结果</div>' +
-      '<p class="empty-desc">选好构型与起终点后，点击「运行规划」或按 Ctrl+Enter。成功后这里会显示耗时、路点与算法摘要。</p>' +
+      '<p class="empty-desc">选好构型与起终点后，点击「规划」或按 Ctrl+Enter。成功后这里会显示耗时、路点与算法摘要。</p>' +
       '<button type="button" class="btn primary compact" data-action="run-plan">规划</button>' +
       "</div>";
     raw.textContent = "尚无结果";
@@ -3384,7 +3385,7 @@ async function runPlan() {
     drawEndpointPosesLive();
     if (!validatePlanInputs()) {
       setStatus("请修正起终点后重试", "warn");
-      notify("请修正起终点后再点「运行规划」", "warn", 2800);
+      notify("请修正起终点后再点「规划」", "warn", 2800);
       return;
     }
     const body = {
@@ -4844,6 +4845,70 @@ function setR8Log(text, kind) {
   else el.classList.add("muted");
 }
 
+function setR8GateBanner(st) {
+  const el = document.getElementById("r8GateBanner");
+  if (!el) return;
+  if (!st) {
+    el.hidden = false;
+    el.className = "r8-gate-banner warn";
+    el.textContent = "无法查询 R8 状态 — 确认 Planner 已启动，然后点「刷新状态 / 命令」。";
+    return;
+  }
+  const wsOk = !!st.workspace_ok;
+  const svc = !!st.move_group_services;
+  if (svc) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  el.hidden = false;
+  el.className = "r8-gate-banner warn";
+  if (!wsOk) {
+    el.textContent =
+      "未找到 ec616_moveit_ws（可在「工作空间」填写路径）。无工作空间时仅可「查询 / 查看命令」；启动与规划已禁用。";
+  } else {
+    const bits = [];
+    if (st.launch_managed) bits.push("launch 托管中");
+    if (st.rviz_running) bits.push("RViz 在跑");
+    if (st.move_group_running) bits.push("move_group 进程在");
+    el.textContent =
+      "工作空间可用，但 move_group 服务未就绪。请先「启动」（可勾选打开 rviz）。" +
+      (bits.length ? " 当前：" + bits.join(" · ") : "");
+  }
+}
+
+function applyR8ActionGates(st) {
+  const wsOk = !!(st && st.workspace_ok);
+  const svc = !!(st && st.move_group_services);
+  const needWs = ["launch", "sync", "plan", "compare", "pull_path"];
+  const needSvc = ["sync", "plan", "compare", "pull_path"];
+  document.querySelectorAll("[data-r8-run]").forEach(function (btn) {
+    const act = btn.getAttribute("data-r8-run") || "";
+    let disable = false;
+    let why = "";
+    if (act === "status" || act === "stop") {
+      disable = false;
+    } else if (needWs.indexOf(act) >= 0 && !wsOk) {
+      disable = true;
+      why = "需要可用的 ec616_moveit_ws";
+    } else if (needSvc.indexOf(act) >= 0 && !svc) {
+      disable = true;
+      why = "请先「启动」move_group / RViz";
+    }
+    btn.disabled = disable;
+    if (disable) btn.title = why;
+    else btn.removeAttribute("title");
+  });
+  const btnPull = document.getElementById("btnR8PullPath");
+  if (btnPull) {
+    const dis = !wsOk || !svc;
+    btnPull.disabled = dis;
+    btnPull.title = dis
+      ? (!wsOk ? "需要可用工作空间" : "请先启动并在 RViz 中 Plan")
+      : "读取 RViz /display_planned_path 锁存并画到 MoveIt 图层（与下方「拉取」相同）";
+  }
+}
+
 function setR8StatusPill(st) {
   const pill = document.getElementById("r8StatusPill");
   if (!pill) return;
@@ -4852,18 +4917,25 @@ function setR8StatusPill(st) {
   pill.classList.remove("ok", "warn");
   if (svc) {
     pill.classList.add("ok");
-    pill.textContent = "move_group 就绪";
+    const extra = [];
+    if (st.rviz_running) extra.push("RViz");
+    if (st.launch_managed) extra.push("托管");
+    pill.textContent = "move_group 就绪" + (extra.length ? " · " + extra.join("+") : "");
   } else if (wsOk) {
     pill.classList.add("warn");
-    pill.textContent = "工作空间 OK · 未检测到服务";
+    pill.textContent = st && st.move_group_running
+      ? "进程在 · 服务未就绪"
+      : "工作空间 OK · 未启动";
   } else {
     pill.classList.add("warn");
-    pill.textContent = "工作空间缺失";
+    pill.textContent = st ? "工作空间缺失" : "R8 不可用";
   }
   if (st && st.workspace) {
     const wsInput = document.getElementById("r8Workspace");
     if (wsInput && !wsInput.value) wsInput.placeholder = st.workspace;
   }
+  setR8GateBanner(st);
+  applyR8ActionGates(st);
 }
 
 async function refreshR8Status() {
@@ -5116,6 +5188,11 @@ async function runR8Action(action) {
       try {
         const painted = await showR8VizOnCanvas(data.viz);
         if (painted && painted.shown) {
+          try {
+            const stAcc = loadAcceptState();
+            stAcc.r8 = true;
+            saveAcceptState(stAcc);
+          } catch (_) {}
           notify(
             act === "pull_path" ? "RViz 规划结果已画到 MoveIt 图层" : "R8 路径已叠到三维画布",
             "ok",

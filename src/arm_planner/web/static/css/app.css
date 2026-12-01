@@ -986,6 +986,25 @@ a.btn {
 .r8-section-head .panel-collapse-btn {
   margin-left: 0;
 }
+
+.r8-gate-banner {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid color-mix(in srgb, var(--warn, #e6a23c) 45%, transparent);
+  background: color-mix(in srgb, var(--warn, #e6a23c) 12%, transparent);
+}
+.r8-gate-banner[hidden] { display: none !important; }
+.viz-layer-legend {
+  font-size: 11px;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.viz-layer-legend .leg-moveit { color: #c084fc; }
+.viz-layer-legend .leg-cmp { color: #3dd6c6; }
+
 .r8-status-row {
   display: flex;
   align-items: center;

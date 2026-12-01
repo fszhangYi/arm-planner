@@ -275,7 +275,7 @@
     // Defer once so flex layout has settled
     setTimeout(resize, 0);
     animate(0);
-    setHint("三维就绪：加载 CS66 或运行规划后显示机械臂");
+    setHint("三维就绪：加载 EC616 / 构型后显示机械臂；点「规划」后显示路径");
   }
 
   function resize() {
