@@ -1,0 +1,51 @@
+# 槽缝迷宫：上下两道长横挡 + 中竖隔断开口错位，逼出折返
+frame: world
+collision_mode: mesh
+check_self_collision: false
+obstacles:
+  - id: table
+    type: aabb
+    pose:
+      xyz: [-0.42, 0.0, 0.04]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.55, 0.95, 0.08]
+    enabled: true
+  # 前横挡（偏 -Y 开口）
+  - id: bar_front
+    type: aabb
+    pose:
+      xyz: [-0.38, 0.08, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.50, 0.38]
+    enabled: true
+  # 中竖隔
+  - id: mid_post
+    type: aabb
+    pose:
+      xyz: [-0.30, -0.02, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.28, 0.38]
+    enabled: true
+  # 后横挡（偏 +Y 开口，与前挡错位）
+  - id: bar_back
+    type: aabb
+    pose:
+      xyz: [-0.22, -0.10, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.48, 0.38]
+    enabled: true
+  # 侧挡减少大半径绕开
+  - id: side_block
+    type: aabb
+    pose:
+      xyz: [-0.28, 0.32, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.28, 0.08, 0.36]
+    enabled: true
+  - id: side_block_n
+    type: aabb
+    pose:
+      xyz: [-0.28, -0.36, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.28, 0.08, 0.36]
+    enabled: true

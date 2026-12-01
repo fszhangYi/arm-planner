@@ -61,6 +61,7 @@ class PlanningService:
         self.last_traj_optimize: Optional[dict[str, Any]] = None
         self.last_optimize_compare: Optional[dict[str, Any]] = None
         self.current_profile_id: Optional[str] = None
+        self.current_scene_id: Optional[str] = None
         self.last_scene_persist_path: Optional[str] = None
         self.r5_demo_start_q: Optional[list[float]] = None
         self.r5_demo_goal_q: Optional[list[float]] = None
@@ -98,11 +99,17 @@ class PlanningService:
     def set_current_profile(self, profile_id: str | None) -> None:
         with self._lock:
             self.current_profile_id = str(profile_id) if profile_id else None
+            # Profile switch clears active scene until catalog bind / apply.
+            self.current_scene_id = None
         if profile_id:
             try:
                 write_last_profile_id(str(profile_id))
             except OSError:
                 pass
+
+    def set_current_scene_id(self, scene_id: str | None) -> None:
+        with self._lock:
+            self.current_scene_id = str(scene_id) if scene_id else None
 
     def profile_scene_override_path(self, profile_id: Optional[str] = None) -> Optional[Path]:
         pid = profile_id if profile_id is not None else self.current_profile_id
@@ -199,13 +206,24 @@ class PlanningService:
         return out
 
     def reload_builtin_scene(self, *, persist: bool = True) -> dict[str, Any]:
-        """Force-load the active profile's packaged scene (ignore user override)."""
-        from arm_planner.runtime.profiles import builtin_bundle_paths, user_bundle_paths
+        """Force-load the active profile's packaged scene (ignore user override).
 
+        Prefer the active catalog scene when set; otherwise the profile default
+        catalog scene; else the legacy single scene_*.yaml bundle.
+        """
         with self._lock:
             pid = self.current_profile_id
+            sid = self.current_scene_id
         if not pid:
             raise ServiceError("not_ready", "尚未选择构型，无法恢复内置场景", 400)
+        try:
+            return self.apply_catalog_scene(
+                sid, persist=persist, profile_id=pid, allow_default=True
+            )
+        except ServiceError:
+            pass
+        from arm_planner.runtime.profiles import builtin_bundle_paths, user_bundle_paths
+
         try:
             robot_yaml, scene_yaml, _plan = builtin_bundle_paths(pid)
         except KeyError:
@@ -219,8 +237,178 @@ class PlanningService:
         out = self.load_scene(scene_yaml)
         out["source"] = "builtin_reload"
         out["source_path"] = str(scene_yaml)
+        out["scene_id"] = sid
         if persist:
             out["persisted_to"] = self.persist_scene()
+        return out
+
+    def get_scenes_catalog(self, profile_id: Optional[str] = None) -> dict[str, Any]:
+        """List named scenes + pose pairs for a profile (default: current)."""
+        from arm_planner.runtime.scenes_catalog import load_catalog
+
+        with self._lock:
+            pid = profile_id or self.current_profile_id
+            active = self.current_scene_id
+        if not pid:
+            raise ServiceError("not_ready", "尚未选择构型", 400)
+        cat = load_catalog(str(pid))
+        scenes_out = []
+        for sc in cat.get("scenes") or []:
+            scenes_out.append(
+                {
+                    "id": sc["id"],
+                    "label": sc["label"],
+                    "description": sc.get("description") or "",
+                    "default_pose_pair": sc.get("default_pose_pair"),
+                    "pose_pair_count": len(sc.get("pose_pairs") or []),
+                    "pose_pairs": [
+                        {
+                            "id": pp["id"],
+                            "label": pp["label"],
+                            "description": pp.get("description") or "",
+                            "seed": pp.get("seed"),
+                            "start_q": list(pp.get("start_q") or []),
+                            "goal_q": list(pp.get("goal_q") or []),
+                            "path_optimize": pp.get("path_optimize"),
+                            "raw_path": pp.get("raw_path"),
+                        }
+                        for pp in (sc.get("pose_pairs") or [])
+                    ],
+                }
+            )
+        active_id = active
+        ids = {s["id"] for s in scenes_out}
+        if active_id not in ids:
+            active_id = cat.get("default_scene")
+        return {
+            "ok": True,
+            "profile_id": pid,
+            "catalog_path": cat.get("catalog_path"),
+            "default_scene": cat.get("default_scene"),
+            "active_scene_id": active_id,
+            "scenes": scenes_out,
+        }
+
+    def apply_catalog_scene(
+        self,
+        scene_id: Optional[str] = None,
+        *,
+        persist: bool = True,
+        profile_id: Optional[str] = None,
+        allow_default: bool = False,
+        apply_default_pose: bool = False,
+    ) -> dict[str, Any]:
+        """Switch to a named catalog scene under the (current) profile."""
+        from arm_planner.runtime.scenes_catalog import (
+            find_scene,
+            load_catalog,
+            resolve_scene_dict,
+        )
+
+        with self._lock:
+            pid = profile_id or self.current_profile_id
+        if not pid:
+            raise ServiceError("not_ready", "尚未选择构型", 400)
+        cat = load_catalog(str(pid))
+        sid = (scene_id or "").strip() or None
+        if not sid and allow_default:
+            sid = cat.get("default_scene")
+        if not sid:
+            raise ServiceError("bad_request", "缺少 scene_id", 400)
+        entry = find_scene(cat, sid)
+        if entry is None:
+            raise ServiceError("unknown_scene", f"未知场景: {sid}", 404)
+        try:
+            data = resolve_scene_dict(entry)
+        except FileNotFoundError as exc:
+            raise ServiceError("scene_missing", str(exc), 404) from exc
+        except ValueError as exc:
+            raise ServiceError("scene_invalid", str(exc), 400) from exc
+
+        out = self.set_scene(data, persist=persist)
+        with self._lock:
+            self.current_scene_id = sid
+        out["source"] = "catalog"
+        out["scene_id"] = sid
+        out["scene_label"] = entry.get("label")
+        out["profile_id"] = pid
+        out["pose_pairs"] = [
+            {
+                "id": pp["id"],
+                "label": pp["label"],
+                "description": pp.get("description") or "",
+                "seed": pp.get("seed"),
+                "start_q": list(pp.get("start_q") or []),
+                "goal_q": list(pp.get("goal_q") or []),
+                "path_optimize": pp.get("path_optimize"),
+                "raw_path": pp.get("raw_path"),
+            }
+            for pp in (entry.get("pose_pairs") or [])
+        ]
+        out["default_pose_pair"] = entry.get("default_pose_pair")
+        if apply_default_pose and entry.get("default_pose_pair"):
+            try:
+                pose = self.get_catalog_pose_pair(sid, entry["default_pose_pair"])
+                out["applied_pose_pair"] = pose
+            except ServiceError:
+                pass
+        return out
+
+    def get_catalog_pose_pair(
+        self,
+        scene_id: Optional[str],
+        pose_pair_id: str,
+        *,
+        profile_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Resolve a named start/goal pair under a scene (does not mutate scene)."""
+        from arm_planner.runtime.scenes_catalog import (
+            find_pose_pair,
+            find_scene,
+            load_catalog,
+        )
+
+        with self._lock:
+            pid = profile_id or self.current_profile_id
+            active = self.current_scene_id
+        if not pid:
+            raise ServiceError("not_ready", "尚未选择构型", 400)
+        cat = load_catalog(str(pid))
+        sid = (scene_id or active or cat.get("default_scene") or "").strip()
+        entry = find_scene(cat, sid) if sid else None
+        if entry is None:
+            raise ServiceError("unknown_scene", f"未知场景: {sid or '(空)'}", 404)
+        pp = find_pose_pair(entry, str(pose_pair_id).strip())
+        if pp is None:
+            raise ServiceError(
+                "unknown_pose_pair",
+                f"场景「{sid}」无起终点对: {pose_pair_id}",
+                404,
+            )
+        start = list(pp.get("start_q") or [])
+        goal = list(pp.get("goal_q") or [])
+        if not start or not goal:
+            raise ServiceError(
+                "pose_incomplete",
+                f"起终点对「{pose_pair_id}」缺少 start_q/goal_q",
+                400,
+            )
+        out = {
+            "ok": True,
+            "profile_id": pid,
+            "scene_id": sid,
+            "scene_label": entry.get("label"),
+            "pose_pair_id": pp["id"],
+            "label": pp.get("label"),
+            "description": pp.get("description") or "",
+            "start_q": start,
+            "goal_q": goal,
+            "seed": pp.get("seed"),
+        }
+        if "path_optimize" in pp:
+            out["path_optimize"] = bool(pp.get("path_optimize"))
+        if "raw_path" in pp:
+            out["raw_path"] = bool(pp.get("raw_path"))
         return out
 
     def set_scene(self, data: dict[str, Any], *, persist: bool = True) -> dict[str, Any]:

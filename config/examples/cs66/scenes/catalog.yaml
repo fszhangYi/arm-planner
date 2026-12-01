@@ -1,0 +1,35 @@
+# Elite CS66：构型 → 多障碍场景 → 每场景多起终点对
+default: table_pillar
+scenes:
+  - id: table_pillar
+    label: 桌面立柱
+    description: 桌面块 + 立柱（CS66 打包场景）
+    source: ../scene_cs66.yaml
+    default_pose_pair: teach
+    pose_pairs:
+      - id: teach
+        label: 示教起终点
+        description: 构型默认示教位
+        start_q: [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060]
+        goal_q: [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061]
+      - id: side_pass
+        label: 侧向绕柱
+        description: 从立柱旁侧移到对侧
+        seed: 9
+        start_q: [2.90, -1.75, 1.80, -2.60, 4.60, 0.0]
+        goal_q: [3.20, -2.05, 2.00, -1.70, 4.70, 0.01]
+
+  - id: empty
+    label: 空场景
+    description: 无障碍；适合直连与示教
+    frame: world
+    collision_mode: mesh
+    check_self_collision: true
+    obstacles: []
+    default_pose_pair: teach
+    pose_pairs:
+      - id: teach
+        label: 示教起终点
+        description: 构型默认示教位
+        start_q: [3.0423, -1.8483, 1.8505, -2.7710, 4.6625, 0.0060]
+        goal_q: [3.0340, -2.0041, 1.9962, -1.5091, 4.7527, 0.0061]

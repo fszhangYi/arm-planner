@@ -56,6 +56,8 @@ from arm_planner.web.api_models import (
     R8ParamsBody,
     R8RecipeRunBody,
     SceneBody,
+    SceneCatalogApplyBody,
+    ScenePosePairBody,
     SceneWriteOut,
     TimedTrajectoryOut,
     ToolBody,
@@ -250,6 +252,9 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "GET|PUT /api/scene",
                     "POST /api/scene/load",
                     "POST /api/scene/reset",
+                    "GET /api/scene/catalog",
+                    "POST /api/scene/catalog/apply",
+                    "POST /api/scene/pose-pair",
                 ],
                 "plan": [
                     "/api/plan/algorithms",
@@ -1286,12 +1291,50 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         tags=["scene"],
         summary="恢复当前构型的内置场景",
         description=(
-            "忽略用户覆盖，从构型包重新加载 scene_*.yaml；"
-            "默认写回覆盖文件，便于 EC616 复杂工位 / R5 演示。"
+            "忽略用户覆盖，优先恢复当前 catalog 场景（或构型 default 场景）；"
+            "否则回退到打包 scene_*.yaml。默认写回覆盖文件。"
         ),
     )
     def scene_reload_builtin(persist: bool = True) -> dict[str, Any]:
         return get_service().reload_builtin_scene(persist=persist)
+
+    @app.get(
+        "/api/scene/catalog",
+        tags=["scene"],
+        summary="构型下的命名场景与起终点对目录",
+        description=(
+            "层级：构型 → 多障碍场景 → 每场景多组 start/goal。"
+            "返回 label、description、pose_pairs，供列表切换与快速配置。"
+        ),
+    )
+    def scene_catalog(profile_id: Optional[str] = None) -> dict[str, Any]:
+        return get_service().get_scenes_catalog(profile_id)
+
+    @app.post(
+        "/api/scene/catalog/apply",
+        tags=["scene"],
+        summary="切换并应用命名场景",
+        description="按 scene_id 加载障碍布局；可选返回该场景默认起终点对。",
+    )
+    def scene_catalog_apply(body: SceneCatalogApplyBody) -> dict[str, Any]:
+        return get_service().apply_catalog_scene(
+            body.scene_id,
+            persist=bool(body.persist),
+            allow_default=not bool(body.scene_id),
+            apply_default_pose=bool(body.apply_default_pose),
+        )
+
+    @app.post(
+        "/api/scene/pose-pair",
+        tags=["scene"],
+        summary="取场景下的命名起终点对",
+        description=(
+            "仿「载入演示起终点」：点选某场景下的 pose_pair_id，"
+            "返回 start_q/goal_q（及可选 seed），由前端写入规划栏。"
+        ),
+    )
+    def scene_pose_pair(body: ScenePosePairBody) -> dict[str, Any]:
+        return get_service().get_catalog_pose_pair(body.scene_id, body.pose_pair_id)
 
     # ---- runtime ----
     def _profiles() -> list[dict[str, Any]]:
@@ -1324,6 +1367,14 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             plan_yaml,
             profile_id=profile_id,
         )
+        # Bind default catalog scene id so UI list + pose pairs match.
+        try:
+            cat = svc.get_scenes_catalog(profile_id)
+            default_sid = cat.get("default_scene")
+            if default_sid:
+                svc.set_current_scene_id(str(default_sid))
+        except Exception:
+            cat = None
         override = profile_config_dir(profile_id) / "scene.yaml"
         # Ensure GUI always sees demo poses even if catalog was stale.
         demo = svc.get_r5_demo_poses()
@@ -1336,6 +1387,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
             "loaded": loaded,
             "scene_override": str(override) if override.exists() else None,
             "r5_demo": demo,
+            "scenes_catalog": cat,
         }
 
     @app.get("/api/runtime/profiles", tags=["runtime"], summary="列出可用构型")

@@ -1128,7 +1128,21 @@ async function runProductDemo(tourId) {
   }
 }
 
-function skipSceneStep() {
+async function skipSceneStep() {
+  // Prefer catalog 「空场景」when available so list + pose pairs stay consistent.
+  const hasEmpty =
+    sceneCatalog &&
+    sceneCatalog.scenes &&
+    sceneCatalog.scenes.some(function (s) {
+      return s.id === "empty";
+    });
+  if (hasEmpty) {
+    try {
+      await applyCatalogScene("empty", { persist: true, silent: true });
+    } catch (_) {
+      /* ignore — still mark scene skipped */
+    }
+  }
   setWorkflowSteps(
     { scene: true },
     "③ 空场景已确认 · 确认起终点后点击「规划」"
@@ -1459,11 +1473,23 @@ function renderSceneCard(scene) {
   const on = obs.filter(function (o) {
     return o.enabled !== false;
   }).length;
-  chips.innerHTML = [
+  const active =
+    (sceneCatalog &&
+      sceneCatalog.scenes &&
+      sceneCatalog.scenes.find(function (s) {
+        return s.id === activeSceneId;
+      })) ||
+    null;
+  const parts = [];
+  if (active) {
+    parts.push(chip("场景 <strong>" + (active.label || active.id) + "</strong>"));
+  }
+  parts.push(
     chip("frame <strong>" + (scene.frame || "world") + "</strong>"),
     chip("碰撞 <strong>" + (scene.collision_mode || "-") + "</strong>"),
-    chip("障碍 <strong>" + on + "</strong>/" + obs.length),
-  ].join("");
+    chip("障碍 <strong>" + on + "</strong>/" + obs.length)
+  );
+  chips.innerHTML = parts.join("");
 }
 
 function sceneObstaclesToViz(scene) {
@@ -3605,6 +3631,36 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
     });
   }
 })();
+(function bindSceneCatalogUi() {
+  const sel = document.getElementById("sceneSelect");
+  if (sel) {
+    sel.addEventListener("change", async function () {
+      const id = sel.value;
+      if (!id) return;
+      try {
+        await applyCatalogScene(id, { persist: true });
+      } catch (_) {
+        /* notify already shown */
+      }
+    });
+  }
+  const chips = document.getElementById("posePairChips");
+  if (chips) {
+    chips.addEventListener("click", async function (ev) {
+      const btn = ev.target && ev.target.closest
+        ? ev.target.closest("[data-pose-pair]")
+        : null;
+      if (!btn) return;
+      const id = btn.getAttribute("data-pose-pair");
+      if (!id) return;
+      try {
+        await applyCatalogPosePair(id);
+      } catch (_) {
+        /* notify already shown */
+      }
+    });
+  }
+})();
 (function bindR5Ui() {
   const demoBtn = document.getElementById("btnR5DemoPose");
   const teachBtn = document.getElementById("btnR5TeachPose");
@@ -3624,6 +3680,28 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
   };
   let lastOptimizeCompare = null;
   async function resolveR5DemoPoses() {
+    // Prefer catalog pose pair when dual_wall / r5_demo exists.
+    try {
+      if (!sceneCatalog) {
+        await refreshSceneCatalog({ silent: true });
+      }
+      const dual =
+        sceneCatalog &&
+        sceneCatalog.scenes &&
+        sceneCatalog.scenes.find(function (s) {
+          return s.id === "dual_wall";
+        });
+      const pp =
+        dual &&
+        (dual.pose_pairs || []).find(function (p) {
+          return p.id === "r5_demo";
+        });
+      if (pp && pp.start_q && pp.goal_q) {
+        return { start: pp.start_q, goal: pp.goal_q, fromCatalog: true };
+      }
+    } catch (_) {
+      /* fall through */
+    }
     let meta = activeProfileMeta();
     if (meta && meta.r5_demo_start_q && meta.r5_demo_goal_q) {
       return { start: meta.r5_demo_start_q, goal: meta.r5_demo_goal_q };
@@ -3658,6 +3736,25 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
   if (demoBtn) {
     demoBtn.addEventListener("click", async function () {
       try {
+        // Prefer catalog: switch to dual_wall + r5_demo pose pair.
+        if (!sceneCatalog) {
+          await refreshSceneCatalog({ silent: true });
+        }
+        const hasDual =
+          sceneCatalog &&
+          sceneCatalog.scenes &&
+          sceneCatalog.scenes.some(function (s) {
+            return s.id === "dual_wall";
+          });
+        if (hasDual) {
+          await applyCatalogScene("dual_wall", { persist: true, silent: true });
+          try {
+            await applyCatalogPosePair("r5_demo");
+            return;
+          } catch (_) {
+            /* fall through to legacy */
+          }
+        }
         const poses = await resolveR5DemoPoses();
         if (!poses.start || !poses.goal) {
           notify(
@@ -3679,6 +3776,8 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
           // Scene reload optional if endpoint/profile missing; still load joints.
           console.warn("reload-builtin failed", e);
         }
+        activePosePairId = "r5_demo";
+        renderPosePairChips();
         await afterLoadJoints(
           fmtQCsv(poses.start),
           fmtQCsv(poses.goal),
@@ -3699,8 +3798,25 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
   }
   if (teachBtn) {
     teachBtn.addEventListener("click", async function () {
+      // Prefer current scene's teach pose pair when present.
+      const sc = activeSceneMeta();
+      const teach =
+        sc &&
+        (sc.pose_pairs || []).find(function (p) {
+          return p.id === "teach";
+        });
+      if (teach && teach.start_q && teach.goal_q) {
+        try {
+          await applyCatalogPosePair("teach");
+          return;
+        } catch (_) {
+          /* fall through */
+        }
+      }
       const meta = activeProfileMeta();
       if (!meta) return;
+      activePosePairId = "teach";
+      renderPosePairChips();
       await afterLoadJoints(
         fmtQCsv(meta.start_q || [0, 0, 0, 0, 0, 0]),
         fmtQCsv(meta.goal_q || [0, 0, 0, 0, 0, 0]),
@@ -3713,6 +3829,16 @@ document.querySelectorAll("[data-stop-toggle]").forEach(function (el) {
   if (sceneBtn) {
     sceneBtn.addEventListener("click", async function () {
       try {
+        const hasDual =
+          sceneCatalog &&
+          sceneCatalog.scenes &&
+          sceneCatalog.scenes.some(function (s) {
+            return s.id === "dual_wall";
+          });
+        if (hasDual) {
+          await applyCatalogScene("dual_wall", { persist: true });
+          return;
+        }
         const sc = await api("/api/scene/reload-builtin?persist=true", {
           method: "POST",
           body: "{}",
@@ -4316,6 +4442,10 @@ async function afterLoadJoints(startQ, goalQ, msg) {
 
 let profileCatalog = [];
 let profileLoading = false;
+let sceneCatalog = null;
+let activeSceneId = null;
+let activePosePairId = null;
+let sceneCatalogLoading = false;
 
 function fmtQCsv(arr) {
   return (arr || [])
@@ -4323,6 +4453,226 @@ function fmtQCsv(arr) {
       return Number(v).toFixed(4);
     })
     .join(",");
+}
+
+function activeSceneMeta() {
+  if (!sceneCatalog || !sceneCatalog.scenes) return null;
+  return (
+    sceneCatalog.scenes.find(function (s) {
+      return s.id === activeSceneId;
+    }) || null
+  );
+}
+
+function renderPosePairChips() {
+  const host = document.getElementById("posePairChips");
+  const hint = document.getElementById("posePairSceneHint");
+  const sc = activeSceneMeta();
+  if (hint) {
+    hint.textContent = sc ? "· " + (sc.label || sc.id) : "";
+  }
+  if (!host) return;
+  const pairs = (sc && sc.pose_pairs) || [];
+  if (!pairs.length) {
+    host.innerHTML =
+      '<p class="pose-pair-empty">当前场景暂无起终点快速配置。</p>';
+    return;
+  }
+  host.innerHTML = pairs
+    .map(function (pp) {
+      const pressed = pp.id === activePosePairId ? "true" : "false";
+      const cls =
+        "btn ghost compact" + (pp.id === activePosePairId ? " active" : "");
+      const title = pp.description || pp.label || pp.id;
+      return (
+        '<button type="button" class="' +
+        cls +
+        '" data-pose-pair="' +
+        pp.id +
+        '" aria-pressed="' +
+        pressed +
+        '" title="' +
+        title.replace(/"/g, "&quot;") +
+        '">' +
+        (pp.label || pp.id) +
+        "</button>"
+      );
+    })
+    .join("");
+}
+
+function fillSceneSelect() {
+  const sel = document.getElementById("sceneSelect");
+  const desc = document.getElementById("sceneDesc");
+  if (!sel) return;
+  const scenes = (sceneCatalog && sceneCatalog.scenes) || [];
+  const prev = activeSceneId || (sceneCatalog && sceneCatalog.active_scene_id);
+  sel.innerHTML = "";
+  if (!scenes.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "（无命名场景）";
+    sel.appendChild(opt);
+    if (desc) desc.textContent = "当前构型未提供 scenes/catalog.yaml。";
+    renderPosePairChips();
+    return;
+  }
+  scenes.forEach(function (s) {
+    const opt = document.createElement("option");
+    opt.value = s.id;
+    opt.textContent = s.label || s.id;
+    sel.appendChild(opt);
+  });
+  const pick =
+    (prev && scenes.some(function (s) { return s.id === prev; }) && prev) ||
+    (sceneCatalog && sceneCatalog.default_scene) ||
+    scenes[0].id;
+  activeSceneId = pick;
+  sel.value = pick;
+  const meta = activeSceneMeta();
+  if (desc) {
+    desc.textContent =
+      (meta && meta.description) ||
+      (meta ? "场景 " + (meta.label || meta.id) : "");
+  }
+  renderPosePairChips();
+}
+
+async function refreshSceneCatalog(opts) {
+  opts = opts || {};
+  try {
+    const q = opts.profileId
+      ? "?profile_id=" + encodeURIComponent(opts.profileId)
+      : "";
+    const data = await api("/api/scene/catalog" + q);
+    sceneCatalog = data;
+    if (data.active_scene_id) activeSceneId = data.active_scene_id;
+    else if (data.default_scene) activeSceneId = data.default_scene;
+    fillSceneSelect();
+    return data;
+  } catch (e) {
+    sceneCatalog = null;
+    fillSceneSelect();
+    if (!opts.silent) {
+      console.warn("scene catalog", e);
+    }
+    return null;
+  }
+}
+
+async function applyCatalogScene(sceneId, opts) {
+  opts = opts || {};
+  if (!sceneId || sceneCatalogLoading) return null;
+  sceneCatalogLoading = true;
+  try {
+    const sc = await api("/api/scene/catalog/apply", {
+      method: "POST",
+      body: JSON.stringify({
+        scene_id: sceneId,
+        persist: opts.persist !== false,
+        apply_default_pose: !!opts.applyDefaultPose,
+      }),
+    });
+    activeSceneId = sc.scene_id || sceneId;
+    if (sceneCatalog && Array.isArray(sceneCatalog.scenes)) {
+      sceneCatalog.active_scene_id = activeSceneId;
+      // Keep pose_pairs in sync if server returned them.
+      const idx = sceneCatalog.scenes.findIndex(function (s) {
+        return s.id === activeSceneId;
+      });
+      if (idx >= 0 && sc.pose_pairs) {
+        sceneCatalog.scenes[idx].pose_pairs = sc.pose_pairs;
+        if (sc.default_pose_pair) {
+          sceneCatalog.scenes[idx].default_pose_pair = sc.default_pose_pair;
+        }
+      }
+    }
+    fillSceneSelect();
+    await refreshModelScene();
+    const n = (sc.obstacles || []).length;
+    if (!opts.silent) {
+      notify(
+        "已切换场景「" +
+          (sc.scene_label || activeSceneId) +
+          "」· 障碍 " +
+          n +
+          " 个",
+        "ok"
+      );
+      setStatus(
+        "场景「" + (sc.scene_label || activeSceneId) + "」已加载",
+        "ok"
+      );
+    }
+    if (opts.applyDefaultPose && sc.applied_pose_pair) {
+      await applyPosePairResult(sc.applied_pose_pair, { silent: opts.silent });
+    }
+    return sc;
+  } catch (e) {
+    if (!opts.silent) notify(String(e.message || e), "err");
+    throw e;
+  } finally {
+    sceneCatalogLoading = false;
+  }
+}
+
+async function applyPosePairResult(pose, opts) {
+  opts = opts || {};
+  if (!pose || !pose.start_q || !pose.goal_q) return;
+  activePosePairId = pose.pose_pair_id || pose.id || activePosePairId;
+  renderPosePairChips();
+  await afterLoadJoints(
+    fmtQCsv(pose.start_q),
+    fmtQCsv(pose.goal_q),
+    "已载入「" + (pose.label || activePosePairId || "起终点") + "」"
+  );
+  if (pose.seed != null && isFinite(Number(pose.seed))) {
+    setNumInput("seed", Number(pose.seed));
+  }
+  // Hard detour presets: keep raw BiRRT zigzags (R5 shortcut would flatten them).
+  const wantRaw =
+    pose.raw_path === true ||
+    pose.path_optimize === false ||
+    pose.path_optimize === 0 ||
+    pose.path_optimize === "false";
+  let rawNote = "";
+  if (wantRaw) {
+    const r5 = document.getElementById("r5Enable");
+    if (r5 && r5.checked) {
+      r5.checked = false;
+      r5.dispatchEvent(new Event("change", { bubbles: true }));
+      rawNote = " · 已关 R5 以保留折线路点";
+    }
+  }
+  if (!opts.silent) {
+    notify(
+      "已载入起终点「" +
+        (pose.label || activePosePairId) +
+        "」" +
+        (pose.seed != null ? " · seed=" + pose.seed : "") +
+        rawNote,
+      "ok"
+    );
+  }
+}
+
+async function applyCatalogPosePair(posePairId, opts) {
+  opts = opts || {};
+  if (!posePairId) return;
+  try {
+    const pose = await api("/api/scene/pose-pair", {
+      method: "POST",
+      body: JSON.stringify({
+        pose_pair_id: posePairId,
+        scene_id: activeSceneId || undefined,
+      }),
+    });
+    await applyPosePairResult(pose, opts);
+    return pose;
+  } catch (e) {
+    if (!opts.silent) notify(String(e.message || e), "err");
+    throw e;
+  }
 }
 
 async function loadProfileById(profileId, opts) {
@@ -4357,6 +4707,18 @@ async function loadProfileById(profileId, opts) {
     sel.value = profile.id || profileId;
     setActiveProfileBadge(profile);
     await refreshProfileAdapterBinding(profile);
+    activePosePairId = null;
+    if (res && res.scenes_catalog) {
+      sceneCatalog = res.scenes_catalog;
+      activeSceneId =
+        sceneCatalog.active_scene_id || sceneCatalog.default_scene || null;
+      fillSceneSelect();
+    } else {
+      await refreshSceneCatalog({
+        profileId: profile.id || profileId,
+        silent: true,
+      });
+    }
     await refreshModelScene();
     await loadPlanDefaults();
     await refreshHealth();

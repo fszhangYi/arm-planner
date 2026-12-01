@@ -1,0 +1,42 @@
+# 三道错位墙 + 矮顶梁：在 dual_wall 基础上加第三道墙，迫使更长 S 绕行
+# 障碍落在左右侧 EE 中间带（约 x∈[-0.40,-0.20], y∈[-0.25,0.15]）
+frame: world
+collision_mode: mesh
+check_self_collision: false
+obstacles:
+  - id: table
+    type: aabb
+    pose:
+      xyz: [-0.42, 0.0, 0.04]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.55, 0.90, 0.08]
+    enabled: true
+  - id: wall_a
+    type: aabb
+    pose:
+      xyz: [-0.38, -0.14, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.07, 0.24, 0.36]
+    enabled: true
+  - id: wall_b
+    type: aabb
+    pose:
+      xyz: [-0.30, 0.14, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.07, 0.24, 0.36]
+    enabled: true
+  - id: wall_c
+    type: aabb
+    pose:
+      xyz: [-0.22, -0.12, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.07, 0.22, 0.36]
+    enabled: true
+  # 矮顶：只挡中间抬臂抄近，不盖满整个工作区
+  - id: lintel
+    type: aabb
+    pose:
+      xyz: [-0.30, 0.0, 0.54]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.22, 0.36, 0.05]
+    enabled: true

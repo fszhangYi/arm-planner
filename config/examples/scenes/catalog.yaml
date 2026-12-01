@@ -1,0 +1,35 @@
+# 示例 6R（demo_6r）：构型 → 多障碍场景 → 每场景多起终点对
+default: table_blocks
+scenes:
+  - id: table_blocks
+    label: 桌面方块
+    description: 示例绕障：两个 AABB 方块
+    source: ../scene_table.yaml
+    default_pose_pair: teach
+    pose_pairs:
+      - id: teach
+        label: 示教起终点
+        description: 构型默认示教位
+        start_q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        goal_q: [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1]
+      - id: cross_blocks
+        label: 穿方块通道
+        description: 从一侧绕到另一侧
+        seed: 3
+        start_q: [0.2, -0.1, 0.1, 0.0, 0.2, 0.0]
+        goal_q: [-0.8, 0.4, 0.25, -0.3, 0.5, 0.15]
+
+  - id: empty
+    label: 空场景
+    description: 无障碍
+    frame: world
+    collision_mode: sphere_approx
+    check_self_collision: false
+    obstacles: []
+    default_pose_pair: teach
+    pose_pairs:
+      - id: teach
+        label: 示教起终点
+        description: 构型默认示教位
+        start_q: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        goal_q: [-0.6, 0.3, 0.2, -0.2, 0.4, 0.1]

@@ -1,0 +1,5 @@
+# L1 最简：无障碍
+frame: world
+collision_mode: mesh
+check_self_collision: false
+obstacles: []

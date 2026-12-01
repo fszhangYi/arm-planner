@@ -289,6 +289,36 @@ class SceneBody(BaseModel):
     obstacles: list[ObstacleBody] = Field(default_factory=list)
 
 
+class SceneCatalogApplyBody(BaseModel):
+    """Apply a named obstacle scene from the active profile catalog."""
+
+    scene_id: Optional[str] = Field(
+        None,
+        description="场景 id（省略则用构型 catalog 的 default）",
+        examples=["dual_wall"],
+    )
+    persist: bool = Field(True, description="是否写回用户 scene.yaml 覆盖")
+    apply_default_pose: bool = Field(
+        False,
+        description="切换场景后是否一并返回该场景 default_pose_pair",
+    )
+
+
+class ScenePosePairBody(BaseModel):
+    """Resolve a named start/goal pair under a catalog scene."""
+
+    pose_pair_id: str = Field(
+        ...,
+        description="起终点对 id",
+        examples=["r5_demo"],
+    )
+    scene_id: Optional[str] = Field(
+        None,
+        description="场景 id（省略则用当前已选场景）",
+        examples=["dual_wall"],
+    )
+
+
 class TrajectoryVerifyBody(BaseModel):
     source: str = Field(
         "timed",

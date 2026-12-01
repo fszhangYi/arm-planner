@@ -1,0 +1,44 @@
+# L5：窄门通道 + 侧挡 + 顶梁，通道更窄、绕行更长
+frame: world
+collision_mode: mesh
+check_self_collision: false
+obstacles:
+  - id: table
+    type: aabb
+    pose:
+      xyz: [-0.42, 0.0, 0.04]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.55, 0.90, 0.08]
+    enabled: true
+  # 左门柱
+  - id: gate_l
+    type: aabb
+    pose:
+      xyz: [-0.34, -0.16, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.12, 0.40]
+    enabled: true
+  # 右门柱
+  - id: gate_r
+    type: aabb
+    pose:
+      xyz: [-0.34, 0.16, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.12, 0.40]
+    enabled: true
+  # 顶梁：压低过门高度
+  - id: lintel
+    type: aabb
+    pose:
+      xyz: [-0.34, 0.0, 0.52]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.44, 0.08]
+    enabled: true
+  # 后侧挡板：迫使穿门后再弯
+  - id: backstop
+    type: aabb
+    pose:
+      xyz: [-0.22, 0.22, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.10, 0.20, 0.36]
+    enabled: true

@@ -153,13 +153,19 @@
         <div id="sceneCard" class="info-card">
           <div class="chip-row" id="sceneChips"></div>
         </div>
+        <div class="scene-picker" id="scenePicker">
+          <label class="scene-picker-label">障碍场景
+            <select id="sceneSelect" title="当前构型下的命名场景；切换即加载障碍布局"></select>
+          </label>
+          <p id="sceneDesc" class="muted scene-desc">加载构型后可选场景。</p>
+        </div>
         <div id="sceneBlock">
         <div class="subhead">障碍物
           <span class="preset-row">
             <button type="button" id="btnSkipScene" class="btn compact" title="空场景也可规划，标记场景步完成并跳到规划">跳过（空场景）</button>
           </span>
         </div>
-        <p class="muted scene-hint">障碍可选。三维页用「球/盒障碍」绘制，或保持空场景直接规划。</p>
+        <p class="muted scene-hint">障碍可选。先用上方列表切换命名场景，或三维页「球/盒障碍」手绘；也可保持空场景直接规划。</p>
         <div id="obstacleList" class="obs-list"></div>
         </div>
 
@@ -241,6 +247,14 @@
             <input id="goal" class="mono" value="3.1780,-2.1805,1.8522,-1.5170,1.4531,-0.2092" />
           </label>
         </details>
+
+        <div class="plan-section pose-pair-section" id="posePairSection">
+          <div class="subhead plan-section-title">快速配置起终点
+            <span id="posePairSceneHint" class="muted pose-pair-scene-hint"></span>
+          </div>
+          <p class="muted plan-section-hint">挂在当前障碍场景下；点选即写入起点/终点（仿「载入演示起终点」）。</p>
+          <div id="posePairChips" class="pose-pair-chips"></div>
+        </div>
 
         <div class="plan-section">
           <div class="subhead plan-section-title">构型核对</div>

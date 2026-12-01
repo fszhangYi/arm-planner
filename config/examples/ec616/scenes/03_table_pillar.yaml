@@ -1,0 +1,19 @@
+# L3：桌面 + 中心立柱，需侧向绕行
+frame: world
+collision_mode: mesh
+check_self_collision: false
+obstacles:
+  - id: table
+    type: aabb
+    pose:
+      xyz: [-0.40, 0.0, 0.04]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.50, 0.70, 0.08]
+    enabled: true
+  - id: pillar
+    type: aabb
+    pose:
+      xyz: [-0.32, 0.0, 0.30]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.10, 0.10, 0.40]
+    enabled: true

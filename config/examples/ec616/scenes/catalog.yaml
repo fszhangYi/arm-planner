@@ -1,0 +1,612 @@
+default: dual_wall
+scenes:
+- id: dual_wall
+  label: L1 · 错位双墙
+  description: 桌面+错位双墙；对侧起终点迫使折线绕行
+  source: ../scene_ec616.yaml
+  default_pose_pair: r5_demo
+  pose_pairs:
+  - id: r5_demo
+    label: 演示绕障(R5)
+    description: R5 演示起终点 · 原始折线约11路点（载入时关 R5）
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.28624
+    - -2.12658
+    - 1.66393
+    - -1.65629
+    - 1.30951
+    - -0.11071
+    goal_q:
+    - 4.06453
+    - -1.68556
+    - 1.8265
+    - -1.86809
+    - 1.15855
+    - -0.00759
+  - id: p2
+    label: ② 中等折线
+    description: 直线碰撞≈83% · 原始约11路点/6折角 · 绕行×1.91 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.53889
+    - -1.6
+    - 1.7
+    - -1.47262
+    - 1.45
+    - -0.04709
+    goal_q:
+    - 3.61667
+    - -1.65
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p3
+    label: ③ 多折绕行
+    description: 直线碰撞≈92% · 原始约16路点/6折角 · 绕行×1.80 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.15
+    - -2.15
+    - 1.7
+    - -1.47262
+    - 1.45
+    - -0.04709
+    goal_q:
+    - 3.61667
+    - -1.65
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p4
+    label: ④ 长绕障
+    description: 直线碰撞≈86% · 原始约16路点/10折角 · 绕行×1.57 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.15
+    - -2.15
+    - 1.7
+    - -1.47262
+    - 1.45
+    - -0.04709
+    goal_q:
+    - 3.78333
+    - -1.65
+    - 2.0
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p5
+    label: ⑤ 高曲折
+    description: 直线碰撞≈81% · 原始约17路点/6折角 · 绕行×2.22 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.53889
+    - -1.6
+    - 1.7
+    - -1.47262
+    - 1.45
+    - -0.04709
+    goal_q:
+    - 3.86667
+    - -1.85
+    - 1.75
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p6
+    label: ⑥ 极限绕行
+    description: 直线碰撞≈89% · 原始约17路点/9折角 · 绕行×2.37 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.46111
+    - -2.15
+    - 1.7
+    - -1.47262
+    - 1.45
+    - -0.04709
+    goal_q:
+    - 3.61667
+    - -1.65
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+- id: narrow_gate
+  label: L2 · 窄门通道
+  description: 门柱+顶梁+后挡，穿门后再绕
+  source: 05_narrow_gate.yaml
+  default_pose_pair: p1
+  pose_pairs:
+  - id: p1
+    label: ① 绕障入门
+    description: 直线碰撞≈92% · 原始约9路点/6折角 · 绕行×1.29 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.14495
+    - -1.77979
+    - 1.40315
+    - -1.38923
+    - 1.22693
+    - 0.52239
+    goal_q:
+    - 3.825
+    - -1.65
+    - 1.5
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p2
+    label: ② 中等折线
+    description: 直线碰撞≈94% · 原始约11路点/5折角 · 绕行×1.34 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.15
+    - -1.75
+    - 1.45
+    - -1.47262
+    - 1.2
+    - -0.04709
+    goal_q:
+    - 3.73125
+    - -1.85
+    - 1.5
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p3
+    label: ③ 多折绕行
+    description: 直线碰撞≈97% · 原始约18路点/7折角 · 绕行×1.76 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.15
+    - -1.75
+    - 1.45
+    - -1.47262
+    - 1.2
+    - -0.04709
+    goal_q:
+    - 3.825
+    - -1.65
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p4
+    label: ④ 长绕障
+    description: 直线碰撞≈94% · 原始约19路点/8折角 · 绕行×1.80 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.14495
+    - -1.77979
+    - 1.40315
+    - -1.38923
+    - 1.22693
+    - 0.52239
+    goal_q:
+    - 3.825
+    - -1.65
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p5
+    label: ⑤ 高曲折
+    description: 直线碰撞≈97% · 原始约19路点/9折角 · 绕行×2.21 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.15
+    - -1.75
+    - 1.45
+    - -1.47262
+    - 1.2
+    - -0.04709
+    goal_q:
+    - 3.54375
+    - -1.85
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p6
+    label: ⑥ 极限绕行
+    description: 直线碰撞≈94% · 原始约24路点/14折角 · 绕行×2.69 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.14495
+    - -1.77979
+    - 1.40315
+    - -1.38923
+    - 1.22693
+    - 0.52239
+    goal_q:
+    - 3.54375
+    - -1.85
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+- id: chicane
+  label: L3 · 三墙折线
+  description: 三道错位墙+顶梁，S 形通道
+  source: 06_chicane.yaml
+  default_pose_pair: p1
+  pose_pairs:
+  - id: p1
+    label: ① 绕障入门
+    description: 直线碰撞≈64% · 原始约10路点/4折角 · 绕行×1.75 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.825
+    - -1.65
+    - 1.75
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p2
+    label: ② 中等折线
+    description: 直线碰撞≈78% · 原始约11路点/6折角 · 绕行×2.08 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.73125
+    - -2.25
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p3
+    label: ③ 多折绕行
+    description: 直线碰撞≈69% · 原始约12路点/5折角 · 绕行×1.79 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.91875
+    - -2.05
+    - 1.75
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p4
+    label: ④ 长绕障
+    description: 直线碰撞≈78% · 原始约17路点/10折角 · 绕行×1.82 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.78268
+    - -2.6707
+    - 2.41202
+    - -1.08825
+    - 1.87524
+    - 0.18431
+    goal_q:
+    - 3.73125
+    - -1.65
+    - 1.5
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p5
+    label: ⑤ 高曲折
+    description: 直线碰撞≈86% · 原始约20路点/10折角 · 绕行×1.85 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.78268
+    - -2.6707
+    - 2.41202
+    - -1.08825
+    - 1.87524
+    - 0.18431
+    goal_q:
+    - 3.825
+    - -1.65
+    - 1.75
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p6
+    label: ⑥ 极限绕行
+    description: 直线碰撞≈81% · 原始约23路点/16折角 · 绕行×2.74 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.91875
+    - -2.25
+    - 2.0
+    - -1.47262
+    - 1.15
+    - -0.04709
+- id: slot_maze
+  label: L4 · 槽缝迷宫
+  description: 前后横挡开口错位+中隔，需折返
+  source: 07_slot_maze.yaml
+  default_pose_pair: p1
+  pose_pairs:
+  - id: p1
+    label: ① 绕障入门
+    description: 直线碰撞≈44% · 原始约9路点/4折角 · 绕行×1.42 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.73125
+    - -1.85
+    - 1.5
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p2
+    label: ② 中等折线
+    description: 直线碰撞≈75% · 原始约9路点/4折角 · 绕行×1.69 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.54375
+    - -2.25
+    - 1.75
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p3
+    label: ③ 多折绕行
+    description: 直线碰撞≈47% · 原始约10路点/3折角 · 绕行×1.30 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.91875
+    - -1.85
+    - 1.5
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p4
+    label: ④ 长绕障
+    description: 直线碰撞≈61% · 原始约10路点/4折角 · 绕行×1.50 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.91875
+    - -2.25
+    - 1.75
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p5
+    label: ⑤ 高曲折
+    description: 直线碰撞≈78% · 原始约19路点/10折角 · 绕行×2.83 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.79045
+    - -1.58301
+    - 1.54253
+    - -1.67215
+    - 1.4823
+    - -0.22112
+    goal_q:
+    - 3.825
+    - -2.25
+    - 2.0
+    - -1.47262
+    - 1.4
+    - -0.04709
+- id: labyrinth
+  label: L5 · 密铺迷宫
+  description: 四道交错薄墙+中柱+侧围，最长绕行
+  source: 08_labyrinth.yaml
+  default_pose_pair: p1
+  pose_pairs:
+  - id: p1
+    label: ① 绕障入门
+    description: 直线碰撞≈94% · 原始约10路点/1折角 · 绕行×1.26 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.69389
+    - -1.97411
+    - 2.70535
+    - -0.99228
+    - 0.97058
+    - -0.4411
+    goal_q:
+    - 3.73125
+    - -2.25
+    - 1.75
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p2
+    label: ② 中等折线
+    description: 直线碰撞≈94% · 原始约12路点/3折角 · 绕行×1.38 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.69049
+    - -2.28252
+    - 1.66233
+    - -1.42529
+    - 2.31286
+    - -0.54348
+    goal_q:
+    - 3.73125
+    - -2.05
+    - 2.0
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p3
+    label: ③ 多折绕行
+    description: 直线碰撞≈86% · 原始约13路点/6折角 · 绕行×1.69 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.69389
+    - -1.97411
+    - 2.70535
+    - -0.99228
+    - 0.97058
+    - -0.4411
+    goal_q:
+    - 3.91875
+    - -2.25
+    - 1.5
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p4
+    label: ④ 长绕障
+    description: 直线碰撞≈97% · 原始约18路点/5折角 · 绕行×1.73 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.69389
+    - -1.97411
+    - 2.70535
+    - -0.99228
+    - 0.97058
+    - -0.4411
+    goal_q:
+    - 3.6375
+    - -2.05
+    - 1.5
+    - -1.47262
+    - 1.4
+    - -0.04709
+  - id: p5
+    label: ⑤ 高曲折
+    description: 直线碰撞≈97% · 原始约18路点/8折角 · 绕行×2.11 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.69389
+    - -1.97411
+    - 2.70535
+    - -0.99228
+    - 0.97058
+    - -0.4411
+    goal_q:
+    - 3.73125
+    - -1.85
+    - 1.5
+    - -1.47262
+    - 1.15
+    - -0.04709
+  - id: p6
+    label: ⑥ 极限绕行
+    description: 直线碰撞≈89% · 原始约30路点/18折角 · 绕行×3.03 · 载入关 R5
+    seed: 7
+    path_optimize: false
+    raw_path: true
+    start_q:
+    - 2.69389
+    - -1.97411
+    - 2.70535
+    - -0.99228
+    - 0.97058
+    - -0.4411
+    goal_q:
+    - 3.6375
+    - -2.25
+    - 1.5
+    - -1.47262
+    - 1.15
+    - -0.04709
