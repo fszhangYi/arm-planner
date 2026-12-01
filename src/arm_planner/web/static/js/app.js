@@ -717,8 +717,8 @@ const COACH_STEPS = [
     body: "这是本机仿真路径规划工作台：加载机械臂构型、布置障碍、规划避障路径，再三维回放或导出多机位录像。",
   },
   {
-    title: "最快路径：点「演示」",
-    body: "顶部「演示」会加载内置构型、放入示例障碍并自动跑一次规划。也可先从构型下拉切换机器人。",
+    title: "最快路径：点「示教」",
+    body: "顶部「示教」可选择多种分步流程（主路径、空场景、R5/R9、MoveIt、录像等）。选一条即可高亮界面并跟着做。",
   },
   {
     title: "规划 → 回放 → 录像",
@@ -737,7 +737,9 @@ function renderCoachStep() {
   if (title) title.textContent = step.title;
   if (body) body.textContent = step.body;
   if (prev) prev.hidden = coachIndex <= 0;
-  if (next) next.textContent = coachIndex >= COACH_STEPS.length - 1 ? "开始使用" : "下一步";
+  if (next)
+    next.textContent =
+      coachIndex >= COACH_STEPS.length - 1 ? "选择示教" : "下一步";
   if (dots) {
     dots.innerHTML = COACH_STEPS.map(function (_, i) {
       return "<i class=\"" + (i === coachIndex ? "is-on" : "") + "\"></i>";
@@ -925,7 +927,7 @@ function showDemoStepUi(step, index, total) {
   const body = document.getElementById("demoAnnotBody");
   const next = document.getElementById("btnDemoNext");
   if (tour) tour.hidden = false;
-  if (kicker) kicker.textContent = "演示 " + (index + 1) + " / " + total;
+  if (kicker) kicker.textContent = "示教 " + (index + 1) + " / " + total;
   if (title) title.textContent = step.title;
   if (body) body.textContent = step.body;
   if (next) {
@@ -956,7 +958,7 @@ function endDemoTour(msg) {
   const btn = document.getElementById("btnDemo");
   if (btn) {
     btn.disabled = false;
-    btn.textContent = "演示";
+    btn.textContent = "示教";
   }
   if (msg) setStatus(msg, "ok");
 }
@@ -965,6 +967,48 @@ function waitDemoAdvance() {
   return new Promise(function (resolve) {
     demoTour.wait = resolve;
   });
+}
+
+function closeTourPicker() {
+  const m = document.getElementById("tourPickerModal");
+  if (m) m.hidden = true;
+}
+
+function openTourPicker() {
+  closeHelpModal();
+  closeCoachModal(false);
+  const list = document.getElementById("tourPickerList");
+  const tours =
+    (window.ArmPlannerTours && ArmPlannerTours.list && ArmPlannerTours.list()) ||
+    [];
+  if (list) {
+    list.innerHTML = tours
+      .map(function (t) {
+        return (
+          '<button type="button" class="tour-pick-card" data-tour-id="' +
+          t.id +
+          '" role="listitem">' +
+          '<div class="tour-pick-top">' +
+          '<span class="tour-pick-badge">' +
+          (t.badge || "示教") +
+          "</span>" +
+          '<span class="tour-pick-mins">约 ' +
+          (t.minutes || 2) +
+          " 分钟</span>" +
+          "</div>" +
+          '<div class="tour-pick-title">' +
+          t.title +
+          "</div>" +
+          '<p class="tour-pick-summary">' +
+          (t.summary || "") +
+          "</p>" +
+          "</button>"
+        );
+      })
+      .join("");
+  }
+  const m = document.getElementById("tourPickerModal");
+  if (m) m.hidden = false;
 }
 
 async function applyDemoScene(pid) {
@@ -999,108 +1043,48 @@ async function applyDemoScene(pid) {
   await refreshModelScene();
 }
 
-async function runProductDemo() {
+async function runProductDemo(tourId) {
   if (demoTour.active) {
-    endDemoTour("已结束演示");
+    endDemoTour("已结束示教");
     return;
   }
+  const id =
+    tourId ||
+    (window.ArmPlannerTours && ArmPlannerTours.defaultId) ||
+    "quick_start";
+  const meta =
+    (window.ArmPlannerTours &&
+      ArmPlannerTours.getMeta &&
+      ArmPlannerTours.getMeta(id)) ||
+    { title: id };
+  const steps =
+    (window.ArmPlannerTours &&
+      ArmPlannerTours.build &&
+      ArmPlannerTours.build(id, {
+        pickDemoProfileId: pickDemoProfileId,
+        loadProfileById: loadProfileById,
+        applyDemoScene: applyDemoScene,
+        demoSleep: demoSleep,
+        runPlan: runPlan,
+        openRecordPanel: openRecordPanel,
+        skipSceneStep: skipSceneStep,
+        openHelpModal: openHelpModal,
+        closeHelpModal: closeHelpModal,
+      })) ||
+    [];
+  if (!steps.length) {
+    notify("示教目录未加载", "err", 2400);
+    return;
+  }
+
+  closeTourPicker();
   closeHelpModal();
   closeCoachModal(true);
   const btn = document.getElementById("btnDemo");
-  if (btn) {
-    btn.textContent = "停止";
-  }
+  if (btn) btn.textContent = "停止";
   demoTour.active = true;
   demoTour.step = 0;
   window.addEventListener("resize", layoutDemoHighlight);
-
-  const pid = pickDemoProfileId();
-  const steps = [
-    {
-      title: "五步主路径",
-      body: "顶栏这五个步骤就是日常用法：模型 → 场景 → 规划 → 轨迹回放 → 导出录像。后面会按顺序圈出对应设置区。",
-      selector: ".workflow-steps",
-      wf: "model",
-    },
-    {
-      title: "① 选择机械臂构型",
-      body: "这里切换内置或用户构型。演示会加载 EC616（或其它内置六轴），左侧会显示模型摘要。",
-      selector: ".profile-select",
-      wf: "model",
-      run: async function () {
-        if (!pid) throw new Error("没有可用构型");
-        setStatus("演示：正在加载构型…", "info");
-        await loadProfileById(pid, { silent: true });
-        await demoSleep(600);
-      },
-    },
-    {
-      title: "已加载的机器人",
-      body: "左栏「机器人」卡片是当前模型：名称、自由度、工具。关节限位可展开微调，一般保持默认即可。",
-      selector: "#modelCard",
-      wf: "model",
-    },
-    {
-      title: "② 场景与障碍（可选）",
-      body: "空场景也可以规划。演示会放入桌面与立柱两个示例障碍。也可在三维里用「球/盒障碍」手绘。",
-      selector: "#sceneBlock",
-      wf: "scene",
-      run: async function () {
-        setStatus("演示：正在布置示例障碍…", "info");
-        await applyDemoScene(pid);
-        const vizTab = document.querySelector('.tab[data-tab="viz"]');
-        if (vizTab) vizTab.click();
-        await demoSleep(800);
-      },
-    },
-    {
-      title: "三维里也能画障碍",
-      body: "把「绘制」改成球障碍或盒障碍，在画布上拖一下即可。现在保持「旋转」用来观察。",
-      selector: ".viz-toolbar",
-      wf: "scene",
-    },
-    {
-      title: "③ 起终点与规划",
-      body: "中栏改起点/终点位姿，算法默认可先不管。点「规划」（或 Ctrl+Enter）。下一步会真正跑一次，稍等即可。",
-      selector: "#planPanel",
-      wf: "plan",
-    },
-    {
-      title: "正在规划",
-      body: "规划在本机计算避障路径，成功后会自动生成可播放的时间轨迹。请稍候，不必催进度。",
-      selector: ".plan-actions-card",
-      wf: "plan",
-      busy: true,
-      nextLabel: "规划中…",
-      run: async function () {
-        await runPlan();
-        await demoSleep(500);
-      },
-    },
-    {
-      title: "④ 三维轨迹回放",
-      body: "画布中青虚线是路径，琥珀线是时间轨迹。可用暂停/重播和倍速慢慢看。步骤条点「轨迹」也会回到这里。",
-      selector: "#vizHost",
-      wf: "traj",
-      run: async function () {
-        const vizTab = document.querySelector('.tab[data-tab="viz"]');
-        if (vizTab) vizTab.click();
-        await demoSleep(400);
-        if (ArmViz.resize) ArmViz.resize();
-      },
-    },
-    {
-      title: "⑤ 导出多机位录像",
-      body: "打开「录像」，用「清晰演示」预设导出 MP4。不着急：看清回放再导出即可。",
-      selector: "#btnRecordOpen",
-      wf: "export",
-      nextLabel: "完成",
-      run: async function () {
-        openRecordPanel({ preset: "demo" });
-        await demoSleep(400);
-      },
-    },
-  ];
 
   try {
     for (let i = 0; i < steps.length; i++) {
@@ -1115,18 +1099,17 @@ async function runProductDemo() {
           next.disabled = true;
           next.textContent = step.nextLabel || "请稍候…";
         }
-        try {
-          await step.run();
-        } catch (e) {
-          throw e;
-        }
+        await step.run();
         if (!demoTour.active) return;
         if (next) {
           next.disabled = false;
           next.textContent = i >= steps.length - 1 ? "完成" : "下一步";
         }
         showDemoStepUi(
-          Object.assign({}, step, { busy: false, nextLabel: i >= steps.length - 1 ? "完成" : "下一步" }),
+          Object.assign({}, step, {
+            busy: false,
+            nextLabel: i >= steps.length - 1 ? "完成" : "下一步",
+          }),
           i,
           steps.length
         );
@@ -1134,8 +1117,8 @@ async function runProductDemo() {
       const go = await waitDemoAdvance();
       if (!go) return;
     }
-    endDemoTour("演示结束 · 可继续改场景或导出录像");
-    notify("演示走完五步 · 可自行回放或导出 MP4", "ok", 4500);
+    endDemoTour("示教结束 · " + (meta.title || id));
+    notify("已完成示教：「" + (meta.title || id) + "」", "ok", 4200);
   } catch (e) {
     endDemoTour("");
     setStatus(e.message || String(e), "err");
@@ -5828,7 +5811,14 @@ function wireR8Panel() {
     const r8CmdOpen = document.getElementById("r8CmdModal") && !document.getElementById("r8CmdModal").hidden;
     if (ev.key === "Escape") {
       if (demoTour.active) {
-        endDemoTour("已结束演示");
+        endDemoTour("已结束示教");
+        return;
+      }
+      const pickerOpen =
+        document.getElementById("tourPickerModal") &&
+        !document.getElementById("tourPickerModal").hidden;
+      if (pickerOpen) {
+        closeTourPicker();
         return;
       }
       if (coachOpen) {
@@ -5908,7 +5898,31 @@ function wireR8Panel() {
   const btnDemo = document.getElementById("btnDemo");
   if (btnDemo) {
     btnDemo.addEventListener("click", function () {
-      runProductDemo().catch(function () {});
+      if (demoTour.active) {
+        endDemoTour("已结束示教");
+        return;
+      }
+      openTourPicker();
+    });
+  }
+  document.querySelectorAll("[data-tour-picker-close]").forEach(function (el) {
+    el.addEventListener("click", closeTourPicker);
+  });
+  const tourPickerList = document.getElementById("tourPickerList");
+  if (tourPickerList) {
+    tourPickerList.addEventListener("click", function (ev) {
+      const btn = ev.target && ev.target.closest
+        ? ev.target.closest("[data-tour-id]")
+        : null;
+      if (!btn) return;
+      const id = btn.getAttribute("data-tour-id");
+      runProductDemo(id).catch(function () {});
+    });
+  }
+  const btnTourQuick = document.getElementById("btnTourPickerQuick");
+  if (btnTourQuick) {
+    btnTourQuick.addEventListener("click", function () {
+      runProductDemo("quick_start").catch(function () {});
     });
   }
   const btnTopCmp = document.getElementById("btnTopOptimizeCompare");
@@ -5939,7 +5953,8 @@ function wireR8Panel() {
   const btnHelpDemo = document.getElementById("btnHelpDemo");
   if (btnHelpDemo) {
     btnHelpDemo.addEventListener("click", function () {
-      runProductDemo().catch(function () {});
+      closeHelpModal();
+      openTourPicker();
     });
   }
   document.querySelectorAll("[data-record-preset]").forEach(function (btn) {
@@ -5966,6 +5981,7 @@ function wireR8Panel() {
     btnCoachNext.addEventListener("click", function () {
       if (coachIndex >= COACH_STEPS.length - 1) {
         closeCoachModal(true);
+        openTourPicker();
         return;
       }
       coachIndex += 1;

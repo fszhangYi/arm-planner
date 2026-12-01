@@ -2917,3 +2917,62 @@ html[data-theme="light"] .demo-annot {
 html[data-theme="light"] .demo-annot-body {
   color: #4a5d78;
 }
+
+/* ---- Tour picker (multi teach) ---- */
+.tour-picker-card {
+  width: min(720px, 96vw);
+  max-height: min(86vh, 900px);
+  overflow: auto;
+}
+.tour-picker-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+  margin: 12px 0 4px;
+}
+.tour-pick-card {
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--input-bg, rgba(255, 255, 255, 0.04));
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  color: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.tour-pick-card:hover,
+.tour-pick-card:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-dim, rgba(45, 212, 191, 0.08));
+  outline: none;
+}
+.tour-pick-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.tour-pick-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-dim, rgba(45, 212, 191, 0.15));
+  color: var(--accent);
+  font-weight: 600;
+}
+.tour-pick-mins {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tour-pick-title {
+  font-weight: 650;
+  font-size: 14px;
+  margin: 0 0 4px;
+}
+.tour-pick-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}

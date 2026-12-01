@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261201snap1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261201teachTour1" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -30,7 +30,7 @@
           <span>构型</span>
           <select id="profileSelect" title="选择机械臂构型 / 示例"></select>
         </label>
-        <button id="btnDemo" class="btn compact primary" type="button" title="分步演示：框出设置区并说明" aria-label="分步演示">演示</button>
+        <button id="btnDemo" class="btn compact primary" type="button" title="选择示教流程并分步高亮引导" aria-label="示教">示教</button>
         <button id="btnTopOptimizeCompare" class="btn compact" type="button" title="R5/R9 一键对比叠画（Ctrl+Shift+O）" aria-label="路径对比">路径对比</button>
         <span id="panelExpandTop" class="panel-expand-top" hidden aria-label="展开侧栏">
           <button type="button" id="btnExpandModel" class="btn compact panel-expand-btn" data-expand-col="model" hidden title="展开模型 / 场景">模型</button>
@@ -911,6 +911,23 @@
     </div>
   </div>
 
+  <div id="tourPickerModal" class="modal" hidden>
+    <div class="modal-backdrop" data-tour-picker-close></div>
+    <div class="modal-card tour-picker-card" role="dialog" aria-modal="true" aria-labelledby="tourPickerTitle">
+      <div class="modal-title-row">
+        <h3 id="tourPickerTitle">选择示教流程</h3>
+        <button type="button" class="btn compact" data-tour-picker-close title="关闭">关闭</button>
+      </div>
+      <p class="muted">多种分步高亮示教，选一条即可快速熟悉对应能力。</p>
+      <div id="tourPickerList" class="tour-picker-list" role="list"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="btnTourPickerQuick">直接跑「五步主路径」</button>
+        <span class="modal-spacer"></span>
+        <button type="button" class="btn ghost" data-tour-picker-close>取消</button>
+      </div>
+    </div>
+  </div>
+
   <div id="helpModal" class="modal" hidden>
     <div class="modal-backdrop" data-help-close></div>
     <div class="modal-card help-card" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
@@ -938,9 +955,9 @@
           </ol>
         </div>
       </div>
-      <p class="muted help-note">中栏自上而下：构型核对(R6) → 规划参数 →「规划」流水线 → 栏底 R5/R9 叠画与 <strong>R8 MoveIt</strong>（Linux：MotionPlanning 设置 → 无头规划，或同步到 RViz 再拉回结果）。图层：本地路径 / 本地轨迹 / MoveIt 可单独开关。全部能力见 Swagger <code>/docs</code>。</p>
+      <p class="muted help-note">顶栏「示教」可选多种分步流程。中栏：构型核对(R6) → 规划参数 →「规划」→ R5/R9 与 <strong>R8 MoveIt</strong>。图层可单独开关。全部能力见 Swagger <code>/docs</code>。</p>
       <div class="modal-actions">
-        <button type="button" class="btn" id="btnHelpDemo">跑一遍演示</button>
+        <button type="button" class="btn" id="btnHelpDemo">打开示教目录</button>
         <span class="modal-spacer"></span>
         <button type="button" class="btn primary" data-help-close>知道了</button>
       </div>
@@ -1227,7 +1244,8 @@
   </div>
 
   <script src="/js/api.js?v=20261129p5"></script>
-  <script src="/js/viz3d.js?v=20261201snap1"></script>
-  <script src="/js/app.js?v=20261201snap1"></script>
+  <script src="/js/viz3d.js?v=20261201teachTour1"></script>
+  <script src="/js/tours.js?v=20261201teachTour1"></script>
+  <script src="/js/app.js?v=20261201teachTour1"></script>
 </body>
 </html>
