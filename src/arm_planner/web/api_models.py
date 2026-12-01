@@ -1,9 +1,22 @@
 """Pydantic request/response models for the public HTTP API (OpenAPI / Swagger)."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
+
+
+R8Action = Literal[
+    "launch",
+    "stop",
+    "plan",
+    "compare",
+    "sync",
+    "status",
+    "pull_path",
+]
+
+JointConvertDirection = Literal["machine_to_urdf", "urdf_to_machine"]
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +571,37 @@ class PathFkBody(BaseModel):
     )
 
 
+class JointConvertBody(BaseModel):
+    """machine ↔ URDF 关节角批量转换（与画布 / RViz sync 同一公式）。"""
+
+    direction: JointConvertDirection = Field(
+        ...,
+        description=(
+            "machine_to_urdf: q_urdf=sign*(q_machine-offset)；"
+            "urdf_to_machine: q_machine=sign*q_urdf+offset"
+        ),
+        examples=["machine_to_urdf"],
+    )
+    q: Optional[list[float]] = Field(
+        None, description="单组关节角 rad（与 path 二选一）"
+    )
+    path: Optional[list[list[float]]] = Field(
+        None, description="多组关节路点；优先于 q"
+    )
+    joint_offset_rad: Optional[list[float]] = Field(
+        None, description="省略则用当前构型 viz.joint_offset_rad"
+    )
+    joint_signs: Optional[list[float]] = Field(
+        None, description="省略则用当前构型 viz.joint_signs"
+    )
+
+    @model_validator(mode="after")
+    def _need_q_or_path(self) -> "JointConvertBody":
+        if (not self.path) and (self.q is None):
+            raise ValueError("必须提供 q 或 path")
+        return self
+
+
 class PoseBody(BaseModel):
     xyz: list[float] = Field(..., min_length=3, max_length=3, description="末端位置 m")
     rpy: list[float] = Field(
@@ -866,7 +910,7 @@ class ApiCatalogOut(BaseModel):
 class R8Body(BaseModel):
     """R8 MoveIt GUI：仅允许枚举动作，服务端拼命令并可选执行。"""
 
-    action: str = Field(
+    action: R8Action = Field(
         ...,
         description="launch | stop | plan | compare | sync | status | pull_path",
         examples=["plan"],

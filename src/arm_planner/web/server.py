@@ -48,6 +48,7 @@ from arm_planner.web.api_models import (
     PlanRunBody,
     PoseBody,
     PathFkBody,
+    JointConvertBody,
     PreviewBody,
     ProfileAdapterBody,
     ProfileBody,
@@ -108,7 +109,8 @@ OPENAPI_TAGS = [
     {
         "name": "r8",
         "description": (
-            "R8 MoveIt/OMPL（Linux Foxy）：预览/执行 launch·plan·compare；"
+            "R8 MoveIt/OMPL（Linux Foxy）：status/preview/run（含 sync·pull_path）；"
+            "关节 machine↔URDF 见 POST /api/model/joint_convert；"
             "不替代本仓规划，旁路 ROS 工作空间 ec616_moveit_ws"
         ),
     },
@@ -238,6 +240,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/model/ik",
                     "/api/model/preview_fk",
                     "/api/model/path_fk",
+                    "/api/model/joint_convert",
                     "/api/model/tool",
                 ],
                 "scene": [
@@ -307,6 +310,7 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                     "/api/shutdown",
                 ],
                 "r8": [
+                    "GET /api/r8/actions",
                     "GET /api/r8/status",
                     "POST /api/r8/preview",
                     "POST /api/r8/run",
@@ -320,6 +324,8 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 "POST /api/plan/run",
                 "GET /api/plan/last/trajectory",
                 "GET /api/plan/last/workspace_viz",
+                "POST /api/model/joint_convert（R8 同步关节空间）",
+                "GET /api/r8/status → POST /api/r8/preview|run",
                 "POST /api/plan/last/video（多机位 MP4 下载）",
             ],
         }
@@ -1160,6 +1166,32 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def model_path_fk(body: PathFkBody) -> dict[str, Any]:
         return get_service().path_fk(body.path)
 
+    @app.post(
+        "/api/model/joint_convert",
+        tags=["model"],
+        summary="machine ↔ URDF 关节角转换（R8 同步公式）",
+        description=(
+            "与画布 paintUrdfJoints / RViz sync·pull_path 同一公式："
+            "`machine_to_urdf` → q_urdf=sign*(q_machine-offset)；"
+            "`urdf_to_machine` → q_machine=sign*q_urdf+offset。"
+            "省略 offset/signs 时使用当前构型 viz 标定。"
+        ),
+    )
+    def model_joint_convert(body: JointConvertBody) -> dict[str, Any]:
+        return get_service().joint_convert(
+            direction=str(body.direction),
+            q=list(body.q) if body.q is not None else None,
+            path=[list(row) for row in body.path] if body.path else None,
+            joint_offset_rad=(
+                list(body.joint_offset_rad)
+                if body.joint_offset_rad is not None
+                else None
+            ),
+            joint_signs=(
+                list(body.joint_signs) if body.joint_signs is not None else None
+            ),
+        )
+
     @app.post("/api/model/fk", tags=["model"], summary="正运动学 FK")
     def model_fk(body: PreviewBody) -> dict[str, Any]:
         return get_service().fk_pose(body.q)
@@ -1607,6 +1639,36 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
                 pass
         return kw
 
+    @app.get(
+        "/api/r8/actions",
+        tags=["r8"],
+        summary="R8 可枚举动作与关节空间约定",
+    )
+    def r8_actions() -> dict[str, Any]:
+        from arm_planner.r8 import ACTIONS
+
+        return {
+            "ok": True,
+            "actions": list(ACTIONS),
+            "endpoints": {
+                "status": "GET /api/r8/status",
+                "preview": "POST /api/r8/preview",
+                "run": "POST /api/r8/run",
+                "joint_convert": "POST /api/model/joint_convert",
+                "path_fk": "POST /api/model/path_fk",
+            },
+            "joint_space": {
+                "machine_to_urdf": "q_urdf = sign * (q_machine - offset)",
+                "urdf_to_machine": "q_machine = sign * q_urdf + offset",
+                "note": (
+                    "前端/DH 用 machine；RViz/MoveIt 用 URDF。"
+                    "sync/plan 推 URDF；pull_path 回 machine。"
+                ),
+            },
+            "safe_smoke": ["status", "preview+status"],
+            "needs_ros": ["launch", "sync", "plan", "compare", "pull_path", "stop"],
+        }
+
     @app.get("/api/r8/status", tags=["r8"], summary="R8 工作空间与 move_group 状态")
     def r8_status() -> dict[str, Any]:
         from arm_planner.r8 import get_r8_bridge
@@ -1631,12 +1693,13 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post(
         "/api/r8/run",
         tags=["r8"],
-        summary="执行 R8 动作（launch/stop/plan/compare/sync/status）",
+        summary="执行 R8 动作（launch/stop/plan/compare/sync/status/pull_path）",
         description=(
             "仅允许枚举动作；服务端用系统 Python 3.8 + Foxy 环境跑 "
             "ec616_moveit_ws 脚本。GUI 中栏「R8 MoveIt」面板同源。"
             "`sync` 将前端起点/终点/场景推到 MoveIt/RViz；`launch` 成功后会自动 sync。"
-            "`pull_path` 拉取 RViz `/display_planned_path` 锁存结果到前端 MoveIt 图层。"
+            "`pull_path` 拉取 RViz `/display_planned_path` 锁存结果到前端 MoveIt 图层"
+            "（URDF→machine 转换）。无 ROS 时可用 action=status 做冒烟。"
         ),
     )
     def r8_run(body: R8Body) -> dict[str, Any]:

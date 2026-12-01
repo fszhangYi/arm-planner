@@ -1242,6 +1242,66 @@ class PlanningService:
         out.update(self._viz_meta())
         return out
 
+    def joint_convert(
+        self,
+        *,
+        direction: str,
+        q: list[float] | None = None,
+        path: list[list[float]] | None = None,
+        joint_offset_rad: list[float] | None = None,
+        joint_signs: list[float] | None = None,
+    ) -> dict[str, Any]:
+        """Convert joint vectors between machine and URDF spaces (R8 sync formula)."""
+        meta = self._viz_meta()
+        offsets = list(joint_offset_rad) if joint_offset_rad is not None else list(
+            meta.get("joint_offset_rad") or []
+        )
+        signs = list(joint_signs) if joint_signs is not None else list(
+            meta.get("joint_signs") or []
+        )
+        rows: list[list[float]]
+        if path:
+            rows = [[float(x) for x in row] for row in path]
+        elif q is not None:
+            rows = [[float(x) for x in q]]
+        else:
+            raise ServiceError("validation_error", "必须提供 q 或 path", 400)
+
+        def _one(row: list[float]) -> list[float]:
+            out: list[float] = []
+            for i, qi in enumerate(row):
+                off = float(offsets[i]) if i < len(offsets) else 0.0
+                sign = float(signs[i]) if i < len(signs) else 1.0
+                if direction == "machine_to_urdf":
+                    out.append(sign * (float(qi) - off))
+                elif direction == "urdf_to_machine":
+                    out.append(sign * float(qi) + off)
+                else:
+                    raise ServiceError(
+                        "validation_error",
+                        f"未知 direction: {direction}",
+                        400,
+                    )
+            return out
+
+        converted = [_one(row) for row in rows]
+        return {
+            "ok": True,
+            "direction": direction,
+            "n": len(converted),
+            "q": converted[0] if len(converted) == 1 else None,
+            "path": converted,
+            "joint_offset_rad": offsets,
+            "joint_signs": signs,
+            "formula": (
+                "q_urdf=sign*(q_machine-offset)"
+                if direction == "machine_to_urdf"
+                else "q_machine=sign*q_urdf+offset"
+            ),
+            "mirror_y": bool(meta.get("mirror_y", False)),
+            "joint_names": list(meta.get("joint_names") or []),
+        }
+
     def get_trajectory_defaults(self) -> dict[str, Any]:
         with self._lock:
             return self.traj_defaults.to_dict()
