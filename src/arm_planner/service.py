@@ -54,6 +54,8 @@ class PlanningService:
         self.traj_defaults = TrajectoryParams()
         self.last_result: Optional[PlanResult] = None
         self.last_plan_params: Optional[dict[str, Any]] = None
+        self.last_contract_version: Optional[str] = None
+        self.last_g7_template: Optional[dict[str, Any]] = None
         self.last_compare: Optional[CompareResult] = None
         self.last_trajectory: Optional[TimedTrajectory] = None
         self.last_trajectory_verify: Optional[dict[str, Any]] = None
@@ -2723,6 +2725,14 @@ class PlanningService:
                 "再 POST /api/execution/sessions/analyze 交卷"
             ),
         }
+        # G7 (and future templates) stamp a contract dialect/version for Client.
+        cv = getattr(self, "last_contract_version", None)
+        if cv:
+            out["contract_version"] = cv
+            g7 = getattr(self, "last_g7_template", None)
+            if isinstance(g7, dict):
+                out["segment_sequence"] = g7.get("sequence")
+                out["segment_gate"] = g7.get("gate")
         if exec_rep is not None:
             out["executability"] = exec_rep
             out["require_executable"] = True
