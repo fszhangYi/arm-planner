@@ -14,60 +14,60 @@ META = GMeta(
     mode=MODE_CLIENT,
     owner="client",
     summary="服务端只提供剧本目录与交卷对照分析；注入与采证必须在 Client。",
-    missing=["与真机使能/故障位的实读实写", "PLC 安全回路", "看门狗/重连实注入"],
-    ui_hint="Client 按 scenario 注入 → POST G2/analyze 提交 observed_states",
+    missing=["与真机使能/故障位的实读实写", "PLC 安全回路"],
+    ui_hint="Client 按 scenario 注入 → POST G2/analyze；目标停因命中（失败即通过）",
 )
 
-# Keep in sync with arm_client.g2_scenarios.SCENARIOS (demo flags / expect tokens).
+# Keep in sync with arm_client.g2_scenarios.SCENARIOS (fail-is-pass demos).
 SCENARIOS = [
     {
         "id": "tracking_overdev",
         "label": "跟踪超差",
-        "inject": "dry_run 实测偏置 + 收紧 e_max → TRACKING_LAG",
+        "inject": "dry_run 实测偏置 + 收紧 e_max → TRACKING_LAG（失败即通过）",
         "expect": ["TRACKING_LAG", "FAULT", "log:overdev"],
         "demo": True,
     },
     {
         "id": "max_delta_trip",
         "label": "单步超限 MAX_DELTA",
-        "inject": "篡改中段 tt_add_joint |Δq|",
+        "inject": "篡改中段 tt_add_joint |Δq|（失败即通过）",
         "expect": ["MAX_DELTA", "FAULT", "log:max_delta"],
         "demo": True,
     },
     {
         "id": "soft_limit_trip",
         "label": "软限位越界",
-        "inject": "首点关节越软限位",
+        "inject": "首点关节越软限位（失败即通过）",
         "expect": ["SOFT_LIMIT", "FAULT", "log:soft_limit"],
         "demo": True,
     },
     {
         "id": "soft_estop",
         "label": "软件急停注入",
-        "inject": "墙钟到达后 soft estop",
+        "inject": "墙钟到达后 soft estop（失败即通过）",
         "expect": ["ESTOP", "FAULT", "log:estop"],
         "demo": True,
     },
     {
         "id": "enable_denied",
         "label": "未使能却下发",
-        "inject": "去掉 arm/tt_init 后直接写流",
+        "inject": "去掉 arm/tt_init 后直接写流 → NOT_ARMED（失败即通过）",
         "expect": ["NOT_ARMED", "REJECT", "no_motion"],
         "demo": True,
     },
     {
         "id": "watchdog_timeout",
-        "label": "看门狗超时（待接）",
-        "inject": "停止 telemetry 心跳 > threshold",
-        "expect": ["FAULT", "disarm", "log:watchdog"],
-        "demo": False,
+        "label": "看门狗超时",
+        "inject": "停止 telemetry 心跳 > threshold → FB_LOST（失败即通过）",
+        "expect": ["FB_LOST", "FAULT", "disarm", "log:watchdog"],
+        "demo": True,
     },
     {
         "id": "reconnect_timeout",
-        "label": "链路超时重连失败（待接）",
-        "inject": "断开 monitor 超过 reconnect_budget",
-        "expect": ["FAULT", "session_abort"],
-        "demo": False,
+        "label": "链路超时重连失败",
+        "inject": "断开 monitor 超过 reconnect_budget → SESSION_ABORT（失败即通过）",
+        "expect": ["SESSION_ABORT", "FAULT", "session_abort"],
+        "demo": True,
     },
 ]
 
@@ -80,17 +80,18 @@ def materials_schema() -> dict[str, Any]:
             "scenario_id": {"type": "string", "enum": [s["id"] for s in SCENARIOS]},
             "observed_states": {
                 "type": "array",
-                "desc": "Client 注入后观察到的状态序列，如 [IDLE, STREAMING, TRACKING_LAG, FAULT]",
+                "desc": "Client 注入后观察到的状态序列；目标是出现期望故障/停因",
             },
             "log_events": {
                 "type": "array",
                 "desc": "可选日志事件 id/文本列表（匹配 expect 里 log:xxx）",
             },
             "dry_run": {"type": "boolean", "default": True},
-            "stop_reason": {"type": "string", "desc": "Client pull stop_reason（辅助）"},
+            "stop_reason": {"type": "string", "desc": "Client pull/inject stop_reason"},
         },
         "catalog": SCENARIOS,
         "demo_ids": [s["id"] for s in SCENARIOS if s.get("demo")],
+        "semantics": "fail_is_pass",
     }
 
 
@@ -103,9 +104,10 @@ def catalog() -> dict[str, Any]:
         "n": len(SCENARIOS),
         "n_demo": len(demo),
         "demo_ids": [s["id"] for s in demo],
+        "semantics": "fail_is_pass",
         "ui_blurb": (
             f"剧本目录 {len(SCENARIOS)} 条（可演示 {len(demo)}）；"
-            "注入与采证在 Client，交卷后服务端对照 expect。"
+            "注入目标是触发期望停因——执行失败即剧本通过。"
         ),
     }
 
@@ -153,7 +155,7 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
             log_ok = log_ok and any(needle in str(x).lower() for x in logs)
 
     n_hit = sum(1 for x in expect_hit if x["hit"])
-    # Primary: first expect state should appear
+    # Primary: first expect state should appear (the intended fault).
     primary_ok = bool(expect_hit and expect_hit[0]["hit"])
     ok = primary_ok and (log_ok if any(str(e).startswith("log:") for e in expect) else True)
 
@@ -166,9 +168,10 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
         "n_hit": n_hit,
         "stop_reason": materials.get("stop_reason"),
         "dry_run": bool(materials.get("dry_run", True)),
+        "semantics": "fail_is_pass",
         "ui_blurb": (
-            f"G2 {sid}：命中 {n_hit}/{len(expect)}；"
-            + ("对照通过。" if ok else "未命中主期望状态，检查 Client 注入与日志。")
+            f"G2 {sid}：命中 {n_hit}/{len(expect)}（失败即通过）；"
+            + ("对照通过。" if ok else "未命中主期望停因，检查 Client 注入。")
         ),
     }
     try:
@@ -189,7 +192,7 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
             "未通过则核对 R2 状态机与注入参数",
             "真机注入须二次确认",
         ],
-        error=None if ok else "注入结果未满足剧本期望",
+        error=None if ok else "注入结果未满足剧本期望停因",
     )
 
 
@@ -207,7 +210,7 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
             "Client 注入采证后 POST /api/gplus/modules/G2/analyze"
         ),
         report={**cat, "materials_schema": materials_schema()},
-        next_hw_steps=["Client 选 scenario → 注入 → analyze 交卷"],
+        next_hw_steps=["Client 选 scenario → 注入（失败即通过）→ analyze 交卷"],
     )
 
 
@@ -218,12 +221,13 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 def hw_playbook() -> dict[str, Any]:
     return {
         "module_id": "G2",
+        "semantics": "fail_is_pass",
         "steps": [
             {"ui": "拉取剧本目录", "api": "GET /api/gplus/modules/G2"},
             {
                 "ui": "Client 跑注入",
                 "api": "POST /api/ec616/g2/run-scenario",
-                "note": "默认 dry_run；可演示 id 见 demo_ids",
+                "note": "目标是打出期望停因；执行失败 = 剧本通过",
             },
             {
                 "ui": "交卷对照",
