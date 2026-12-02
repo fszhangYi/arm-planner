@@ -37,27 +37,227 @@ def fk_sample_error(
         out["message"] = "仅返回模型 FK；未提供实测位姿"
         return out
     xyz = [float(v) for v in measured_xyz]
-    rpy = [float(v) for v in (measured_rpy or [0.0, 0.0, 0.0])]
+    has_rpy = measured_rpy is not None
+    rpy = [float(v) for v in measured_rpy] if has_rpy else [0.0, 0.0, 0.0]
     Tm = T_from_pose(xyz, rpy)
     dp = Tm[:3, 3] - T[:3, 3]
-    dw = rot_log(Tm[:3, :3] @ T[:3, :3].T)
     pos_err = float(np.linalg.norm(dp))
-    rot_err = float(np.linalg.norm(dw))
     out.update(
         {
-            "measured_pose": {"xyz": xyz, "rpy": rpy},
+            "measured_pose": {"xyz": xyz, "rpy": list(rpy) if has_rpy else None},
             "pos_err_m": pos_err,
-            "rot_err_rad": rot_err,
             "pos_err_mm": pos_err * 1000.0,
-            "rot_err_deg": float(np.degrees(rot_err)),
-            "ok": pos_err <= 5e-3 and rot_err <= 2e-2,
-            "message": (
-                f"FK vs 实测: pos {pos_err*1000:.2f} mm, "
-                f"rot {np.degrees(rot_err):.2f}°"
-            ),
+            "orientation_checked": has_rpy,
         }
     )
+    if has_rpy:
+        dw = rot_log(Tm[:3, :3] @ T[:3, :3].T)
+        rot_err = float(np.linalg.norm(dw))
+        out.update(
+            {
+                "rot_err_rad": rot_err,
+                "rot_err_deg": float(np.degrees(rot_err)),
+                "ok": pos_err <= 5e-3 and rot_err <= 2e-2,
+                "message": (
+                    f"FK vs 实测: pos {pos_err*1000:.2f} mm, "
+                    f"rot {np.degrees(rot_err):.2f}°"
+                ),
+            }
+        )
+    else:
+        out.update(
+            {
+                "rot_err_rad": None,
+                "rot_err_deg": None,
+                "ok": pos_err <= 5e-3,
+                "message": (
+                    f"FK vs 实测: pos {pos_err*1000:.2f} mm"
+                    "（未提供 measured_rpy，仅卡位置）"
+                ),
+            }
+        )
     return out
+
+
+def _normalize_pose_dict(raw: Any) -> Optional[dict[str, Any]]:
+    """Accept {xyz,rpy?} or bare xyz list → {xyz, rpy|None}."""
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)) and len(raw) >= 3:
+        return {"xyz": [float(raw[0]), float(raw[1]), float(raw[2])], "rpy": None}
+    if isinstance(raw, dict):
+        xyz = raw.get("xyz")
+        if xyz is None and raw.get("measured_xyz") is not None:
+            xyz = raw.get("measured_xyz")
+        if xyz is None or not isinstance(xyz, (list, tuple)) or len(xyz) < 3:
+            return None
+        rpy = raw.get("rpy")
+        if rpy is None:
+            rpy = raw.get("measured_rpy")
+        out: dict[str, Any] = {
+            "xyz": [float(xyz[0]), float(xyz[1]), float(xyz[2])],
+            "rpy": None,
+        }
+        if rpy is not None and isinstance(rpy, (list, tuple)) and len(rpy) >= 3:
+            out["rpy"] = [float(rpy[0]), float(rpy[1]), float(rpy[2])]
+        return out
+    return None
+
+
+def _normalize_tcp(raw: Any, robot: Any) -> dict[str, Any]:
+    """TCP in flange frame. Missing → robot.tool if enabled, else identity disabled."""
+    if isinstance(raw, dict):
+        pose = raw.get("pose") if isinstance(raw.get("pose"), dict) else raw
+        xyz = pose.get("xyz") if isinstance(pose, dict) else None
+        rpy = pose.get("rpy") if isinstance(pose, dict) else None
+        if xyz is not None and isinstance(xyz, (list, tuple)) and len(xyz) >= 3:
+            enabled = bool(raw.get("enabled", True))
+            return {
+                "enabled": enabled,
+                "pose": {
+                    "xyz": [float(xyz[0]), float(xyz[1]), float(xyz[2])],
+                    "rpy": [float(v) for v in (rpy or [0.0, 0.0, 0.0])][:3]
+                    if rpy is not None
+                    else [0.0, 0.0, 0.0],
+                },
+                "source": "materials",
+            }
+    tool = getattr(robot, "tool", None)
+    if tool is not None and bool(getattr(tool, "enabled", False)):
+        pose = getattr(tool, "pose", None)
+        xyz = list(getattr(pose, "xyz", [0.0, 0.0, 0.0]) or [0.0, 0.0, 0.0])
+        rpy = list(getattr(pose, "rpy", [0.0, 0.0, 0.0]) or [0.0, 0.0, 0.0])
+        return {
+            "enabled": True,
+            "pose": {"xyz": [float(x) for x in xyz[:3]], "rpy": [float(x) for x in rpy[:3]]},
+            "source": "robot.tool",
+            "name": getattr(tool, "name", "tool"),
+        }
+    return {
+        "enabled": False,
+        "pose": {"xyz": [0.0, 0.0, 0.0], "rpy": [0.0, 0.0, 0.0]},
+        "source": "identity",
+    }
+
+
+def _err_vs_model(
+    T_model: np.ndarray,
+    measured: Optional[dict[str, Any]],
+    *,
+    tol_pos: float,
+    tol_rot: float,
+) -> dict[str, Any]:
+    model = pose_from_T(T_model)
+    out: dict[str, Any] = {
+        "model": model,
+        "measured": measured,
+        "checked": measured is not None,
+        "ok": True,
+        "pos_err_m": None,
+        "pos_err_mm": None,
+        "rot_err_rad": None,
+        "rot_err_deg": None,
+        "orientation_checked": False,
+    }
+    if measured is None:
+        out["message"] = "未提交实测，仅返回模型位姿"
+        return out
+    xyz = measured["xyz"]
+    has_rpy = measured.get("rpy") is not None
+    rpy = measured["rpy"] if has_rpy else [0.0, 0.0, 0.0]
+    Tm = T_from_pose(xyz, rpy)
+    pos_err = float(np.linalg.norm(Tm[:3, 3] - T_model[:3, 3]))
+    out["pos_err_m"] = pos_err
+    out["pos_err_mm"] = pos_err * 1000.0
+    out["orientation_checked"] = has_rpy
+    if has_rpy:
+        rot_err = float(np.linalg.norm(rot_log(Tm[:3, :3] @ T_model[:3, :3].T)))
+        out["rot_err_rad"] = rot_err
+        out["rot_err_deg"] = float(np.degrees(rot_err))
+        out["ok"] = pos_err <= tol_pos and rot_err <= tol_rot
+        out["message"] = (
+            f"pos {pos_err*1000:.2f} mm, rot {np.degrees(rot_err):.2f}°"
+        )
+    else:
+        out["ok"] = pos_err <= tol_pos
+        out["message"] = f"pos {pos_err*1000:.2f} mm（仅位置）"
+    return out
+
+
+def fk_flange_tcp_check(
+    robot: Any,
+    q: list[float] | np.ndarray,
+    *,
+    tcp: Optional[dict[str, Any]] = None,
+    measured_flange: Any = None,
+    measured_tcp: Any = None,
+    tol_pos: float = 5e-3,
+    tol_rot: float = 2e-2,
+) -> dict[str, Any]:
+    """Model flange FK and flange×TCP vs optional measured flange / TCP poses."""
+    q_a = np.asarray(q, dtype=float).reshape(-1)
+    if q_a.size != int(robot.dof):
+        raise ValueError(f"q 维度必须为 {robot.dof}")
+
+    if hasattr(robot, "_flange_T"):
+        T_flange = np.asarray(robot._flange_T(q_a), dtype=float)
+    else:
+        T_flange = np.asarray(robot.endeffector(q_a), dtype=float)
+
+    tcp_n = _normalize_tcp(tcp, robot)
+    T_tcp_offset = T_from_pose(tcp_n["pose"]["xyz"], tcp_n["pose"]["rpy"])
+    T_tcp = T_flange @ T_tcp_offset
+
+    mf = _normalize_pose_dict(measured_flange)
+    mt = _normalize_pose_dict(measured_tcp)
+
+    flange = _err_vs_model(T_flange, mf, tol_pos=tol_pos, tol_rot=tol_rot)
+    tip = _err_vs_model(T_tcp, mt, tol_pos=tol_pos, tol_rot=tol_rot)
+
+    # Measured consistency: flange×tcp vs measured_tcp (when both measured given).
+    consistency: Optional[dict[str, Any]] = None
+    if mf is not None and mt is not None and tcp_n.get("enabled"):
+        rpy_f = mf["rpy"] if mf.get("rpy") is not None else [0.0, 0.0, 0.0]
+        T_pred = T_from_pose(mf["xyz"], rpy_f) @ T_tcp_offset
+        consistency = _err_vs_model(T_pred, mt, tol_pos=tol_pos, tol_rot=tol_rot)
+        consistency["note"] = "measured_flange × tcp vs measured_tcp"
+
+    checks = []
+    if mf is not None:
+        checks.append(bool(flange.get("ok")))
+    if mt is not None:
+        checks.append(bool(tip.get("ok")))
+    if not checks:
+        # 仅查模型法兰 / flange×TCP，不算失败（R6 无实测查询）
+        ok = True
+        message = "仅返回模型法兰/TCP；未提供 measured_flange / measured_tcp"
+    else:
+        ok = all(checks)
+        bits = []
+        if mf is not None:
+            bits.append(f"flange {flange.get('message')}")
+        if mt is not None:
+            bits.append(f"tcp {tip.get('message')}")
+        message = "；".join(bits)
+
+    return {
+        "q": q_a.tolist(),
+        "tcp": tcp_n,
+        "flange": flange,
+        "tcp_pose": tip,
+        "measured_consistency": consistency,
+        "ok": ok,
+        "message": message,
+        # Back-compat aliases (flange-first).
+        "model_ee": flange["model"]["xyz"],
+        "model_pose": flange["model"],
+        "pos_err_m": flange.get("pos_err_m")
+        if mf is not None
+        else tip.get("pos_err_m"),
+        "pos_err_mm": flange.get("pos_err_mm")
+        if mf is not None
+        else tip.get("pos_err_mm"),
+    }
 
 
 def viz_calibration_dict(robot: Any) -> dict[str, Any]:

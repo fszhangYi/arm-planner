@@ -642,11 +642,27 @@ class PoseBody(BaseModel):
 
 class CalibrateFkBody(BaseModel):
     q: list[float] = Field(..., description="关节角 rad（示教器/monitor）")
+    tcp: Optional[dict[str, Any]] = Field(
+        None,
+        description="法兰系 TCP {enabled?,pose:{xyz,rpy}}；省略则用构型 tool / 单位变换",
+    )
+    measured_flange: Optional[Any] = Field(
+        None, description="实测法兰 {xyz,rpy?} 或 xyz[]；与 model flange 对比"
+    )
+    measured_tcp: Optional[Any] = Field(
+        None, description="实测 TCP {xyz,rpy?} 或 xyz[]；与 flange×tcp 对比"
+    )
     measured_xyz: Optional[list[float]] = Field(
-        None, min_length=3, max_length=3, description="实测末端位置 m；省略则仅返回模型 FK"
+        None,
+        min_length=3,
+        max_length=3,
+        description="兼容旧字段 → measured_flange.xyz；省略则仅返回模型法兰/TCP",
     )
     measured_rpy: Optional[list[float]] = Field(
-        None, min_length=3, max_length=3, description="实测末端姿态 rad；可与 xyz 同给"
+        None,
+        min_length=3,
+        max_length=3,
+        description="兼容旧字段 → measured_flange.rpy",
     )
 
 
@@ -1031,7 +1047,8 @@ class GplusAnalyzeBody(BaseModel):
         None,
         description=(
             "客户端备料：G1 需 measured+nominal|commands；"
-            "G2 需 scenario_id+observed_states；G5 需 q+measured_xyz"
+            "G2 需 scenario_id+observed_states；"
+            "G5 需 tcp + measured_flange / measured_tcp（旧 measured_xyz→法兰）"
         ),
     )
 

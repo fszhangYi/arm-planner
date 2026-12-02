@@ -489,16 +489,29 @@ class PlanningService:
         *,
         measured_xyz: Optional[list[float]] = None,
         measured_rpy: Optional[list[float]] = None,
+        tcp: Optional[dict[str, Any]] = None,
+        measured_flange: Any = None,
+        measured_tcp: Any = None,
     ) -> dict[str, Any]:
-        from arm_planner.robot.calibration import fk_sample_error
+        from arm_planner.robot.calibration import fk_flange_tcp_check
 
         with self._lock:
             robot = self.robot
         if robot is None:
             raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
+        mf = measured_flange
+        if mf is None and measured_xyz is not None:
+            mf = {
+                "xyz": list(measured_xyz),
+                "rpy": list(measured_rpy) if measured_rpy is not None else None,
+            }
         try:
-            return fk_sample_error(
-                robot, q, measured_xyz=measured_xyz, measured_rpy=measured_rpy
+            return fk_flange_tcp_check(
+                robot,
+                q,
+                tcp=tcp,
+                measured_flange=mf,
+                measured_tcp=measured_tcp,
             )
         except ValueError as exc:
             raise ServiceError("validation_error", str(exc), 400) from exc

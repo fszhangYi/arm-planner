@@ -1246,13 +1246,16 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post(
         "/api/model/calibration/fk-check",
         tags=["model"],
-        summary="R6：模型 FK(q) 与实测位姿对比",
+        summary="R6：模型法兰 / flange×TCP 与实测对比",
     )
     def calibrate_fk_check(body: CalibrateFkBody) -> dict[str, Any]:
         return get_service().calibrate_fk_check(
             body.q,
             measured_xyz=body.measured_xyz,
             measured_rpy=body.measured_rpy,
+            tcp=body.tcp,
+            measured_flange=body.measured_flange,
+            measured_tcp=body.measured_tcp,
         )
 
     @app.put(
