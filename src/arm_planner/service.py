@@ -53,6 +53,7 @@ class PlanningService:
         self.defaults = PlanParams()
         self.traj_defaults = TrajectoryParams()
         self.last_result: Optional[PlanResult] = None
+        self.last_plan_params: Optional[dict[str, Any]] = None
         self.last_compare: Optional[CompareResult] = None
         self.last_trajectory: Optional[TimedTrajectory] = None
         self.last_trajectory_verify: Optional[dict[str, Any]] = None
@@ -818,6 +819,79 @@ class PlanningService:
             result.warnings.append(backend_note)
         return result
 
+    def _snapshot_plan_params(
+        self,
+        *,
+        start: list[float] | np.ndarray,
+        goal: list[float] | np.ndarray,
+        params: PlanParams,
+        seed_used: int,
+    ) -> dict[str, Any]:
+        """Freeze request knobs for G6 diagnose / reseed retry."""
+        extra = params.extra if isinstance(params.extra, dict) else {}
+        return {
+            "algorithm": str(params.algorithm),
+            "seed": int(params.seed) if params.seed is not None else None,
+            "seed_used": int(seed_used),
+            "start": [float(x) for x in np.asarray(start, dtype=float).reshape(-1)],
+            "goal": [float(x) for x in np.asarray(goal, dtype=float).reshape(-1)],
+            "timeout_s": float(params.timeout_s) if params.timeout_s is not None else None,
+            "max_iterations": int(params.max_iterations)
+            if params.max_iterations is not None
+            else None,
+            "space": str(params.space),
+            "path_optimize": bool(extra.get("path_optimize", False)),
+            "traj_optimize": bool(extra.get("traj_optimize", False)),
+            "extra": {
+                k: extra[k]
+                for k in (
+                    "path_optimize",
+                    "traj_optimize",
+                    "backend",
+                    "planner_backend",
+                    "collision_replan_attempts",
+                    "collision_replan_seed_stride",
+                )
+                if k in extra
+            },
+            "profile_id": self.current_profile_id,
+            "scene_id": self.current_scene_id,
+        }
+
+    def _store_last_plan(
+        self,
+        result: PlanResult,
+        *,
+        start: list[float] | np.ndarray,
+        goal: list[float] | np.ndarray,
+        params: PlanParams,
+        clear_trajectory: bool = False,
+        trajectory: Optional[TimedTrajectory] = None,
+        trajectory_verify: Optional[dict[str, Any]] = None,
+    ) -> None:
+        snap = self._snapshot_plan_params(
+            start=start,
+            goal=goal,
+            params=params,
+            seed_used=int(getattr(result, "seed_used", params.seed or 0) or 0),
+        )
+        with self._lock:
+            self.last_result = result
+            self.last_plan_params = snap
+            self.last_executability = None
+            if clear_trajectory:
+                self.last_trajectory = None
+                self.last_trajectory_verify = (
+                    dict(trajectory_verify)
+                    if isinstance(trajectory_verify, dict)
+                    else None
+                )
+            else:
+                if trajectory is not None:
+                    self.last_trajectory = trajectory
+                if trajectory_verify is not None:
+                    self.last_trajectory_verify = dict(trajectory_verify)
+
     def _publish_plan_failure(
         self,
         *,
@@ -846,11 +920,13 @@ class PlanningService:
             warnings=list(warnings or []),
         )
         if store:
-            with self._lock:
-                self.last_result = result
-                self.last_trajectory = None
-                self.last_trajectory_verify = None
-                self.last_executability = None
+            self._store_last_plan(
+                result,
+                start=start_a,
+                goal=goal_a,
+                params=params,
+                clear_trajectory=True,
+            )
         return result
 
     def run_plan(
@@ -1007,11 +1083,14 @@ class PlanningService:
                 if attempt_notes:
                     result.warnings.extend(attempt_notes)
                 if store:
-                    with self._lock:
-                        self.last_result = result
-                        self.last_trajectory = traj
-                        self.last_trajectory_verify = dict(traj.collision_verify or {})
-                        self.last_executability = None
+                    self._store_last_plan(
+                        result,
+                        start=start_a,
+                        goal=goal_a,
+                        params=params,
+                        trajectory=traj,
+                        trajectory_verify=dict(traj.collision_verify or {}),
+                    )
                     try:
                         exec_rep = self.check_trajectory_executability(
                             include_tt=False,
@@ -1040,11 +1119,13 @@ class PlanningService:
 
             if hard_fail is not None:
                 if store:
-                    with self._lock:
-                        self.last_result = hard_fail
-                        self.last_trajectory = None
-                        self.last_trajectory_verify = None
-                        self.last_executability = None
+                    self._store_last_plan(
+                        hard_fail,
+                        start=start_a,
+                        goal=goal_a,
+                        params=params,
+                        clear_trajectory=True,
+                    )
                 return hard_fail
 
             # Geometric path found, but every timed trajectory still collided:
@@ -1062,13 +1143,16 @@ class PlanningService:
                     last_geom.metrics.message = msg
                 last_geom.warnings = list(last_geom.warnings or []) + list(attempt_notes)
                 if store:
-                    with self._lock:
-                        self.last_result = last_geom
-                        self.last_trajectory = None
-                        self.last_trajectory_verify = (
+                    self._store_last_plan(
+                        last_geom,
+                        start=start_a,
+                        goal=goal_a,
+                        params=params,
+                        clear_trajectory=True,
+                        trajectory_verify=(
                             dict(last_traj_hit) if last_traj_hit else None
-                        )
-                        self.last_executability = None
+                        ),
+                    )
                 return last_geom
 
             msg = (
