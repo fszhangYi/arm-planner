@@ -19,10 +19,21 @@ META = GMeta(
 )
 
 
+def _lim_param(params: dict[str, Any], key: str) -> Any:
+    if key not in params or params.get(key) is None:
+        return None
+    return params.get(key)
+
+
 def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
     params = params or {}
     require = bool(params.get("require_executable", True))
-    report: dict[str, Any] = {"require_executable": require}
+    include_tt = bool(params.get("include_tt", True))
+    report: dict[str, Any] = {
+        "require_executable": require,
+        "include_tt": include_tt,
+        "semantics": "gate_pass_or_reject",
+    }
     warnings: list[str] = []
 
     if getattr(svc, "last_trajectory", None) is None:
@@ -36,12 +47,38 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
             next_hw_steps=["规划 → 再跑 G3"],
         )
 
+    check_kwargs: dict[str, Any] = {
+        "store": True,
+        "triggered_by": "g3_gplus",
+        "include_tt": include_tt,
+        "adapter_id": params.get("adapter_id") or "ec616_tt",
+        # Soft default: jerk warn-only unless caller forces strict_jerk.
+        "strict_jerk": bool(params.get("strict_jerk"))
+        if params.get("strict_jerk") is not None
+        else False,
+    }
+    for key in (
+        "v_lim",
+        "a_lim",
+        "j_lim",
+        "tol_frac",
+        "tt_t",
+        "max_delta_deg",
+        "stream_max_rad_s",
+    ):
+        val = _lim_param(params, key)
+        if val is not None:
+            check_kwargs[key] = val
+    report["check_params"] = {
+        k: check_kwargs[k]
+        for k in check_kwargs
+        if k not in {"store", "triggered_by"}
+    }
+
     exe = None
     try:
         if hasattr(svc, "check_trajectory_executability"):
-            exe = svc.check_trajectory_executability(
-                store=True, triggered_by="g3_gplus"
-            )
+            exe = svc.check_trajectory_executability(**check_kwargs)
         elif getattr(svc, "last_executability", None) is not None:
             exe = dict(svc.last_executability)
             warnings.append("使用缓存 last_executability")
@@ -69,6 +106,8 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
                 "faults",
                 "violations",
                 "summary",
+                "peaks",
+                "n_faults",
                 "triggered_by",
             )
             if k in exe
@@ -82,19 +121,37 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
         if isinstance(f, dict):
             taxonomy.append(
                 {
-                    "code": f.get("code") or f.get("type") or "unknown",
-                    "message": f.get("message") or f.get("msg") or str(f),
+                    "code": str(f.get("code") or f.get("type") or "unknown"),
+                    "message": str(f.get("message") or f.get("msg") or f),
+                    "joint": f.get("joint"),
+                    "t": f.get("t"),
                 }
             )
         else:
             taxonomy.append({"code": "unknown", "message": str(f)})
 
+    # Collapse duplicate codes for a short readable list.
+    codes: list[str] = []
+    for item in taxonomy:
+        c = str(item.get("code") or "unknown")
+        if c not in codes:
+            codes.append(c)
+
     gate = "PASS" if ok_flag else ("REJECT" if require else "WARN")
     report["gate"] = gate
     report["fault_taxonomy"] = taxonomy
+    report["fault_codes"] = codes
     report["ui_blurb"] = (
         f"门禁 {gate}："
-        + ("轨迹可执行，允许进入下发预览。" if ok_flag else "存在限幅/违例，接臂前勿 Play。")
+        + (
+            "轨迹可执行，允许进入下发/导出。"
+            if ok_flag
+            else (
+                "存在限幅/违例（"
+                + (", ".join(codes[:6]) if codes else "见 taxonomy")
+                + "），接臂前勿 Play。"
+            )
+        )
     )
     report["preference_stored"] = {
         "key": "gplus.require_executable",
@@ -128,11 +185,47 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
     return run(svc, params=params)
 
 
+def materials_schema() -> dict[str, Any]:
+    """G3 is server_service — params (not client materials)."""
+    return {
+        "module_id": "G3",
+        "mode": "server_service",
+        "params": {
+            "require_executable": {"type": "boolean", "default": True},
+            "include_tt": {"type": "boolean", "default": True},
+            "adapter_id": {"type": "string", "default": "ec616_tt"},
+            "v_lim": {"type": "number|list", "desc": "rad/s；省略=轨迹/默认"},
+            "a_lim": {"type": "number|list", "desc": "rad/s²"},
+            "j_lim": {"type": "number", "desc": "rad/s³"},
+            "tol_frac": {"type": "number", "default": 0.02},
+            "tt_t": {"type": "number"},
+            "max_delta_deg": {"type": "number"},
+            "stream_max_rad_s": {"type": "number"},
+        },
+        "semantics": "PASS 才放行；REJECT=失败分类可读；组合里收紧限幅演示 REJECT 为失败即通过",
+    }
+
+
 def hw_playbook() -> dict[str, Any]:
     return {
         "module_id": "G3",
         "steps": [
-            {"ui": "规划成功 → G3 门禁", "api": "POST /api/gplus/modules/G3/run"},
-            {"ui": "PASS 后再下发", "note": "REJECT 禁止 Play"},
+            {"ui": "规划短段", "api": "POST /api/plan/run"},
+            {
+                "ui": "G3 门禁 PASS",
+                "api": "POST /api/gplus/modules/G3/run",
+                "body": "require_executable=true + 软限幅",
+            },
+            {
+                "ui": "G3 门禁 REJECT（演示）",
+                "api": "POST /api/gplus/modules/G3/run",
+                "note": "收紧 v_lim；REJECT 即本步通过",
+            },
+            {
+                "ui": "可执行才导出",
+                "api": "POST /api/execution/export",
+                "body": "require_executable=true",
+            },
         ],
+        "materials_schema": materials_schema(),
     }
