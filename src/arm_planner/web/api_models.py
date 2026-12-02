@@ -1083,9 +1083,41 @@ class GplusAnalyzeBody(BaseModel):
         description=(
             "客户端备料：G1 需 measured+nominal|commands；"
             "G2 需 scenario_id+observed_states；"
-            "G5 需 tcp + measured_flange / measured_tcp（旧 measured_xyz→法兰）"
+            "G5 需 tcp + measured_flange / measured_tcp（旧 measured_xyz→法兰）；"
+            "G11 需 samples[{t,q,qd,qdd,tau}] 或 dry_run"
         ),
     )
+
+
+class DynamicsSampleRow(BaseModel):
+    t: Optional[float] = Field(None, description="时间戳 (s)")
+    q: list[float] = Field(..., description="关节角 (rad)")
+    qd: list[float] = Field(..., description="关节速度 (rad/s)")
+    qdd: list[float] = Field(..., description="关节加速度 (rad/s²)")
+    tau: list[float] = Field(..., description="关节力矩（见 tau_unit）")
+
+
+class DynamicsRecordSamplesBody(BaseModel):
+    samples: list[DynamicsSampleRow] = Field(..., min_length=1)
+
+
+class DynamicsIdentifyBody(BaseModel):
+    samples: Optional[list[DynamicsSampleRow]] = Field(
+        None,
+        description="省略则使用 record 缓冲",
+    )
+    method: Literal["ols", "rls"] = Field("ols", description="辨识算法")
+    tau_unit: Literal["nm", "permille"] = Field("nm")
+    include_gravity: bool = Field(True)
+    persist: bool = Field(True, description="成功时写入 dynamics.yaml")
+    dry_run: bool = Field(False, description="合成样本自洽演示")
+
+
+class DynamicsParamsPutBody(BaseModel):
+    params: dict[str, Any] = Field(..., description="辨识参数字典，须含 joints[]")
+    method: Optional[str] = None
+    tau_unit: Optional[str] = None
+    persist: bool = Field(True)
 
 
 class GplusBatchBody(BaseModel):

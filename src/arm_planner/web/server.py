@@ -72,6 +72,9 @@ from arm_planner.web.api_models import (
     VideoRecordBody,
     VizCalibBody,
     WorkspaceVizOut,
+    DynamicsRecordSamplesBody,
+    DynamicsIdentifyBody,
+    DynamicsParamsPutBody,
 )
 from arm_planner.web.deps import get_service, set_service
 
@@ -1321,6 +1324,65 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def persist_calibration() -> dict[str, Any]:
         path = get_service().persist_calibration()
         return {"ok": True, "persisted_to": path}
+
+    @app.post(
+        "/api/model/dynamics/record/start",
+        tags=["model"],
+        summary="G11：开始动力学采样缓冲",
+    )
+    def dynamics_record_start() -> dict[str, Any]:
+        return get_service().dynamics_record_start()
+
+    @app.post(
+        "/api/model/dynamics/record/stop",
+        tags=["model"],
+        summary="G11：停止动力学采样",
+    )
+    def dynamics_record_stop() -> dict[str, Any]:
+        return get_service().dynamics_record_stop()
+
+    @app.post(
+        "/api/model/dynamics/record/samples",
+        tags=["model"],
+        summary="G11：推送动力学采样帧",
+    )
+    def dynamics_record_samples(body: DynamicsRecordSamplesBody) -> dict[str, Any]:
+        rows = [s.model_dump() for s in body.samples]
+        return get_service().dynamics_push_samples(rows)
+
+    @app.post(
+        "/api/model/dynamics/identify",
+        tags=["model"],
+        summary="G11：OLS/RLS 动力学辨识",
+    )
+    def dynamics_identify(body: DynamicsIdentifyBody) -> dict[str, Any]:
+        samples = [s.model_dump() for s in body.samples] if body.samples else None
+        return get_service().dynamics_identify(
+            samples=samples,
+            method=body.method,
+            tau_unit=body.tau_unit,
+            include_gravity=body.include_gravity,
+            persist=body.persist,
+            dry_run=body.dry_run,
+        )
+
+    @app.get(
+        "/api/model/dynamics/params",
+        tags=["model"],
+        summary="G11：读取动力学参数（内存 + dynamics.yaml）",
+    )
+    def get_dynamics_params() -> dict[str, Any]:
+        return get_service().get_dynamics_params()
+
+    @app.put(
+        "/api/model/dynamics/params",
+        tags=["model"],
+        summary="G11：写入动力学参数",
+    )
+    def put_dynamics_params(body: DynamicsParamsPutBody) -> dict[str, Any]:
+        payload = body.model_dump(exclude_none=True)
+        persist = bool(payload.pop("persist", True))
+        return get_service().set_dynamics_params(payload, persist=persist)
 
     # ---- scene ----
     @app.get("/api/scene", tags=["scene"], summary="当前场景")

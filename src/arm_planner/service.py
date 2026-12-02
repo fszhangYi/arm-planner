@@ -77,6 +77,9 @@ class PlanningService:
         self.planning = False
         self._native_session: Any = None
         self._case_dir: Optional[str] = None
+        self.last_dynamics_params: Optional[dict[str, Any]] = None
+        self._dynamics_recording: bool = False
+        self._dynamics_buffer: list[dict[str, Any]] = []
 
     def _register_robot_assets(self, robot: DHRobot, *, case_dir: str | Path | None = None) -> None:
         """Register temp URDF/tool roots for ``/api/runtime/assets`` (no product hardcode)."""
@@ -586,6 +589,151 @@ class PlanningService:
             robot.set_tool(tool)
             applied["tool"] = True
         return applied
+
+    def profile_dynamics_path(self, profile_id: Optional[str] = None) -> Optional[Path]:
+        from arm_planner.dynamics.store import profile_dynamics_path
+
+        pid = profile_id if profile_id is not None else self.current_profile_id
+        if not pid:
+            return profile_dynamics_path("_default")
+        return profile_dynamics_path(str(pid))
+
+    def dynamics_record_start(self) -> dict[str, Any]:
+        with self._lock:
+            self._dynamics_recording = True
+            self._dynamics_buffer = []
+        return {"ok": True, "recording": True, "n_buffered": 0}
+
+    def dynamics_record_stop(self) -> dict[str, Any]:
+        with self._lock:
+            self._dynamics_recording = False
+            n = len(self._dynamics_buffer)
+            recording = False
+        return {"ok": True, "recording": recording, "n_buffered": n}
+
+    def dynamics_push_samples(self, samples: list[dict[str, Any]]) -> dict[str, Any]:
+        if not isinstance(samples, list):
+            raise ServiceError("validation_error", "samples 须为数组", 400)
+        added = 0
+        with self._lock:
+            if not self._dynamics_recording:
+                raise ServiceError("not_recording", "未处于 record 状态，请先 record/start", 400)
+            for s in samples:
+                if isinstance(s, dict):
+                    self._dynamics_buffer.append(dict(s))
+                    added += 1
+            n = len(self._dynamics_buffer)
+        return {"ok": True, "added": added, "n_buffered": n}
+
+    def dynamics_recorded_samples(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._dynamics_buffer)
+
+    def dynamics_identify(
+        self,
+        *,
+        samples: Optional[list[dict[str, Any]]] = None,
+        method: str = "ols",
+        tau_unit: str = "nm",
+        include_gravity: bool = True,
+        persist: bool = True,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        from arm_planner.dynamics.identify import identify_from_samples, synthesize_samples
+
+        meth = str(method or "ols").lower()
+        if meth not in ("ols", "rls"):
+            meth = "ols"
+        truth = None
+        if dry_run:
+            truth, samples = synthesize_samples(include_gravity=include_gravity)
+        elif samples is None:
+            with self._lock:
+                samples = list(self._dynamics_buffer)
+        if not samples:
+            raise ServiceError("no_samples", "无可用 samples（请先采数或传 dry_run）", 400)
+
+        n_joints = None
+        with self._lock:
+            robot = self.robot
+        if robot is not None:
+            try:
+                summ = robot.summary()
+                n_joints = int(getattr(summ, "n_joints", None) or summ.to_dict().get("n_joints") or 6)
+            except Exception:  # noqa: BLE001
+                n_joints = 6
+
+        ident = identify_from_samples(
+            list(samples),
+            method=meth,  # type: ignore[arg-type]
+            n_joints=n_joints,
+            tau_unit=tau_unit,
+            include_gravity=include_gravity,
+        )
+        out: dict[str, Any] = {"ok": bool(ident.get("ok")), "identification": ident}
+        if truth is not None:
+            out["synthetic_truth"] = truth
+        if ident.get("ok") and persist:
+            payload = {
+                "params": ident.get("params"),
+                "method": meth,
+                "tau_unit": tau_unit,
+                "n_samples": ident.get("n_samples"),
+                "residual_rms": ident.get("residual_rms"),
+                "dry_run": dry_run,
+            }
+            out["stored"] = self.set_dynamics_params(payload, persist=True)
+        elif ident.get("ok"):
+            with self._lock:
+                self.last_dynamics_params = {
+                    "params": ident.get("params"),
+                    "method": meth,
+                    "tau_unit": tau_unit,
+                    "n_samples": ident.get("n_samples"),
+                    "residual_rms": ident.get("residual_rms"),
+                }
+        return out
+
+    def get_dynamics_params(self) -> dict[str, Any]:
+        from arm_planner.dynamics.store import load_dynamics
+
+        with self._lock:
+            pid = self.current_profile_id
+            mem = self.last_dynamics_params
+            path = self.profile_dynamics_path()
+        stored = load_dynamics(path) if path is not None else None
+        return {
+            "ok": True,
+            "profile_id": pid,
+            "store_path": str(path) if path else None,
+            "stored": stored,
+            "last": mem,
+            "recording": self._dynamics_recording,
+            "n_buffered": len(self._dynamics_buffer),
+        }
+
+    def set_dynamics_params(
+        self, data: dict[str, Any], *, persist: bool = True
+    ) -> dict[str, Any]:
+        from arm_planner.dynamics.store import save_dynamics
+
+        if not isinstance(data, dict) or data.get("params") is None:
+            raise ServiceError("validation_error", "data 须含 params", 400)
+        with self._lock:
+            self.last_dynamics_params = dict(data)
+            path = self.profile_dynamics_path()
+            pid = self.current_profile_id
+        out: dict[str, Any] = {
+            "ok": True,
+            "profile_id": pid,
+            "params": data.get("params"),
+        }
+        if persist and path is not None:
+            try:
+                out["persisted_to"] = save_dynamics(path, dict(data))
+            except OSError as exc:
+                raise ServiceError("persist_failed", f"dynamics 无法写入: {exc}", 500) from exc
+        return out
 
     def load_plan_defaults(self, path: str | Path) -> dict[str, Any]:
         with Path(path).open("r", encoding="utf-8") as f:
