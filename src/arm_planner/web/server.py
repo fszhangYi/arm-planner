@@ -55,6 +55,9 @@ from arm_planner.web.api_models import (
     R8Body,
     R8ParamsBody,
     R8RecipeRunBody,
+    GplusAnalyzeBody,
+    GplusBatchBody,
+    GplusRunBody,
     SceneBody,
     SceneCatalogApplyBody,
     ScenePosePairBody,
@@ -117,6 +120,13 @@ OPENAPI_TAGS = [
             "与 recipes 组合；兼容 preview/run；"
             "关节 machine↔URDF 见 POST /api/model/joint_convert；"
             "不替代本仓规划，旁路 ROS 工作空间 ec616_moveit_ws"
+        ),
+    },
+    {
+        "name": "gplus",
+        "description": (
+            "G+ 工业差距补齐（G1–G12）：离线准备、门禁/证据/catalog 跑分、"
+            "真机 playbook；见 docs/与工业主力规划器的差距.md"
         ),
     },
 ]
@@ -1923,6 +1933,116 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
         if out.get("error") == "unknown_recipe":
             raise ServiceError("not_found", f"unknown recipe: {rid}", 404)
         return out
+
+    @app.get("/api/gplus/modules", tags=["gplus"], summary="G1–G12 模块目录")
+    def gplus_modules() -> dict[str, Any]:
+        from arm_planner.gplus import list_modules
+
+        return list_modules()
+
+    @app.get("/api/gplus/dashboard", tags=["gplus"], summary="G+ 工作台仪表盘")
+    def gplus_dashboard() -> dict[str, Any]:
+        from arm_planner.gplus import dashboard
+
+        return dashboard(get_service())
+
+    @app.get(
+        "/api/gplus/modules/{module_id}",
+        tags=["gplus"],
+        summary="单个 G* 元数据、playbook 与交卷 schema",
+    )
+    def gplus_module(module_id: str) -> dict[str, Any]:
+        from arm_planner.gplus import get_module
+        from arm_planner.gplus.base import meta_dict
+
+        try:
+            mod = get_module(module_id)
+        except KeyError as exc:
+            raise ServiceError("not_found", f"unknown module: {module_id}", 404) from exc
+        out: dict[str, Any] = {
+            "ok": True,
+            "meta": meta_dict(mod.META),
+            "hw_playbook": mod.hw_playbook(),
+        }
+        if hasattr(mod, "materials_schema"):
+            out["materials_schema"] = mod.materials_schema()
+        if hasattr(mod, "catalog"):
+            try:
+                out["catalog"] = mod.catalog()
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
+    @app.post(
+        "/api/gplus/modules/{module_id}/run",
+        tags=["gplus"],
+        summary="运行 server_service 模块（G3/G4/G6/G7/G8…）",
+    )
+    def gplus_run(module_id: str, body: Optional[GplusRunBody] = None) -> dict[str, Any]:
+        from arm_planner.gplus import run_module
+
+        body = body or GplusRunBody()
+        try:
+            return run_module(get_service(), module_id, params=body.params or {})
+        except KeyError as exc:
+            raise ServiceError("not_found", f"unknown module: {module_id}", 404) from exc
+
+    @app.post(
+        "/api/gplus/modules/{module_id}/analyze",
+        tags=["gplus"],
+        summary="客户端交卷分析（G1/G2/G5）",
+    )
+    def gplus_analyze(
+        module_id: str, body: Optional[GplusAnalyzeBody] = None
+    ) -> dict[str, Any]:
+        from arm_planner.gplus import analyze_module
+
+        body = body or GplusAnalyzeBody()
+        try:
+            return analyze_module(
+                get_service(), module_id, materials=body.materials or {}
+            )
+        except KeyError as exc:
+            raise ServiceError("not_found", f"unknown module: {module_id}", 404) from exc
+
+    @app.post(
+        "/api/gplus/modules/{module_id}/run-offline",
+        tags=["gplus"],
+        summary="[兼容] 同 /run；client_submit 模块会返回交卷指引",
+        deprecated=True,
+    )
+    def gplus_run_offline(
+        module_id: str, body: Optional[GplusRunBody] = None
+    ) -> dict[str, Any]:
+        return gplus_run(module_id, body)
+
+    @app.post(
+        "/api/gplus/batch-offline",
+        tags=["gplus"],
+        summary="批量跑 server_service 模块",
+    )
+    def gplus_batch_offline(body: Optional[GplusBatchBody] = None) -> dict[str, Any]:
+        from arm_planner.gplus import run_all_offline
+
+        body = body or GplusBatchBody()
+        return run_all_offline(
+            get_service(),
+            only_offline_ready=bool(body.only_offline_ready),
+            params_by_id=body.params_by_id or {},
+        )
+
+    @app.post(
+        "/api/gplus/run-g17",
+        tags=["gplus"],
+        summary="G1–G7：仅跑 server_service；client_submit 标为待交卷",
+    )
+    def gplus_run_g17(body: Optional[GplusBatchBody] = None) -> dict[str, Any]:
+        from arm_planner.gplus import run_server_g17
+
+        body = body or GplusBatchBody()
+        return run_server_g17(
+            get_service(), params_by_id=body.params_by_id or {}
+        )
 
     @app.post("/api/shutdown", tags=["runtime"], summary="安全关闭服务")
     def shutdown() -> dict[str, Any]:

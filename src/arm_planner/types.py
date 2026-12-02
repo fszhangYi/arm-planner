@@ -237,10 +237,11 @@ class CompareResult:
 class TrajectoryParams:
     """Joint-space time parameterization (trapezoid / optional S-curve)."""
 
-    v_max: float | list[float] = 1.0
-    a_max: float | list[float] = 2.0
-    j_max: float = 15.0
-    speed_scale: float = 1.0
+    # Lab-safe defaults (rad). a_max=2 (~115°/s²) feels like a bang on EC616.
+    v_max: float | list[float] = 0.4
+    a_max: float | list[float] = 0.5
+    j_max: float = 5.0
+    speed_scale: float = 0.6
     dt: float = 0.02
     densify_step: float = 0.12
     continuity: str = "coast"

@@ -521,6 +521,9 @@ const ACCEPT_ITEMS = [
   { id: "demo_pack", title: "演示包 ZIP", desc: "已导出含结果的演示压缩包" },
   { id: "api", title: "HTTP API", desc: "Swagger /docs 可调用主要接口" },
   { id: "r8", title: "R8 MoveIt（可选）", desc: "Linux 旁路：启动→同步→规划或「同步 RViz 结果」叠到 MoveIt 图层" },
+  { id: "gplus", title: "G+ 服务项（可选）", desc: "顶栏 G+ → 一键跑 G3/G4/G6/G7" },
+  { id: "gplus_server", title: "G+ 服务示教", desc: "示教「G+ 服务项演示」跑通门禁/场景/诊断/段模板" },
+  { id: "gplus_g1_client", title: "G1 交卷分析（Client）", desc: "Client 配方 ec616_gplus_g1：执行采数后 analyze" },
 ];
 
 function loadAcceptState() {

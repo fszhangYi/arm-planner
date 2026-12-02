@@ -1,9 +1,33 @@
-default: dual_wall
+default: empty
 scenes:
+- id: empty
+  label: L0 · 空场景
+  description: 无障碍；真机示教 / 自由规划默认
+  source: 01_empty.yaml
+  default_pose_pair: home
+  pose_pairs:
+  - id: home
+    label: 构型默认起终点
+    description: 使用 elite_ec616 构型 start_q / goal_q
+    seed: 7
+    start_q:
+    - 3.11804816198
+    - -2.044827751637
+    - 2.061949431599
+    - -1.47262155637
+    - 1.569749129244
+    - -0.047088983219
+    goal_q:
+    - 3.178000221786
+    - -2.180509647687
+    - 1.852195762094
+    - -1.517022732541
+    - 1.453126228625
+    - -0.209177710852
 - id: dual_wall
   label: L1 · 错位双墙
   description: 桌面+错位双墙；对侧起终点迫使折线绕行
-  source: ../scene_ec616.yaml
+  source: 04_dual_wall.yaml
   default_pose_pair: r5_demo
   pose_pairs:
   - id: r5_demo

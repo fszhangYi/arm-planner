@@ -1,27 +1,6 @@
 frame: world
 # mesh: EC616 URDF STL；自碰默认关（标定后再开）
-# R5/R9 对比演示：桌面 + 错位双墙，迫使 BiRRT 多折绕行
+# 真机示教默认无障碍；绕障演示请用 scenes/catalog 中的 dual_wall 等场景
 collision_mode: mesh
 check_self_collision: false
-obstacles:
-  - id: table
-    type: aabb
-    pose:
-      xyz: [-0.42, 0.0, 0.04]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.55, 0.85, 0.08]
-    enabled: true
-  - id: wall_a
-    type: aabb
-    pose:
-      xyz: [-0.36, -0.12, 0.28]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.08, 0.22, 0.36]
-    enabled: true
-  - id: wall_b
-    type: aabb
-    pose:
-      xyz: [-0.28, 0.14, 0.28]
-      rpy: [0.0, 0.0, 0.0]
-    size: [0.08, 0.22, 0.36]
-    enabled: true
+obstacles: []

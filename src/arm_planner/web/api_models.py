@@ -1014,3 +1014,32 @@ class R8RecipeRunBody(R8ParamsBody):
         description="也可走路径参数 /api/r8/recipes/{recipe_id}/run",
     )
     stop_on_fail: bool = Field(True, description="任一步失败则中止后续步骤")
+
+
+class GplusRunBody(BaseModel):
+    """G+ server_service 运行参数。"""
+
+    params: Optional[dict[str, Any]] = Field(
+        None, description="模块自定义参数（如 G3.require_executable、G4.dry_plan_default）"
+    )
+
+
+class GplusAnalyzeBody(BaseModel):
+    """G+ client_submit 交卷材料。"""
+
+    materials: Optional[dict[str, Any]] = Field(
+        None,
+        description=(
+            "客户端备料：G1 需 measured+nominal|commands；"
+            "G2 需 scenario_id+observed_states；G5 需 q+measured_xyz"
+        ),
+    )
+
+
+class GplusBatchBody(BaseModel):
+    only_offline_ready: bool = Field(
+        True, description="默认只跑 server_service 模块（历史字段名）"
+    )
+    params_by_id: Optional[dict[str, dict[str, Any]]] = Field(
+        None, description="按模块 id 覆盖参数"
+    )

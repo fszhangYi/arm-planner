@@ -49,6 +49,20 @@
       summary: "展开 MoveIt 面板与 MotionPlanning 设置；理解无头规划 / 同步拉回。",
     },
     {
+      id: "gplus_g17",
+      title: "G+ 服务项演示（G3/G4/G6/G7）",
+      badge: "G+",
+      minutes: 4,
+      summary: "Planner 只演示服务端能力；G1/G2/G5 交卷分析请走 Client 配方。",
+    },
+    {
+      id: "gplus_prep",
+      title: "G+ 一键服务项",
+      badge: "G+",
+      minutes: 2,
+      summary: "打开 G+ → 一键跑 G3/G4/G6/G7；交卷项显示待 Client。",
+    },
+    {
       id: "tool_tcp",
       title: "工具 TCP 与构型核对",
       badge: "标定",
@@ -397,6 +411,142 @@
               var close = m.querySelector("[data-r8-mp-close]");
               if (close) close.click();
             }
+          },
+        },
+      ];
+    }
+
+    if (id === "gplus_prep") {
+      return [
+        {
+          title: "G+ 是旁路",
+          body: "不替代主路径「规划」。真机交卷（G1/G2/G5）在 Client；本页只跑服务项。",
+          selector: "#btnGplus",
+          wf: "plan",
+          run: async function () {
+            if (window.ArmPlannerGplus && ArmPlannerGplus.scrollOpen) {
+              await ArmPlannerGplus.scrollOpen();
+            }
+            await sleep(300);
+          },
+        },
+        {
+          title: "一键跑服务项",
+          body: "缺轨迹会先规划，再跑 G3/G4/G6/G7；G1/G2/G5 显示待交卷。",
+          selector: "#btnGplusPrepare",
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑服务…",
+          run: async function () {
+            if (window.ArmPlannerGplus && ArmPlannerGplus.prepare) {
+              await ArmPlannerGplus.prepare();
+            }
+          },
+        },
+      ];
+    }
+
+    if (id === "gplus_g17") {
+      function gplus() {
+        return window.ArmPlannerGplus;
+      }
+      return [
+        {
+          title: "架构说明",
+          body: "服务端只提供能力与分析。G1/G2/G5 材料由 Client 提交；本示教只演示 G3/G4/G6/G7。",
+          selector: "#btnGplus",
+          wf: "plan",
+          run: async function () {
+            if (api.loadProfileById) {
+              await api.loadProfileById("elite_ec616", { silent: true }).catch(function () {});
+            }
+            if (gplus() && gplus().scrollOpen) await gplus().scrollOpen();
+            await sleep(400);
+          },
+        },
+        {
+          title: "准备：构型 + 规划",
+          body: "加载 EC616，确保有时间轨迹（G3 依赖）。",
+          selector: "#btnRun",
+          wf: "plan",
+          busy: true,
+          nextLabel: "准备中…",
+          run: async function () {
+            if (gplus() && gplus().teachEnsureReady) {
+              await gplus().teachEnsureReady(api);
+            }
+          },
+        },
+        {
+          title: "G1 交卷契约（不假跑）",
+          body: "查看 Client 须提交的 materials schema；Planner 不伪造 measured。",
+          selector: '#gplusCards .gplus-card[data-gid="G1"]',
+          wf: "plan",
+          run: async function () {
+            if (gplus()) await gplus().showSchema("G1");
+          },
+        },
+        {
+          title: "G3 可执行门禁",
+          body: "对服务端最近轨迹做 R3 检查，得到 PASS/REJECT。",
+          selector: '#gplusCards .gplus-card[data-gid="G3"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G3…",
+          run: async function () {
+            if (gplus()) await gplus().runOne("G3");
+          },
+        },
+        {
+          title: "G4 场景目录",
+          body: "读取命名场景 catalog（纯服务）。",
+          selector: '#gplusCards .gplus-card[data-gid="G4"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G4…",
+          run: async function () {
+            if (gplus()) await gplus().runOne("G4");
+          },
+        },
+        {
+          title: "G6 规划诊断",
+          body: "汇总最近规划与参数冻结包。",
+          selector: '#gplusCards .gplus-card[data-gid="G6"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G6…",
+          run: async function () {
+            if (gplus()) await gplus().runOne("G6");
+          },
+        },
+        {
+          title: "G7 段模板",
+          body: "生成接近/过程/撤离段，并演示写入起终点。",
+          selector: '#gplusCards .gplus-card[data-gid="G7"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G7…",
+          run: async function () {
+            if (gplus()) {
+              await gplus().runOne("G7");
+              await sleep(200);
+              gplus().applyG7ToForm();
+            }
+          },
+        },
+        {
+          title: "下一步：Client G1",
+          body: "服务项演示完成。G1 证据包请在 Client 用配方 ec616_gplus_g1（执行→analyze）。",
+          selector: "#gplusSummary",
+          wf: "plan",
+          nextLabel: "完成",
+          run: async function () {
+            try {
+              var st = JSON.parse(localStorage.getItem("arm_planner_accept_v1") || "{}") || {};
+              st.gplus = true;
+              st.gplus_server = true;
+              localStorage.setItem("arm_planner_accept_v1", JSON.stringify(st));
+            } catch (e) {}
           },
         },
       ];

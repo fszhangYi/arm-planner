@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Arm Planner · 路径规划工作台</title>
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
-  <link rel="stylesheet" href="/css/app.css?v=20261201teachTour1" />
+  <link rel="stylesheet" href="/css/app.css?v=20261202gplus6" />
   <script src="/vendor/three.min.js"></script>
   <script src="/vendor/OrbitControls.js"></script>
   <script src="/vendor/STLLoader.js"></script>
@@ -32,6 +32,7 @@
         </label>
         <button id="btnDemo" class="btn compact primary" type="button" title="选择示教流程并分步高亮引导" aria-label="示教">示教</button>
         <button id="btnTopOptimizeCompare" class="btn compact" type="button" title="R5/R9 一键对比叠画（Ctrl+Shift+O）" aria-label="路径对比">路径对比</button>
+        <button id="btnGplus" class="btn compact primary" type="button" title="工业差距补齐 G1–G12（离线可跑）" aria-label="G+">G+</button>
         <span id="panelExpandTop" class="panel-expand-top" hidden aria-label="展开侧栏">
           <button type="button" id="btnExpandModel" class="btn compact panel-expand-btn" data-expand-col="model" hidden title="展开模型 / 场景">模型</button>
           <button type="button" id="btnExpandPlan" class="btn compact panel-expand-btn" data-expand-col="plan" hidden title="展开规划">规划</button>
@@ -518,6 +519,51 @@
             </div>
             <div id="optimizeCompareTable" class="cmp-table muted">尚未对比。点「一键对比」或顶栏「路径对比」。</div>
           </details>
+        </div>
+
+        <div class="plan-section plan-section-gplus is-collapsed" id="gplusSection">
+          <div class="gplus-section-head">
+            <div class="subhead plan-section-title">G+ 联调准备（旁路 · 可离线）</div>
+            <button type="button" class="btn ghost compact panel-collapse-btn" id="btnCollapseGplus" title="收起/展开 G+" aria-label="收起 G+">展开</button>
+          </div>
+          <div id="gplusPanel" class="gplus-panel-body" hidden>
+            <p class="muted plan-section-hint">
+              <strong>不替代主路径「规划」</strong>。用来在无真机时把证据包、安全剧本、可执行门禁、场景目录等准备好；
+              接臂后按「下一步」操作。日常演示请走上方五步主路径。
+            </p>
+            <div class="gplus-cta-row">
+              <button type="button" id="btnGplusPrepare" class="btn primary" title="若无轨迹则先规划，再跑服务端 G3/G4/G6/G7；G1/G2/G5 需 Client 交卷">
+                一键跑服务项（G3/G4/G6/G7）
+              </button>
+              <button type="button" id="btnGplusRefresh" class="btn ghost compact">刷新状态</button>
+              <span id="gplusStatusPill" class="pill warn">G+ 未跑</span>
+            </div>
+            <ol id="gplusStepRail" class="gplus-step-rail muted" aria-label="G1–G7 进度">
+              <li data-gstep="G1" title="Client 交卷">G1 交卷</li>
+              <li data-gstep="G2" title="Client 交卷">G2 交卷</li>
+              <li data-gstep="G3">G3 门禁</li>
+              <li data-gstep="G4">G4 场景</li>
+              <li data-gstep="G5" title="Client 交卷">G5 交卷</li>
+              <li data-gstep="G6">G6 诊断</li>
+              <li data-gstep="G7">G7 段模板</li>
+            </ol>
+            <div id="gplusDash" class="gplus-dash muted">展开后自动检测构型 / 是否已有规划与轨迹…</div>
+            <div id="gplusSummary" class="gplus-summary" hidden></div>
+            <details class="adv gplus-advanced">
+              <summary>模块明细（G1–G12）</summary>
+              <div class="gplus-toolbar">
+                <button type="button" id="btnGplusBatch" class="btn compact" title="只跑 offline_ready，不自动规划">仅批量模块</button>
+                <label class="check gplus-check">
+                  <input type="checkbox" id="gplusRequireExec" checked /> 门禁拒绝未通过轨迹（G3）
+                </label>
+              </div>
+              <div id="gplusCards" class="gplus-cards"></div>
+            </details>
+            <details class="adv">
+              <summary>原始报告 JSON</summary>
+              <pre id="gplusReport" class="gplus-report mono muted" hidden></pre>
+            </details>
+          </div>
         </div>
 
         <div class="plan-section plan-section-r8 is-collapsed" id="r8Section">
@@ -1259,7 +1305,8 @@
 
   <script src="/js/api.js?v=20261129p5"></script>
   <script src="/js/viz3d.js?v=20261201teachTour1"></script>
-  <script src="/js/tours.js?v=20261201teachTour1"></script>
-  <script src="/js/app.js?v=20261201teachTour1"></script>
+  <script src="/js/tours.js?v=20261202gplus6"></script>
+  <script src="/js/gplus.js?v=20261202gplus6"></script>
+  <script src="/js/app.js?v=20261202gplus6"></script>
 </body>
 </html>

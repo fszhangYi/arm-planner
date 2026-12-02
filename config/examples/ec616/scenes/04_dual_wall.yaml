@@ -1,0 +1,26 @@
+# L1 错位双墙（R5/绕障演示专用；默认构型场景已清空）
+frame: world
+collision_mode: mesh
+check_self_collision: false
+obstacles:
+  - id: table
+    type: aabb
+    pose:
+      xyz: [-0.42, 0.0, 0.04]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.55, 0.85, 0.08]
+    enabled: true
+  - id: wall_a
+    type: aabb
+    pose:
+      xyz: [-0.36, -0.12, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.22, 0.36]
+    enabled: true
+  - id: wall_b
+    type: aabb
+    pose:
+      xyz: [-0.28, 0.14, 0.28]
+      rpy: [0.0, 0.0, 0.0]
+    size: [0.08, 0.22, 0.36]
+    enabled: true
