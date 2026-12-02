@@ -14,34 +14,60 @@ META = GMeta(
     mode=MODE_CLIENT,
     owner="client",
     summary="服务端只提供剧本目录与交卷对照分析；注入与采证必须在 Client。",
-    missing=["与真机使能/故障位的实读实写", "PLC 安全回路"],
+    missing=["与真机使能/故障位的实读实写", "PLC 安全回路", "看门狗/重连实注入"],
     ui_hint="Client 按 scenario 注入 → POST G2/analyze 提交 observed_states",
 )
 
+# Keep in sync with arm_client.g2_scenarios.SCENARIOS (demo flags / expect tokens).
 SCENARIOS = [
-    {
-        "id": "watchdog_timeout",
-        "label": "看门狗超时",
-        "inject": "停止 telemetry 心跳 > threshold",
-        "expect": ["FAULT", "disarm", "log:watchdog"],
-    },
     {
         "id": "tracking_overdev",
         "label": "跟踪超差",
-        "inject": "|q_meas - q_cmd| > overdev_rad",
-        "expect": ["ESTOP_SOFT", "disarm", "log:overdev"],
+        "inject": "dry_run 实测偏置 + 收紧 e_max → TRACKING_LAG",
+        "expect": ["TRACKING_LAG", "FAULT", "log:overdev"],
+        "demo": True,
     },
     {
-        "id": "reconnect_timeout",
-        "label": "链路超时重连失败",
-        "inject": "断开 monitor 超过 reconnect_budget",
-        "expect": ["FAULT", "session_abort"],
+        "id": "max_delta_trip",
+        "label": "单步超限 MAX_DELTA",
+        "inject": "篡改中段 tt_add_joint |Δq|",
+        "expect": ["MAX_DELTA", "FAULT", "log:max_delta"],
+        "demo": True,
+    },
+    {
+        "id": "soft_limit_trip",
+        "label": "软限位越界",
+        "inject": "首点关节越软限位",
+        "expect": ["SOFT_LIMIT", "FAULT", "log:soft_limit"],
+        "demo": True,
+    },
+    {
+        "id": "soft_estop",
+        "label": "软件急停注入",
+        "inject": "墙钟到达后 soft estop",
+        "expect": ["ESTOP", "FAULT", "log:estop"],
+        "demo": True,
     },
     {
         "id": "enable_denied",
         "label": "未使能却下发",
-        "inject": "arm=false 时 play",
-        "expect": ["REJECT", "no_motion"],
+        "inject": "去掉 arm/tt_init 后直接写流",
+        "expect": ["NOT_ARMED", "REJECT", "no_motion"],
+        "demo": True,
+    },
+    {
+        "id": "watchdog_timeout",
+        "label": "看门狗超时（待接）",
+        "inject": "停止 telemetry 心跳 > threshold",
+        "expect": ["FAULT", "disarm", "log:watchdog"],
+        "demo": False,
+    },
+    {
+        "id": "reconnect_timeout",
+        "label": "链路超时重连失败（待接）",
+        "inject": "断开 monitor 超过 reconnect_budget",
+        "expect": ["FAULT", "session_abort"],
+        "demo": False,
     },
 ]
 
@@ -54,25 +80,33 @@ def materials_schema() -> dict[str, Any]:
             "scenario_id": {"type": "string", "enum": [s["id"] for s in SCENARIOS]},
             "observed_states": {
                 "type": "array",
-                "desc": "Client 注入后观察到的状态序列，如 [IDLE, RUNNING, FAULT]",
+                "desc": "Client 注入后观察到的状态序列，如 [IDLE, STREAMING, TRACKING_LAG, FAULT]",
             },
             "log_events": {
                 "type": "array",
-                "desc": "可选日志事件 id/文本列表",
+                "desc": "可选日志事件 id/文本列表（匹配 expect 里 log:xxx）",
             },
             "dry_run": {"type": "boolean", "default": True},
+            "stop_reason": {"type": "string", "desc": "Client pull stop_reason（辅助）"},
         },
         "catalog": SCENARIOS,
+        "demo_ids": [s["id"] for s in SCENARIOS if s.get("demo")],
     }
 
 
 def catalog() -> dict[str, Any]:
+    demo = [s for s in SCENARIOS if s.get("demo")]
     return {
         "ok": True,
         "module_id": "G2",
         "scenarios": SCENARIOS,
         "n": len(SCENARIOS),
-        "ui_blurb": f"剧本目录 {len(SCENARIOS)} 条；注入与采证在 Client，交卷后服务端对照 expect。",
+        "n_demo": len(demo),
+        "demo_ids": [s["id"] for s in demo],
+        "ui_blurb": (
+            f"剧本目录 {len(SCENARIOS)} 条（可演示 {len(demo)}）；"
+            "注入与采证在 Client，交卷后服务端对照 expect。"
+        ),
     }
 
 
@@ -108,7 +142,6 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
     for e in expect:
         token = str(e).split(":")[-1].upper() if ":" in str(e) else str(e).upper()
         hit = any(token in o or o == token for o in obs_norm)
-        # also match full expect string
         hit = hit or any(str(e).upper() in o or o == str(e).upper() for o in obs_norm)
         expect_hit.append({"expect": e, "hit": hit})
 
@@ -131,6 +164,7 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
         "expect_hit": expect_hit,
         "n_expect": len(expect),
         "n_hit": n_hit,
+        "stop_reason": materials.get("stop_reason"),
         "dry_run": bool(materials.get("dry_run", True)),
         "ui_blurb": (
             f"G2 {sid}：命中 {n_hit}/{len(expect)}；"
@@ -186,13 +220,18 @@ def hw_playbook() -> dict[str, Any]:
         "module_id": "G2",
         "steps": [
             {"ui": "拉取剧本目录", "api": "GET /api/gplus/modules/G2"},
-            {"ui": "Client 安全区注入", "note": "二次确认；可 dry"},
+            {
+                "ui": "Client 跑注入",
+                "api": "POST /api/ec616/g2/run-scenario",
+                "note": "默认 dry_run；可演示 id 见 demo_ids",
+            },
             {
                 "ui": "交卷对照",
                 "api": "POST /api/gplus/modules/G2/analyze",
-                "body": "scenario_id + observed_states",
+                "body": "scenario_id + observed_states + log_events",
             },
         ],
         "scenarios": [s["id"] for s in SCENARIOS],
+        "demo_ids": [s["id"] for s in SCENARIOS if s.get("demo")],
         "materials_schema": materials_schema(),
     }
