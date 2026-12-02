@@ -569,14 +569,19 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     @app.post(
         "/api/plan/topp-retime",
         tags=["plan"],
-        summary="G9 TOPP-lite 重赋时（固定几何；白盒）",
+        summary="G9 TOPP 重赋时（固定几何；白盒）",
         description=(
-            "对给定或最近规划路径做正反向扫描重赋时；不改路点几何、无力矩约束。"
+            "对给定或最近规划路径做 TOPP-lite 或 TOPP-torque 重赋时；不改路点几何。"
+            "method=topp_torque 时在 v/a 扫描后按对角动力学匀减速至 tau_max。"
             "支持 profile / compare_only / restore_baseline / check_executable。"
         ),
     )
     def plan_topp_retime(body: ToppRetimeBody) -> dict[str, Any]:
         params = {
+            "method": body.method,
+            "dynamics_source": body.dynamics_source,
+            "tau_max": body.tau_max,
+            "dynamics": body.dynamics,
             "profile": body.profile,
             "v_max": body.v_max,
             "a_max": body.a_max,

@@ -2084,7 +2084,10 @@ class PlanningService:
             body.get("compare_only", False)
         ):
             traj = self.last_trajectory
-            if traj is not None and getattr(traj, "method", "") == "topp_lite":
+            if traj is not None and getattr(traj, "method", "") in (
+                "topp_lite",
+                "topp_torque",
+            ):
                 out["trajectory"] = traj.to_dict(include_samples=True)
         elif getattr(self, "last_trajectory", None) is not None and out.get("ok"):
             traj = self.last_trajectory

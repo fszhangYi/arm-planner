@@ -307,25 +307,64 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
         except Exception:  # noqa: BLE001
             pass
 
-    try:
-        from arm_planner.trajectory.topp_lite import topp_retime_path
-
-        traj, topp_rep = topp_retime_path(
-            waypoints,
-            job_id=job_id or "",
-            v_max=v_max,
-            a_max=a_max,
-            dt=dt,
-            densify_step=densify_step,
-            profile=profile,
-        )
-    except Exception as exc:  # noqa: BLE001
+    method = str(params.get("method") or "topp_lite").strip().lower()
+    if method not in ("topp_lite", "topp_torque"):
         return GResult(
             ok=False,
             module_id="G9",
             mode=MODE_SERVER,
             title=META.title,
-            error=f"TOPP-lite 失败: {exc}",
+            error=f"未知 method={method!r}；可选 topp_lite | topp_torque",
+            report={
+                "gate": "FAIL",
+                "plugin": PLUGIN_ID,
+                "method": method,
+                "profiles": list_profiles(),
+            },
+        )
+    dynamics_source = str(params.get("dynamics_source") or "identified").strip().lower()
+    tau_max = params.get("tau_max")
+    dynamics_override = params.get("dynamics")
+    if isinstance(dynamics_override, dict) is False and dynamics_override is not None:
+        dynamics_override = None
+
+    try:
+        if method == "topp_torque":
+            from arm_planner.trajectory.topp_torque import topp_torque_retime_path
+
+            traj, topp_rep = topp_torque_retime_path(
+                waypoints,
+                job_id=job_id or "",
+                v_max=v_max,
+                a_max=a_max,
+                dt=dt,
+                densify_step=densify_step,
+                profile=profile,
+                tau_max=tau_max if tau_max is not None else 50.0,
+                dynamics_source=dynamics_source,
+                dynamics=dynamics_override,
+                svc=svc,
+            )
+        else:
+            from arm_planner.trajectory.topp_lite import topp_retime_path
+
+            traj, topp_rep = topp_retime_path(
+                waypoints,
+                job_id=job_id or "",
+                v_max=v_max,
+                a_max=a_max,
+                dt=dt,
+                densify_step=densify_step,
+                profile=profile,
+            )
+    except Exception as exc:  # noqa: BLE001
+        label = "TOPP-torque" if method == "topp_torque" else "TOPP-lite"
+        return GResult(
+            ok=False,
+            module_id="G9",
+            mode=MODE_SERVER,
+            title=META.title,
+            error=f"{label} 失败: {exc}",
             report={
                 "gate": "FAIL",
                 "plugin": PLUGIN_ID,
@@ -414,6 +453,15 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
         "qdd_max_rad_s2": topp_dict.get("peak_qdd_max_rad_s2"),
         "sdot": topp_dict.get("peak_sdot"),
     }
+    if method == "topp_torque":
+        peaks["peak_tau_nm"] = topp_dict.get("peak_tau_nm")
+        peaks["peak_tau_max_nm"] = topp_dict.get("peak_tau_max_nm")
+        peaks["tau_max"] = topp_dict.get("tau_max")
+        peaks["torque_ok"] = topp_dict.get("torque_ok")
+        peaks["scale_factor"] = topp_dict.get("scale_factor")
+    if method == "topp_torque" and peaks.get("torque_ok") is False:
+        gate = "WARN" if gate == "PASS" else gate
+        warnings.append("力矩限幅未完全满足（已尽最大 time scale）")
 
     report = {
         "gate": gate,
@@ -425,6 +473,15 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
         "profile": profile,
         "profiles": list_profiles(),
         "limits": {"v_max": v_max, "a_max": a_max, "dt": dt, "densify_step": densify_step},
+        "method": method,
+        "dynamics_source": dynamics_source if method == "topp_torque" else None,
+        "tau_max": topp_dict.get("tau_max") if method == "topp_torque" else None,
+        "torque_ok": topp_dict.get("torque_ok") if method == "topp_torque" else None,
+        "peak_tau_nm": topp_dict.get("peak_tau_nm") if method == "topp_torque" else None,
+        "peak_tau_max_nm": topp_dict.get("peak_tau_max_nm")
+        if method == "topp_torque"
+        else None,
+        "scale_factor": topp_dict.get("scale_factor") if method == "topp_torque" else None,
         "baseline": baseline,
         "topp": topp_dict,
         "peaks": peaks,
@@ -455,13 +512,19 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
             and getattr(svc, "last_g9_baseline", {}).get("trajectory") is not None
         ),
         "ui_blurb": (
-            f"gate={gate} · profile={profile} · TOPP-lite "
+            f"gate={gate} · profile={profile} · {method} "
             + (
                 f"{dur_before:.3f}s → {dur_after:.3f}s"
                 if isinstance(dur_before, (int, float))
                 else f"T={dur_after:.3f}s"
             )
-            + f" · peak|qd|={peaks.get('qd_max_rad_s')} · {PLUGIN_ID}"
+            + f" · peak|qd|={peaks.get('qd_max_rad_s')}"
+            + (
+                f" · peak|τ|={peaks.get('peak_tau_max_nm')} Nm"
+                if method == "topp_torque"
+                else ""
+            )
+            + f" · {PLUGIN_ID}"
         ),
         "note": "几何不变；仅重赋时。勿与 R9 CHOMP（改路径）或赋时梯形默认混称。",
     }
@@ -474,9 +537,12 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
             "topp": topp_dict,
             "peaks": peaks,
             "profile": profile,
+            "method": method,
             "gate": gate,
             "duration_before_s": dur_before,
             "duration_after_s": dur_after,
+            "peak_tau_max_nm": peaks.get("peak_tau_max_nm"),
+            "torque_ok": peaks.get("torque_ok"),
             "stored": store,
             "compare_only": compare_only,
         }
@@ -504,7 +570,7 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
         next_hw_steps=[
             "对比 duration_before/after 与 peaks",
             "可 restore_baseline 回到快照",
-            "可导出 last_trajectory（method=topp_lite）",
+            "可导出 last_trajectory（method=topp_lite 或 topp_torque）",
         ],
         warnings=warnings + list(topp_rep.warnings or []),
         error=None if ok else "TOPP 结果未通过（碰撞或失败）",

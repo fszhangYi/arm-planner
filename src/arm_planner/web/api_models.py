@@ -825,8 +825,24 @@ class TrajOptimizeBody(BaseModel):
 
 
 class ToppRetimeBody(BaseModel):
-    """G9 白盒：固定几何路径 TOPP-lite 重赋时（无力矩）。"""
+    """G9 白盒：固定几何路径 TOPP 重赋时（topp_lite 或 topp_torque）。"""
 
+    method: Optional[str] = Field(
+        "topp_lite",
+        description="topp_lite | topp_torque（力矩可行化匀减速）",
+    )
+    dynamics_source: Optional[str] = Field(
+        "identified",
+        description="topp_torque 时：identified（G11/store）| urdf 对角默认",
+    )
+    tau_max: Optional[float | list[float]] = Field(
+        None,
+        description="topp_torque 关节力矩上限 Nm（默认 50 或 per-DOF）",
+    )
+    dynamics: Optional[dict[str, Any]] = Field(
+        None,
+        description="topp_torque：覆盖动力学 params.joints",
+    )
     path: Optional[list[list[float]]] = Field(
         None, description="关节路点；缺省用最近一次成功规划路径"
     )
