@@ -12,6 +12,7 @@ from arm_planner.trajectory.path_geometry import (
     PathOptimizeReport,
     optimize_path_geometry,
 )
+from arm_planner.trajectory.topp_lite import ToppLiteReport, topp_retime_path
 
 __all__ = [
     "densify_path",
@@ -23,4 +24,6 @@ __all__ = [
     "optimize_trajectory_chomp",
     "ChompConfig",
     "ChompReport",
+    "topp_retime_path",
+    "ToppLiteReport",
 ]

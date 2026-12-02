@@ -1911,6 +1911,65 @@ class PlanningService:
                 raise ServiceError("not_found", "尚无 R9 轨迹优化报告", 404)
             return dict(self.last_traj_optimize)
 
+    def topp_retime_last(
+        self,
+        *,
+        path: Optional[list[list[float]]] = None,
+        params: Optional[dict[str, Any]] = None,
+        include_samples: bool = False,
+    ) -> dict[str, Any]:
+        """White-box G9 TOPP-lite retime (fixed geometry). Delegates to g9 module."""
+        from arm_planner.gplus import g9_trajopt_stub
+
+        body = dict(params or {})
+        if path is not None:
+            body["path"] = path
+        result = g9_trajopt_stub.run(self, params=body)
+        out = result.to_dict() if hasattr(result, "to_dict") else {
+            "ok": bool(getattr(result, "ok", False)),
+            "module_id": "G9",
+            "report": getattr(result, "report", None),
+            "error": getattr(result, "error", None),
+            "warnings": list(getattr(result, "warnings", None) or []),
+        }
+        if include_samples and bool(body.get("store", True)) and not bool(
+            body.get("compare_only", False)
+        ):
+            traj = self.last_trajectory
+            if traj is not None and getattr(traj, "method", "") == "topp_lite":
+                out["trajectory"] = traj.to_dict(include_samples=True)
+        elif getattr(self, "last_trajectory", None) is not None and out.get("ok"):
+            traj = self.last_trajectory
+            rep = out.get("report") or {}
+            if rep.get("stored") and traj is not None:
+                out["trajectory"] = {
+                    "method": traj.method,
+                    "duration": traj.duration,
+                    "n_samples": traj.n_samples,
+                }
+        return out
+
+    def get_last_topp_retime(self) -> dict[str, Any]:
+        with self._lock:
+            snap = getattr(self, "last_g9_topp", None)
+            if not isinstance(snap, dict):
+                raise ServiceError("not_found", "尚无 G9 TOPP 重赋时报告", 404)
+            return dict(snap)
+
+    def restore_g9_baseline(self) -> dict[str, Any]:
+        """Restore last_trajectory snapped before the most recent G9 TOPP store."""
+        from arm_planner.gplus import g9_trajopt_stub
+
+        result = g9_trajopt_stub.run(self, params={"restore_baseline": True})
+        if hasattr(result, "to_dict"):
+            return result.to_dict()
+        return {
+            "ok": bool(getattr(result, "ok", False)),
+            "module_id": "G9",
+            "report": getattr(result, "report", None),
+            "error": getattr(result, "error", None),
+        }
+
     def compare_path_optimizers(
         self,
         start: list[float],

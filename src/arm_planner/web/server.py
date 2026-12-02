@@ -44,6 +44,7 @@ from arm_planner.web.api_models import (
     PathOptimizeBody,
     OptimizeCompareBody,
     TrajOptimizeBody,
+    ToppRetimeBody,
     PlanParamsBody,
     PlanRunBody,
     PoseBody,
@@ -561,6 +562,51 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     )
     def plan_traj_optimize_get() -> dict[str, Any]:
         return get_service().get_last_traj_optimize()
+
+    @app.post(
+        "/api/plan/topp-retime",
+        tags=["plan"],
+        summary="G9 TOPP-lite 重赋时（固定几何；白盒）",
+        description=(
+            "对给定或最近规划路径做正反向扫描重赋时；不改路点几何、无力矩约束。"
+            "支持 profile / compare_only / restore_baseline / check_executable。"
+        ),
+    )
+    def plan_topp_retime(body: ToppRetimeBody) -> dict[str, Any]:
+        params = {
+            "profile": body.profile,
+            "v_max": body.v_max,
+            "a_max": body.a_max,
+            "dt": body.dt,
+            "densify_step": body.densify_step,
+            "store": body.store,
+            "compare_only": body.compare_only,
+            "restore_baseline": body.restore_baseline,
+            "snapshot_baseline": body.snapshot_baseline,
+            "verify_collision": body.verify_collision,
+            "check_executable": body.check_executable,
+        }
+        return get_service().topp_retime_last(
+            path=body.path,
+            params=params,
+            include_samples=body.include_samples,
+        )
+
+    @app.get(
+        "/api/plan/last/topp-retime",
+        tags=["plan"],
+        summary="读取最近一次 G9 TOPP 重赋时报告",
+    )
+    def plan_topp_retime_get() -> dict[str, Any]:
+        return get_service().get_last_topp_retime()
+
+    @app.post(
+        "/api/plan/topp-retime/restore",
+        tags=["plan"],
+        summary="恢复 G9 前基线轨迹快照",
+    )
+    def plan_topp_retime_restore() -> dict[str, Any]:
+        return get_service().restore_g9_baseline()
 
     @app.post(
         "/api/plan/optimize-compare",

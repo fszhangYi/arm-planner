@@ -824,6 +824,41 @@ class TrajOptimizeBody(BaseModel):
     )
 
 
+class ToppRetimeBody(BaseModel):
+    """G9 白盒：固定几何路径 TOPP-lite 重赋时（无力矩）。"""
+
+    path: Optional[list[list[float]]] = Field(
+        None, description="关节路点；缺省用最近一次成功规划路径"
+    )
+    profile: Optional[str] = Field(
+        "demo",
+        description="限幅档：lab | demo | aggressive；显式 v_max/a_max 可覆盖",
+    )
+    v_max: Optional[float | list[float]] = Field(
+        None, description="关节最大速度 rad/s（覆盖 profile）"
+    )
+    a_max: Optional[float | list[float]] = Field(
+        None, description="关节最大加速度 rad/s²（覆盖 profile）"
+    )
+    dt: Optional[float] = Field(0.02, gt=0, description="采样周期 s")
+    densify_step: Optional[float] = Field(
+        0.08, gt=0, description="几何加密步长（关节 L∞，rad）"
+    )
+    store: bool = Field(True, description="是否写入 last_trajectory")
+    compare_only: bool = Field(
+        False, description="只对比不覆盖 last_trajectory（隐含 store=false）"
+    )
+    restore_baseline: bool = Field(
+        False, description="恢复 G9 前快照的基线轨迹，忽略其它赋时参数"
+    )
+    snapshot_baseline: bool = Field(
+        True, description="写入 TOPP 前是否快照当前轨迹供 restore"
+    )
+    verify_collision: bool = Field(True, description="store 后碰撞复核")
+    check_executable: bool = Field(True, description="store 后跑 R3 L1 可执行性")
+    include_samples: bool = Field(False, description="响应是否附带 TOPP 采样点")
+
+
 class TrajectorySampleOut(BaseModel):
     t: float = Field(..., description="时间 s")
     q: list[float] = Field(..., description="关节角 rad")
