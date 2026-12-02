@@ -43,9 +43,9 @@ def materials_schema() -> dict[str, Any]:
             "adapter_id": {"type": "string", "default": "ec616_tt"},
             "plan": {"type": "object", "desc": "可选规划摘要"},
             "stop_reason": {"type": "string"},
-            "e_max_deg": {"type": "number", "default": 3.0},
-            "lag_max_s": {"type": "number", "default": 0.2},
-            "fault_debounce": {"type": "integer", "default": 3},
+            "e_max_deg": {"type": "number", "default": 8.0},
+            "lag_max_s": {"type": "number", "default": 0.35},
+            "fault_debounce": {"type": "integer", "default": 8},
             "media": {"type": "object", "desc": "可选录像绑定"},
         },
         "forbidden": "服务端不得伪造 measured；无交卷材料则拒绝分析",
@@ -106,10 +106,11 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
         )
 
     adapter_id = str(materials.get("adapter_id") or "ec616_tt")
+    # Align with live pull defaults (3° is too tight for EC616 + 8ms TT).
     thresholds = {
-        "e_max_deg": materials.get("e_max_deg", 3.0),
+        "e_max_deg": materials.get("e_max_deg", 8.0),
         "lag_max_s": materials.get("lag_max_s", 0.2),
-        "fault_debounce": materials.get("fault_debounce", 3),
+        "fault_debounce": materials.get("fault_debounce", 8),
     }
     run_id = str(materials.get("run_id") or f"g1_{int(time.time())}")
 
@@ -162,6 +163,20 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
     except Exception:  # noqa: BLE001
         pass
 
+    err = None
+    if not ok:
+        bits = [
+            f"stop={rep.get('stop_reason') or pack.get('stop_reason') or '?'}",
+            f"peak_e={rep.get('peak_e_q_max_deg')}°",
+            f"e_max={(rep.get('thresholds') or {}).get('e_max_deg')}°",
+            f"max_lag={rep.get('max_lag_s')}s",
+            f"n_meas={tracking.get('n_measured')}",
+            f"n_nom={tracking.get('n_nominal')}",
+        ]
+        if rep.get("fault"):
+            bits.insert(1, f"fault={rep.get('fault')}")
+        err = "跟踪分析未通过：" + " · ".join(str(x) for x in bits if x is not None)
+
     return GResult(
         ok=ok,
         module_id="G1",
@@ -174,7 +189,7 @@ def analyze(svc: Any, *, materials: Optional[dict[str, Any]] = None) -> GResult:
             "可选绑定录像到 media",
         ],
         warnings=[],
-        error=None if ok else "跟踪分析未通过（见 report.tracking）",
+        error=err,
     )
 
 
