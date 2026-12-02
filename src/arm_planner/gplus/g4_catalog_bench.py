@@ -7,6 +7,7 @@ import time
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_SERVER, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G4",
@@ -481,20 +482,45 @@ def materials_schema() -> dict[str, Any]:
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G4",
-        "steps": [
-            {"ui": "载入构型", "api": "POST /api/runtime/load-profile"},
+    steps = [
+        {"ui": "载入构型", "api": "POST /api/runtime/load-profile"},
+        {
+            "ui": "G4 跑分（应 PASS）",
+            "api": "POST /api/gplus/modules/G4/run",
+            "note": "scene_ids 可缩小；n_repeats=1",
+        },
+        {
+            "ui": "门槛收紧（应 FAIL）",
+            "api": "POST /api/gplus/modules/G4/run",
+            "note": "success_rate_min=1.01；FAIL 即本步通过",
+        },
+    ]
+    return teach_book(
+        module_id="G4",
+        client_recipe="ec616_gplus_g4",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "G4 跑分（应 PASS）",
-                "api": "POST /api/gplus/modules/G4/run",
-                "body": "scene_ids 可缩小；n_repeats=1",
+                "title": "载入演示构型",
+                "body": "顶栏选 elite_ec616；跑分前确认 profile 已加载。",
+                "api": "POST /api/runtime/load-profile",
+                "expect": "current_profile_id=elite_ec616",
+                "ui": "顶栏构型下拉",
             },
             {
-                "ui": "门槛收紧（应 FAIL）",
+                "title": "G4 批量跑分应通过",
+                "body": "G+ 运行 G4；可先缩小 scene_ids、n_repeats=1 加快演示。",
                 "api": "POST /api/gplus/modules/G4/run",
-                "note": "success_rate_min=1.01；FAIL 即本步通过",
+                "expect": "success_rate 达默认门槛；报告含耗时/路径指标",
+                "ui": "G+ 卡 G4 → 运行",
+            },
+            {
+                "title": "收紧门槛演示 FAIL",
+                "body": "再次跑 G4，params.success_rate_min=1.01；批跑 FAIL 即验证门槛生效。",
+                "api": "POST /api/gplus/modules/G4/run",
+                "expect": "ok=false 或 bench FAIL；本步演示通过",
+                "ui": "G+ 摘要看失败分类",
             },
         ],
-        "materials_schema": materials_schema(),
-    }
+        materials_schema=materials_schema(),
+    )

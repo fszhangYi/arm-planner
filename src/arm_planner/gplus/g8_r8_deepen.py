@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_SERVER, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G8",
@@ -81,14 +82,32 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G8",
-        "needs_ros": True,
-        "steps": [
-            {"ui": "G8 离线骨架", "api": "run-offline"},
-            {"ui": "MoveIt 面板 sync→plan→pull", "api": "/api/r8/*"},
+    steps = [
+        {"ui": "G8 离线骨架", "api": "POST /api/gplus/modules/G8/run"},
+        {"ui": "MoveIt 面板 sync→plan→pull", "api": "/api/r8/sync|plan|pull-path"},
+    ]
+    return teach_book(
+        module_id="G8",
+        client_recipe="ec616_gplus_g8",
+        steps=steps,
+        teach_steps=[
+            {
+                "title": "Planner 跑 G8 离线骨架",
+                "body": "Windows 本机可跑契约骨架；真 KPI 需 Linux ROS。",
+                "api": "POST /api/gplus/modules/G8/run",
+                "expect": "报告含 assumed_apis / blocked_reason",
+                "ui": "G+ → G8「怎么做」",
+            },
+            {
+                "title": "R8 MoveIt 同题对照",
+                "body": "中栏展开 R8：sync 场景 → 无头 plan 或 RViz 拉回紫线。",
+                "api": "/api/r8/sync → /api/r8/plan → /api/r8/pull-path",
+                "expect": "有 ROS 时 pull-path 叠画；无则看 API 错误指引",
+                "ui": "R8 面板 / 示教 r8_moveit",
+            },
         ],
-    }
+        needs_ros=True,
+    )
 
 
 def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:

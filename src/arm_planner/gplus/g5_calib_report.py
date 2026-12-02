@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_CLIENT, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G5",
@@ -366,23 +367,48 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G5",
-        "steps": [
-            {"ui": "加载构型", "api": "runtime/load-profile"},
+    steps = [
+        {"ui": "加载构型", "api": "POST /api/runtime/load-profile"},
+        {
+            "ui": "选路径并备料",
+            "api": "POST /api/ec616/g5/prepare-materials",
+            "note": "材料含 tcp、measured_flange、measured_tcp",
+        },
+        {"ui": "交卷残差分析", "api": "POST /api/gplus/modules/G5/analyze"},
+        {"ui": "（仅 fk_self）故意超差 FAIL 演示", "note": "manual 路径跳过"},
+    ]
+    return teach_book(
+        module_id="G5",
+        client_recipe="ec616_gplus_g5",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "选路径并备料",
+                "title": "Planner 加载构型",
+                "body": "核对左栏机器人摘要与 TCP 定义；G5 分析依赖当前 FK 模型。",
+                "api": "POST /api/runtime/load-profile",
+                "expect": "构型已加载",
+                "ui": "顶栏 elite_ec616",
+            },
+            {
+                "title": "Client 示教采点备料",
+                "body": "配方 ec616_gplus_g5：采集法兰/TCP 实测；无 measured 时 analyze 为 incomplete。",
                 "api": "POST /api/ec616/g5/prepare-materials",
-                "note": "材料含 tcp、measured_flange、measured_tcp",
+                "expect": "materials 含 tcp、measured_flange、measured_tcp",
+                "ui": "arm-client 配方 G5",
             },
             {
-                "ui": "交卷残差分析",
+                "title": "交卷 FK 残差分析",
+                "body": "POST analyze；服务端对比模型与实测，不伪造测点。",
                 "api": "POST /api/gplus/modules/G5/analyze",
+                "expect": "残差报告；超差时 FAIL",
+                "ui": "G+ G5「契约」看 schema",
             },
             {
-                "ui": "（仅 fk_self）故意超差 FAIL 演示",
-                "note": "manual 路径跳过",
+                "title": "可选：故意超差演示",
+                "body": "fk_self 路径可改实测制造 FAIL；manual 路径跳过本步。",
+                "expect": "FAIL 时报告标明超差轴",
+                "ui": "Client 交卷参数",
             },
         ],
-        "materials_schema": materials_schema(),
-    }
+        materials_schema=materials_schema(),
+    )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G12",
@@ -30,4 +31,27 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {"module_id": "G12", "deferred": True}
+    steps = [
+        {"ui": "占位：SIL/PL 认证", "note": "体系工程，非本仓迭代"},
+        {"ui": "软件代理", "note": "日常安全剧本用 G2"},
+    ]
+    return teach_book(
+        module_id="G12",
+        client_recipe=None,
+        steps=steps,
+        teach_steps=[
+            {
+                "title": "功能安全不在本仓交付",
+                "body": "SIL/PL 与 PLC 安全一体属外部认证项目；G12 只保留说明。",
+                "expect": "status=external_program",
+                "ui": "G+ → G12「怎么做」",
+            },
+            {
+                "title": "软件侧继续用 G2",
+                "body": "注入/停因剧本走 G2 client_submit；勿把 G12 当可跑服务。",
+                "expect": "report.software_proxy=G2",
+                "ui": "G+ G2 + Client ec616_gplus_g2",
+            },
+        ],
+        deferred=True,
+    )

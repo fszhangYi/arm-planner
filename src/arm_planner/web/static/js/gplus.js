@@ -480,6 +480,31 @@
     return res;
   }
 
+  function formatHwPlaybook(pb) {
+    pb = pb || {};
+    var lines = [];
+    if (pb.client_recipe) {
+      lines.push("Client 配方: " + pb.client_recipe);
+      lines.push("");
+    }
+    var teach = pb.teach_steps;
+    if (teach && teach.length) {
+      teach.forEach(function (s, i) {
+        lines.push(i + 1 + ". " + (s.title || ""));
+        if (s.body) lines.push("   " + s.body);
+        if (s.api) lines.push("   API: " + s.api);
+        if (s.expect) lines.push("   期望: " + s.expect);
+        if (s.ui) lines.push("   UI: " + s.ui);
+        if (i < teach.length - 1) lines.push("");
+      });
+    } else {
+      (pb.steps || []).forEach(function (s, i) {
+        lines.push(i + 1 + ". " + (s.ui || s.api || JSON.stringify(s)));
+      });
+    }
+    return lines.join("\n") || "（无）";
+  }
+
   async function showHw(id) {
     focusCard(id);
     var res = await fetch("/api/gplus/modules/" + encodeURIComponent(id)).then(
@@ -488,17 +513,13 @@
       }
     );
     showReport(res);
-    var steps = ((res.hw_playbook || {}).steps || [])
-      .map(function (s, i) {
-        return i + 1 + ". " + (s.ui || s.api || JSON.stringify(s));
-      })
-      .join("\n");
+    var pre = formatHwPlaybook(res.hw_playbook);
     renderSummary(
       { results: [] },
       '<div class="gplus-summary-head">' +
         id +
         " · 怎么做</div><pre class=\"gplus-hw-pre\">" +
-        (steps || "（无）") +
+        pre +
         "</pre>"
     );
   }

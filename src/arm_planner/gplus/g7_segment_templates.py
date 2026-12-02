@@ -8,6 +8,7 @@ from typing import Any, Optional
 import numpy as np
 
 from arm_planner.gplus.base import MODE_SERVER, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 CONTRACT_VERSION = "g7.segment.v1"
 
@@ -411,24 +412,45 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G7",
-        "steps": [
+    steps = [
+        {
+            "ui": "填起终点 → G7 生成接近/过程/撤离",
+            "api": "POST /api/gplus/modules/G7/run",
+        },
+        {
+            "ui": "分段规划并合并",
+            "note": "params.plan_segments=true, store_merged=true",
+        },
+        {"ui": "导出契约", "note": f"contract_version={CONTRACT_VERSION}"},
+    ]
+    return teach_book(
+        module_id="G7",
+        client_recipe="ec616_gplus_g7",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "填起终点 → G7 生成接近/过程/撤离",
+                "title": "中栏填起终点",
+                "body": "接近/过程/撤离三段模板依赖当前 q_start/q_goal。",
                 "api": "POST /api/gplus/modules/G7/run",
+                "expect": "报告含三段关节路点",
+                "ui": "G+ G7 → 运行；或「应用到表单」",
             },
             {
-                "ui": "分段规划并合并",
-                "note": "params.plan_segments=true, store_merged=true",
+                "title": "分段规划并合并（可选）",
+                "body": "plan_segments=true 时每段单独规划再合并为 last_trajectory。",
+                "api": "POST /api/gplus/modules/G7/run",
+                "expect": "store_merged 后三维可回放",
+                "ui": "G+ 摘要 + 中栏起终点",
             },
             {
-                "ui": "导出契约",
-                "note": f"contract_version={CONTRACT_VERSION}",
+                "title": "契约版本核对",
+                "body": f"导出/下游 Client 应识别 {CONTRACT_VERSION}。",
+                "expect": "报告 contract_version 一致",
+                "ui": "执行页导出",
             },
         ],
-        "contract_version": CONTRACT_VERSION,
-    }
+        contract_version=CONTRACT_VERSION,
+    )
 
 
 def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:

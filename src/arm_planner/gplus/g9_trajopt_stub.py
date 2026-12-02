@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_SERVER, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 PLUGIN_ID = "g9.topp_lite.v1"
 
@@ -515,28 +516,59 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G9",
-        "plugin": PLUGIN_ID,
-        "profiles": list_profiles(),
-        "steps": [
-            {"ui": "先规划成功", "api": "POST /api/plan/run"},
+    steps = [
+        {"ui": "先规划成功", "api": "POST /api/plan/run"},
+        {
+            "ui": "跑 G9 TOPP 插件",
+            "api": "POST /api/gplus/modules/G9/run",
+            "note": "params: profile|v_max/a_max/dt/store/compare_only/check_executable",
+        },
+        {
+            "ui": "白盒重赋时",
+            "api": "POST /api/plan/topp-retime",
+            "note": "同插件能力；GET /api/plan/last/topp-retime",
+        },
+        {
+            "ui": "恢复基线",
+            "api": "POST /api/gplus/modules/G9/run",
+            "note": "params.restore_baseline=true 或 action=restore",
+        },
+    ]
+    return teach_book(
+        module_id="G9",
+        client_recipe="ec616_gplus_g9",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "跑 G9 TOPP 插件",
-                "api": "POST /api/gplus/modules/G9/run",
-                "note": "params: profile|v_max/a_max/dt/store/compare_only/check_executable",
+                "title": "规划成功后再 TOPP",
+                "body": "G9 不改几何，只重算时间律；须先有 last_trajectory。",
+                "api": "POST /api/plan/run",
+                "expect": "ok=true",
+                "ui": "中栏规划",
             },
             {
-                "ui": "白盒重赋时",
+                "title": "G9 插件重赋时",
+                "body": "选 lab/demo profile；可看峰值 qd/qdd 报表。",
+                "api": "POST /api/gplus/modules/G9/run",
+                "expect": "重赋后轨迹可回放；compare_only 不覆盖",
+                "ui": "G+ G9 → 运行",
+            },
+            {
+                "title": "白盒 API（可选）",
+                "body": "POST /api/plan/topp-retime 与 G9 同能力。",
                 "api": "POST /api/plan/topp-retime",
-                "note": "同插件能力；GET /api/plan/last/topp-retime",
+                "expect": "GET last/topp-retime 可读快照",
+                "ui": "API / Client 配方",
             },
             {
-                "ui": "恢复基线",
+                "title": "恢复基线",
+                "body": "restore_baseline=true 撤销覆盖 last_trajectory。",
                 "api": "POST /api/gplus/modules/G9/run",
-                "note": "params.restore_baseline=true 或 action=restore",
+                "expect": "轨迹回到快照",
+                "ui": "G+ G9 报告",
             },
-            {"ui": "Client 配方", "note": "ec616_gplus_g9"},
         ],
-        "non_goals": ["力矩约束", "改路径几何（那是 R5/R9）"],
-    }
+        plugin=PLUGIN_ID,
+        profiles=list_profiles(),
+        non_goals=["力矩约束", "改路径几何（那是 R5/R9）"],
+    )

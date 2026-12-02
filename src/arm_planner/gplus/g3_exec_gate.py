@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_SERVER, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G3",
@@ -207,25 +208,57 @@ def materials_schema() -> dict[str, Any]:
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G3",
-        "steps": [
-            {"ui": "规划短段", "api": "POST /api/plan/run"},
+    steps = [
+        {"ui": "规划短段", "api": "POST /api/plan/run"},
+        {
+            "ui": "G3 门禁 PASS",
+            "api": "POST /api/gplus/modules/G3/run",
+            "note": "require_executable=true + 软限幅",
+        },
+        {
+            "ui": "G3 门禁 REJECT（演示）",
+            "api": "POST /api/gplus/modules/G3/run",
+            "note": "收紧 v_lim；REJECT 即本步通过",
+        },
+        {
+            "ui": "可执行才导出",
+            "api": "POST /api/execution/export",
+            "note": "require_executable=true",
+        },
+    ]
+    return teach_book(
+        module_id="G3",
+        client_recipe="ec616_gplus_g3",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "G3 门禁 PASS",
-                "api": "POST /api/gplus/modules/G3/run",
-                "body": "require_executable=true + 软限幅",
+                "title": "先规划出时间轨迹",
+                "body": "G3 依赖 last_trajectory；空场景短段即可，Ctrl+Enter 规划。",
+                "api": "POST /api/plan/run",
+                "expect": "ok=true，摘要区出现轨迹长度",
+                "ui": "中栏「规划」",
             },
             {
-                "ui": "G3 门禁 REJECT（演示）",
+                "title": "G3 门禁应 PASS",
+                "body": "G+ 点 G3「跑」；默认软限幅下对最近轨迹做 R3 可执行检查。",
                 "api": "POST /api/gplus/modules/G3/run",
-                "note": "收紧 v_lim；REJECT 即本步通过",
+                "expect": "gate=PASS 或等价 ok",
+                "ui": "G+ 卡 G3 → 运行",
             },
             {
-                "ui": "可执行才导出",
+                "title": "演示 REJECT（可选）",
+                "body": "params 收紧速度上限；故意 REJECT 验证门禁会拦。",
+                "api": "POST /api/gplus/modules/G3/run",
+                "expect": "gate=REJECT；本步演示通过",
+                "ui": "G+ 报告区看 gate 字段",
+            },
+            {
+                "title": "可执行才导出",
+                "body": "导出时带 require_executable=true，与 G3 决策一致。",
                 "api": "POST /api/execution/export",
-                "body": "require_executable=true",
+                "expect": "PASS 可导出；REJECT 应拒绝或警告",
+                "ui": "执行页 → 导出",
             },
         ],
-        "materials_schema": materials_schema(),
-    }
+        materials_schema=materials_schema(),
+    )

@@ -6,6 +6,7 @@ import time
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_CLIENT, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G1",
@@ -218,22 +219,44 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G1",
-        "title": META.title,
-        "prereq": ["elite_ec616", "Client 连 Planner", "可导出轨迹"],
-        "steps": [
-            {"ui": "Planner/API 规划并导出", "api": "POST /api/plan/run + /api/execution/export"},
+    steps = [
+        {"ui": "Planner/API 规划并导出", "api": "POST /api/plan/run + POST /api/execution/export"},
+        {"ui": "Client 执行采数（默认 dry_run）", "api": "Client pull-run / ec616 执行"},
+        {
+            "ui": "交卷分析",
+            "api": "POST /api/gplus/modules/G1/analyze",
+            "note": "body: measured + nominal|commands",
+        },
+    ]
+    return teach_book(
+        module_id="G1",
+        client_recipe="ec616_gplus_g1",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "Client 执行采数（默认 dry_run）",
-                "api": "Client pull-run / ec616 执行",
+                "title": "Planner 规划并导出契约",
+                "body": "顶栏加载 elite_ec616 → 中栏确认起终点 → 点「规划」→ 执行页导出轨迹 JSON。",
+                "api": "POST /api/plan/run → POST /api/execution/export",
+                "expect": "规划 ok=true；导出含 last trajectory / run_id",
+                "ui": "中栏「规划」+ 画布旁「执行」→ 导出",
             },
             {
-                "ui": "交卷分析",
+                "title": "Client 拉取并执行采数",
+                "body": "Client 选配方 ec616_gplus_g1：连 Planner → pull-run；真机须急停旁，演示可 dry_run。",
+                "api": "Client recipe ec616_gplus_g1",
+                "expect": "Client 侧 measured 就绪（dry_run 亦须标明来源）",
+                "ui": "arm-client 配方「G1 交卷分析」",
+            },
+            {
+                "title": "交卷 G1 分析",
+                "body": "把 measured 与名义轨迹一并 POST；服务端只做分析，不伪造采数。",
                 "api": "POST /api/gplus/modules/G1/analyze",
-                "body": "measured + nominal|commands",
+                "expect": "报告含跟踪误差、measured_source=client_submitted",
+                "ui": "G+ 卡 G1 →「怎么做」看 schema；交卷在 Client",
             },
         ],
-        "safety": "真机步必须人在急停旁；演示可用 dry_run 交卷。",
-        "materials_schema": materials_schema(),
-    }
+        title=META.title,
+        prereq=["elite_ec616", "Client 连 Planner", "可导出轨迹"],
+        safety="真机步必须人在急停旁；演示可用 dry_run 交卷。",
+        materials_schema=materials_schema(),
+    )

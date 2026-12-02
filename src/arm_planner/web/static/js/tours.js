@@ -50,10 +50,32 @@
     },
     {
       id: "gplus_g17",
-      title: "G+ 服务项演示（G3/G4/G6/G7）",
+      title: "G+ G1–G7 示教（契约 + 服务跑）",
       badge: "G+",
-      minutes: 4,
-      summary: "Planner 只演示服务端能力；G1/G2/G5 交卷分析请走 Client 配方。",
+      minutes: 6,
+      summary:
+        "G1/G2/G5 看交卷 schema；G3/G4/G6/G7 本机实跑。Client 配方 ec616_gplus_g1…g7。",
+    },
+    {
+      id: "gplus_g8",
+      title: "G8 R8 / MoveIt 旁路",
+      badge: "G+",
+      minutes: 3,
+      summary: "G8 离线骨架 + R8 面板 sync→plan→pull；真 KPI 需 Linux ROS。",
+    },
+    {
+      id: "gplus_g9",
+      title: "G9 TOPP 重赋时",
+      badge: "G+",
+      minutes: 3,
+      summary: "规划成功后 G9 插件重算时间律；可恢复基线。配方 ec616_gplus_g9。",
+    },
+    {
+      id: "gplus_g11",
+      title: "G11 动力学占位说明",
+      badge: "G+",
+      minutes: 1,
+      summary: "诚实边界：不占日常验收；地图完整性 + 配方 ec616_gplus_g11 预留。",
     },
     {
       id: "gplus_prep",
@@ -160,13 +182,15 @@
         },
         {
           title: "③ 规划",
-          body: "中栏确认起终点后点「规划」（Ctrl+Enter）。下一步会真正跑一次。",
+          body:
+            "点哪里：中栏起终点输入区 →「规划」或 Ctrl+Enter。期望：状态条显示规划中。失败：检查构型是否加载、关节是否越界。",
           selector: "#planPanel",
           wf: "plan",
         },
         {
           title: "正在规划",
-          body: "本机计算避障路径并生成时间轨迹，请稍候。",
+          body:
+            "点哪里：保持中栏可见。期望：ok 后右侧/摘要出现路点与时间轨迹。失败：看 reason 文案，常为空场景关节限位或障碍过密。",
           selector: ".plan-actions-card",
           wf: "plan",
           busy: true,
@@ -327,7 +351,8 @@
       return [
         {
           title: "路径对比做什么",
-          body: "同一种子下对比基线 / 仅 R5 / R5+R9，看路点与折角差异，叠画到三维。",
+          body:
+            "点哪里：顶栏「路径对比」。期望：三维叠出多色路径。失败：先跑一次规划；若无 last plan 对比按钮会空跑或报错。",
           selector: "#btnTopOptimizeCompare",
           wf: "plan",
           run: async function () {
@@ -370,7 +395,8 @@
       return [
         {
           title: "R8 是旁路",
-          body: "R8 MoveIt 不替代本机规划：用来对照 OMPL / RViz。需要 Linux + Foxy + ec616_moveit_ws。",
+          body:
+            "点哪里：中栏 R8 折叠区 → 展开。期望：看到 MotionPlanning 入口。失败：Windows 无 ROS 时只能看契约/错误，真 plan 在 Linux。",
           selector: "#planPanel",
           wf: "plan",
           run: async function () {
@@ -453,7 +479,8 @@
       return [
         {
           title: "架构说明",
-          body: "服务端只提供能力与分析。G1/G2/G5 材料由 Client 提交；本示教只演示 G3/G4/G6/G7。",
+          body:
+            "点哪里：顶栏 G+。期望：面板列出 G1–G12。失败：未加载 JS 时刷新；G1/G2/G5 本机不假跑 analyze。",
           selector: "#btnGplus",
           wf: "plan",
           run: async function () {
@@ -479,7 +506,8 @@
         },
         {
           title: "G1 交卷契约（不假跑）",
-          body: "查看 Client 须提交的 materials schema；Planner 不伪造 measured。",
+          body:
+            "点哪里：G1 卡「契约」。期望：materials_schema 含 measured/nominal。失败：若点「运行」应见交卷指引而非假报告。",
           selector: '#gplusCards .gplus-card[data-gid="G1"]',
           wf: "plan",
           run: async function () {
@@ -487,8 +515,29 @@
           },
         },
         {
+          title: "G2 剧本契约",
+          body:
+            "点哪里：G2「契约」。期望：scenarios 列表。失败：真注入必须在 Client 配方 ec616_gplus_g2。",
+          selector: '#gplusCards .gplus-card[data-gid="G2"]',
+          wf: "plan",
+          run: async function () {
+            if (gplus()) await gplus().showSchema("G2");
+          },
+        },
+        {
+          title: "G5 标定契约",
+          body:
+            "点哪里：G5「契约」。期望：measured_flange/tcp 字段说明。失败：无 measured 时 analyze=incomplete。",
+          selector: '#gplusCards .gplus-card[data-gid="G5"]',
+          wf: "plan",
+          run: async function () {
+            if (gplus()) await gplus().showSchema("G5");
+          },
+        },
+        {
           title: "G3 可执行门禁",
-          body: "对服务端最近轨迹做 R3 检查，得到 PASS/REJECT。",
+          body:
+            "点哪里：G3「运行」。期望：gate PASS。失败：先规划；无轨迹时 G3 报错 NO_LAST_PLAN。",
           selector: '#gplusCards .gplus-card[data-gid="G3"]',
           wf: "plan",
           busy: true,
@@ -499,7 +548,8 @@
         },
         {
           title: "G4 场景目录",
-          body: "读取命名场景 catalog（纯服务）。",
+          body:
+            "点哪里：G4「运行」。期望：bench 报告与成功率。失败：未 load-profile 时指标异常，先 elite_ec616。",
           selector: '#gplusCards .gplus-card[data-gid="G4"]',
           wf: "plan",
           busy: true,
@@ -510,7 +560,8 @@
         },
         {
           title: "G6 规划诊断",
-          body: "汇总最近规划与参数冻结包。",
+          body:
+            "点哪里：G6「运行」。期望：reason_code + 冻结参数。失败：从未规划则 NO_LAST_PLAN。",
           selector: '#gplusCards .gplus-card[data-gid="G6"]',
           wf: "plan",
           busy: true,
@@ -521,7 +572,8 @@
         },
         {
           title: "G7 段模板",
-          body: "生成接近/过程/撤离段，并演示写入起终点。",
+          body:
+            "点哪里：G7「运行」→ 摘要「应用到表单」。期望：中栏起终点更新、可再规划。失败：起终点非法时报告标明段失败。",
           selector: '#gplusCards .gplus-card[data-gid="G7"]',
           wf: "plan",
           busy: true,
@@ -547,6 +599,134 @@
               st.gplus_server = true;
               localStorage.setItem("arm_planner_accept_v1", JSON.stringify(st));
             } catch (e) {}
+          },
+        },
+      ];
+    }
+
+    if (id === "gplus_g8") {
+      function g8plus() {
+        return window.ArmPlannerGplus;
+      }
+      return [
+        {
+          title: "打开 G+ 与 G8",
+          body:
+            "点哪里：顶栏 G+ → G8「怎么做」。期望：teach_steps 含 R8 对照。失败：deferred 卡仍可读边界。",
+          selector: "#btnGplus",
+          wf: "plan",
+          run: async function () {
+            if (g8plus() && g8plus().scrollOpen) await g8plus().scrollOpen();
+            await sleep(300);
+          },
+        },
+        {
+          title: "G8 离线骨架",
+          body:
+            "点哪里：G8「运行」。期望：assumed_apis 报告。失败：无 last plan 时仍可读骨架。",
+          selector: '#gplusCards .gplus-card[data-gid="G8"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G8…",
+          run: async function () {
+            if (g8plus()) await g8plus().runOne("G8");
+          },
+        },
+        {
+          title: "R8 面板对照",
+          body:
+            "点哪里：R8 展开 → MotionPlanning。期望：sync/plan UI。失败：无 ROS 看 API 错误即可。",
+          selector: "#planPanel",
+          wf: "plan",
+          nextLabel: "完成",
+          run: async function () {
+            expandDetails("#r8Panel");
+            clickEl("#btnR8OpenMp");
+            await sleep(300);
+          },
+        },
+      ];
+    }
+
+    if (id === "gplus_g9") {
+      function g9plus() {
+        return window.ArmPlannerGplus;
+      }
+      return [
+        {
+          title: "准备轨迹",
+          body:
+            "点哪里：G+ 一键准备或中栏规划。期望：有 last_trajectory。失败：G9 依赖几何不变的路径。",
+          selector: "#btnGplus",
+          wf: "plan",
+          run: async function () {
+            if (g9plus() && g9plus().teachEnsureReady) {
+              await g9plus().teachEnsureReady(api);
+            }
+          },
+        },
+        {
+          title: "G9 TOPP",
+          body:
+            "点哪里：G9「运行」。期望：qd/qdd 报表或新时间律。失败：先规划；restore 可回基线。",
+          selector: '#gplusCards .gplus-card[data-gid="G9"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G9…",
+          run: async function () {
+            if (g9plus()) await g9plus().runOne("G9");
+          },
+        },
+        {
+          title: "Client 配方（可选）",
+          body:
+            "点哪里：G9「怎么做」。期望：client_recipe ec616_gplus_g9。失败：只做 Planner 侧可跳过 Client。",
+          selector: "#gplusSummary",
+          wf: "plan",
+          nextLabel: "完成",
+          run: async function () {
+            if (g9plus()) await g9plus().showHw("G9");
+          },
+        },
+      ];
+    }
+
+    if (id === "gplus_g11") {
+      function g11plus() {
+        return window.ArmPlannerGplus;
+      }
+      return [
+        {
+          title: "G11 诚实边界",
+          body:
+            "点哪里：G+ → G11「怎么做」。期望：deferred + teach_steps。失败：勿期待可跑动力学。",
+          selector: "#btnGplus",
+          wf: "plan",
+          run: async function () {
+            if (g11plus() && g11plus().scrollOpen) await g11plus().scrollOpen();
+            await sleep(300);
+          },
+        },
+        {
+          title: "占位报告",
+          body:
+            "点哪里：G11「运行」。期望：wont_schedule。失败：若 ok 仍只是占位卡。",
+          selector: '#gplusCards .gplus-card[data-gid="G11"]',
+          wf: "plan",
+          busy: true,
+          nextLabel: "跑 G11…",
+          run: async function () {
+            if (g11plus()) await g11plus().runOne("G11");
+          },
+        },
+        {
+          title: "配方预留",
+          body: "Client ec616_gplus_g11 仅占位；验收看 G1–G7。",
+          selector: "#gplusSummary",
+          wf: "plan",
+          nextLabel: "完成",
+          run: async function () {
+            if (g11plus()) await g11plus().showHw("G11");
           },
         },
       ];

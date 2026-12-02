@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G11",
@@ -30,4 +31,27 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {"module_id": "G11", "deferred": True}
+    steps = [
+        {"ui": "占位：动力学/力控", "note": "对应 R7/R10"},
+        {"ui": "Client 配方（预留）", "note": "ec616_gplus_g11"},
+    ]
+    return teach_book(
+        module_id="G11",
+        client_recipe="ec616_gplus_g11",
+        steps=steps,
+        teach_steps=[
+            {
+                "title": "模块地图完整性",
+                "body": "无辨识与力传感器产品假设时不排期；G+ 仅保留边界卡。",
+                "expect": "run 返回 wont_schedule_in_gplus",
+                "ui": "G+ → G11",
+            },
+            {
+                "title": "软件侧替代路径",
+                "body": "柔顺/力控需求先落在工艺包与 R7；日常验收不依赖 G11。",
+                "expect": "报告 ref R7/R10",
+                "ui": "差距文档 §3.5",
+            },
+        ],
+        deferred=True,
+    )

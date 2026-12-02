@@ -6,6 +6,7 @@ import time
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_SERVER, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 REASON_CODES = (
     "OK",
@@ -317,20 +318,44 @@ def run(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G6",
-        "steps": [
-            {"ui": "规划（可故意失败）", "api": "POST /api/plan/run"},
-            {"ui": "诊断冻结包", "api": "POST /api/gplus/modules/G6/run"},
+    steps = [
+        {"ui": "规划（可故意失败）", "api": "POST /api/plan/run"},
+        {"ui": "诊断冻结包", "api": "POST /api/gplus/modules/G6/run"},
+        {
+            "ui": "换种子重试",
+            "api": "POST /api/gplus/modules/G6/run",
+            "note": "params.reseed_retry=true；可选 new_seed / seed_stride",
+        },
+    ]
+    return teach_book(
+        module_id="G6",
+        client_recipe="ec616_gplus_g6",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "换种子重试",
-                "api": "POST G6/run",
-                "note": "params.reseed_retry=true；可选 new_seed / seed_stride",
+                "title": "触发一次规划",
+                "body": "成功或失败均可；G6 读 last_result 做诊断。可故意收紧障碍制造失败。",
+                "api": "POST /api/plan/run",
+                "expect": "last_result 有记录",
+                "ui": "中栏「规划」",
             },
-            {"ui": "Client 配方", "note": "ec616_gplus_g6"},
+            {
+                "title": "G6 诊断与冻结包",
+                "body": "G+ 点 G6；报告含 reason_code 与参数快照。",
+                "api": "POST /api/gplus/modules/G6/run",
+                "expect": "reason_codes 中之一；含 frozen_params",
+                "ui": "G+ 卡 G6 → 运行",
+            },
+            {
+                "title": "换种子重试（可选）",
+                "body": "reseed_retry=true 演示自动换种子再规划。",
+                "api": "POST /api/gplus/modules/G6/run",
+                "expect": "新 seed 与重试结果写入报告",
+                "ui": "G+ 报告 / Client 配方 ec616_gplus_g6",
+            },
         ],
-        "reason_codes": list(REASON_CODES),
-    }
+        reason_codes=list(REASON_CODES),
+    )
 
 
 def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult:

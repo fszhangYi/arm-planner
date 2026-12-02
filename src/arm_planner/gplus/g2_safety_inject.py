@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from arm_planner.gplus.base import MODE_CLIENT, GMeta, GResult
+from arm_planner.gplus.teach import teach_book
 
 META = GMeta(
     id="G2",
@@ -219,23 +220,48 @@ def run_offline(svc: Any, *, params: Optional[dict[str, Any]] = None) -> GResult
 
 
 def hw_playbook() -> dict[str, Any]:
-    return {
-        "module_id": "G2",
-        "semantics": "fail_is_pass",
-        "steps": [
-            {"ui": "拉取剧本目录", "api": "GET /api/gplus/modules/G2"},
+    steps = [
+        {"ui": "拉取剧本目录", "api": "GET /api/gplus/modules/G2"},
+        {
+            "ui": "Client 跑注入",
+            "api": "POST /api/ec616/g2/run-scenario",
+            "note": "目标是打出期望停因；执行失败 = 剧本通过",
+        },
+        {
+            "ui": "交卷对照",
+            "api": "POST /api/gplus/modules/G2/analyze",
+            "note": "scenario_id + observed_states + log_events",
+        },
+    ]
+    return teach_book(
+        module_id="G2",
+        client_recipe="ec616_gplus_g2",
+        steps=steps,
+        teach_steps=[
             {
-                "ui": "Client 跑注入",
-                "api": "POST /api/ec616/g2/run-scenario",
-                "note": "目标是打出期望停因；执行失败 = 剧本通过",
+                "title": "在 Planner 查看 G2 剧本",
+                "body": "展开 G+ → 点 G2「契约/schema」或 GET 模块详情，记下 demo 场景 id。",
+                "api": "GET /api/gplus/modules/G2",
+                "expect": "返回 scenarios 列表与 materials_schema",
+                "ui": "G+ 卡 G2 →「契约」",
             },
             {
-                "ui": "交卷对照",
+                "title": "Client 执行注入剧本",
+                "body": "配方 ec616_gplus_g2 选 scenario；真机须打出期望停因。语义：执行失败 = 剧本通过。",
+                "api": "POST /api/ec616/g2/run-scenario",
+                "expect": "observed_states / log_events 与剧本期望停因一致",
+                "ui": "arm-client 配方 G2",
+            },
+            {
+                "title": "交卷 analyze 对照",
+                "body": "提交 scenario_id + 观测状态；服务端对照剧本，不代替 Client 注入。",
                 "api": "POST /api/gplus/modules/G2/analyze",
-                "body": "scenario_id + observed_states + log_events",
+                "expect": "analyze ok； mismatch 时报告标明差异项",
+                "ui": "Client 交卷；Planner G2 只看报告",
             },
         ],
-        "scenarios": [s["id"] for s in SCENARIOS],
-        "demo_ids": [s["id"] for s in SCENARIOS if s.get("demo")],
-        "materials_schema": materials_schema(),
-    }
+        semantics="fail_is_pass",
+        scenarios=[s["id"] for s in SCENARIOS],
+        demo_ids=[s["id"] for s in SCENARIOS if s.get("demo")],
+        materials_schema=materials_schema(),
+    )
