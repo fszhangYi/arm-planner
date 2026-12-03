@@ -1129,6 +1129,53 @@ class DynamicsIdentifyBody(BaseModel):
     dry_run: bool = Field(False, description="合成样本自洽演示")
 
 
+class DynamicsExcitationBody(BaseModel):
+    """G11: dedicated multi-sine excitation (replaces start→goal plan for ID)."""
+
+    center_q: Optional[list[float]] = Field(
+        None, description="激励中心 (rad)；默认构型 start_q 或限位中点"
+    )
+    approach_from: Optional[list[float]] = Field(
+        None,
+        description="仅 include_approach=true 时使用；默认关闭接近段，center_q=当前角即可",
+    )
+    intensity: Optional[str] = Field(
+        "strong",
+        description="激励强度档 weak|medium|strong|max|custom；非 custom 时覆盖 amp/ω/v/a/duration",
+    )
+    duration_s: float = Field(5.0, gt=0.5, le=30.0, description="激励段时长")
+    dt: float = Field(0.02, gt=0.004, le=0.05)
+    amplitude_rad: Optional[list[float] | float] = Field(
+        None, description="每轴幅值 (rad)；intensity≠custom 时由档位填充"
+    )
+    omega_rad_s: Optional[list[float] | float] = Field(
+        None, description="每轴角频率；intensity≠custom 时由档位填充"
+    )
+    phase_rad: Optional[list[float] | float] = Field(
+        None, description="每轴相位 (rad)；默认见激励器"
+    )
+    v_max: Optional[float | list[float]] = Field(
+        None, description="激励速度封顶 (rad/s)；档位可覆盖"
+    )
+    a_max: Optional[float | list[float]] = Field(
+        None, description="激励加速度封顶 (rad/s²)；档位可覆盖"
+    )
+    limit_margin_deg: float = Field(5.0, ge=0.0, le=30.0, description="关节限位内缩 (°)")
+    include_approach: bool = Field(
+        False, description="默认关：当前位置即起点；true 时从 approach_from 慢速接到激励"
+    )
+    approach_duration_s: float = Field(1.5, gt=0.2, le=15.0)
+    include_return: bool = Field(
+        False,
+        description="默认关：通过微调时长使终点贴近起点；true 时附加回程 lerp",
+    )
+    return_duration_s: float = Field(1.5, gt=0.2, le=15.0)
+    require_collision_ok: bool = Field(
+        True, description="生成后碰撞复核失败则拒绝（不发布轨迹）"
+    )
+    store: bool = Field(True, description="写入 last_trajectory 供 export")
+
+
 class DynamicsParamsPutBody(BaseModel):
     params: dict[str, Any] = Field(..., description="辨识参数字典，须含 joints[]")
     method: Optional[str] = None

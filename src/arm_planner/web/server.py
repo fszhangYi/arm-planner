@@ -74,6 +74,7 @@ from arm_planner.web.api_models import (
     WorkspaceVizOut,
     DynamicsRecordSamplesBody,
     DynamicsIdentifyBody,
+    DynamicsExcitationBody,
     DynamicsParamsPutBody,
 )
 from arm_planner.web.deps import get_service, set_service
@@ -1354,6 +1355,32 @@ def create_app(service: Optional[PlanningService] = None) -> FastAPI:
     def dynamics_record_samples(body: DynamicsRecordSamplesBody) -> dict[str, Any]:
         rows = [s.model_dump() for s in body.samples]
         return get_service().dynamics_push_samples(rows)
+
+    @app.post(
+        "/api/model/dynamics/excitation",
+        tags=["model"],
+        summary="G11：专用多正弦激励轨迹（限位/v·a 封顶 + 碰撞复核）",
+    )
+    def dynamics_excitation(body: DynamicsExcitationBody) -> dict[str, Any]:
+        return get_service().dynamics_build_excitation(
+            center_q=body.center_q,
+            approach_from=body.approach_from,
+            intensity=body.intensity,
+            duration_s=body.duration_s,
+            dt=body.dt,
+            amplitude_rad=body.amplitude_rad,
+            omega_rad_s=body.omega_rad_s,
+            phase_rad=body.phase_rad,
+            v_max=body.v_max,
+            a_max=body.a_max,
+            limit_margin_deg=body.limit_margin_deg,
+            include_approach=body.include_approach,
+            approach_duration_s=body.approach_duration_s,
+            include_return=body.include_return,
+            return_duration_s=body.return_duration_s,
+            require_collision_ok=body.require_collision_ok,
+            store=body.store,
+        )
 
     @app.post(
         "/api/model/dynamics/identify",

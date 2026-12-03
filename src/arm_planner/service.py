@@ -629,6 +629,200 @@ class PlanningService:
         with self._lock:
             return list(self._dynamics_buffer)
 
+    def dynamics_build_excitation(
+        self,
+        *,
+        center_q: Optional[list[float]] = None,
+        approach_from: Optional[list[float]] = None,
+        intensity: Optional[str] = "strong",
+        duration_s: float = 5.0,
+        dt: float = 0.02,
+        amplitude_rad: Optional[Any] = None,
+        omega_rad_s: Optional[Any] = None,
+        phase_rad: Optional[Any] = None,
+        v_max: Any = None,
+        a_max: Any = None,
+        limit_margin_deg: float = 5.0,
+        include_approach: bool = False,
+        approach_duration_s: float = 1.5,
+        include_return: bool = False,
+        return_duration_s: float = 1.5,
+        require_collision_ok: bool = True,
+        store: bool = True,
+    ) -> dict[str, Any]:
+        """Build multi-sine ID excitation; publish as last_trajectory for export.
+
+        Safety layers: joint-limit margin, v/a-capped ω; default no approach/return
+        (center=current start, duration nudged so end≈start); collision verify;
+        then export/pull R2 gates. ``intensity`` selects weak→max ladder.
+        """
+        from arm_planner.dynamics.excitation import build_multisine_excitation
+
+        with self._lock:
+            robot = self.robot
+            pid = self.current_profile_id
+        if robot is None:
+            raise ServiceError("not_ready", "请先 load-profile", 400)
+
+        try:
+            summ = robot.summary()
+            sd = summ.to_dict() if hasattr(summ, "to_dict") else {}
+            nj = int(getattr(summ, "n_joints", None) or sd.get("n_joints") or 6)
+
+            def _lim(name: str) -> list[float]:
+                raw = getattr(robot, name, None)
+                if raw is None:
+                    raw = sd.get(name)
+                if raw is None:
+                    return []
+                try:
+                    return [float(x) for x in list(raw)[:nj]]
+                except TypeError:
+                    return []
+
+            q_min = _lim("q_min")
+            q_max = _lim("q_max")
+        except Exception as exc:  # noqa: BLE001
+            raise ServiceError("robot_error", f"读取关节限位失败: {exc}", 500) from exc
+        if len(q_min) < nj or len(q_max) < nj:
+            raise ServiceError("robot_error", "构型缺少 q_min/q_max", 500)
+
+        center: list[float]
+        if center_q is not None and len(center_q) >= nj:
+            center = [float(x) for x in center_q[:nj]]
+        else:
+            start_q = None
+            try:
+                from arm_planner.runtime.profiles import get_profile_meta
+
+                meta = get_profile_meta(str(pid)) if pid else None
+                if isinstance(meta, dict) and isinstance(meta.get("start_q"), list):
+                    start_q = meta.get("start_q")
+            except Exception:  # noqa: BLE001
+                start_q = None
+            if isinstance(start_q, (list, tuple)) and len(start_q) >= nj:
+                center = [float(x) for x in start_q[:nj]]
+            else:
+                center = [0.5 * (float(q_min[j]) + float(q_max[j])) for j in range(nj)]
+
+        seed = approach_from
+        if seed is None:
+            seed = list(center)
+
+        try:
+            built = build_multisine_excitation(
+                n_joints=nj,
+                center_q=center,
+                q_min=q_min[:nj],
+                q_max=q_max[:nj],
+                duration_s=duration_s,
+                dt=dt,
+                amplitude_rad=amplitude_rad,
+                omega_rad_s=omega_rad_s,
+                phase_rad=phase_rad,
+                v_max=v_max,
+                a_max=a_max,
+                limit_margin_deg=limit_margin_deg,
+                include_approach=include_approach,
+                approach_from=seed,
+                approach_duration_s=approach_duration_s,
+                include_return=include_return,
+                return_duration_s=return_duration_s,
+                intensity=intensity,
+                job_id="g11_excitation",
+            )
+        except ValueError as exc:
+            raise ServiceError("validation_error", str(exc), 400) from exc
+
+        traj = built["trajectory"]
+        with self._lock:
+            prev_traj = self.last_trajectory
+            prev_verify = self.last_trajectory_verify
+            self.last_trajectory = traj
+            self.last_trajectory_verify = None
+
+        verify = None
+        try:
+            verify = self.verify_trajectory_collision(
+                source="timed",
+                check_segments=True,
+                stride=1,
+                max_samples=0,
+                store=True,
+                attach_to_traj=True,
+                triggered_by="g11_excitation",
+            )
+            traj.collision_verify = dict(verify)
+            if require_collision_ok and not verify.get("ok"):
+                with self._lock:
+                    self.last_trajectory = prev_traj
+                    self.last_trajectory_verify = prev_verify
+                raise ServiceError(
+                    "collision",
+                    "激励轨迹碰撞复核失败；减小 amplitude 或更换 center_q",
+                    409,
+                )
+        except ServiceError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if require_collision_ok:
+                with self._lock:
+                    self.last_trajectory = prev_traj
+                    self.last_trajectory_verify = prev_verify
+                raise ServiceError(
+                    "collision",
+                    f"激励轨迹碰撞复核异常: {exc}",
+                    409,
+                ) from exc
+            built.setdefault("safety", {}).setdefault("warnings", []).append(
+                f"collision verify skipped/error: {exc}"
+            )
+
+        if not store:
+            with self._lock:
+                self.last_trajectory = prev_traj
+                self.last_trajectory_verify = prev_verify
+
+        intensity_key = built.get("intensity") or "custom"
+        intensity_preset = built.get("intensity_preset")
+        label = (
+            (intensity_preset or {}).get("label")
+            if isinstance(intensity_preset, dict)
+            else None
+        )
+        out = {
+            "ok": True,
+            "kind": built.get("kind"),
+            "intensity": intensity_key,
+            "intensity_preset": intensity_preset,
+            "center_q": built.get("center_q"),
+            "start_q": built.get("start_q"),
+            "end_q": built.get("end_q"),
+            "amplitude_rad": built.get("amplitude_rad"),
+            "omega_rad_s": built.get("omega_rad_s"),
+            "phase_rad": built.get("phase_rad"),
+            "duration_s": built.get("duration_s"),
+            "dt": built.get("dt"),
+            "v_max": built.get("v_max"),
+            "a_max": built.get("a_max"),
+            "n_approach_samples": built.get("n_approach_samples"),
+            "n_excite_samples": built.get("n_excite_samples"),
+            "n_return_samples": built.get("n_return_samples"),
+            "peak_abs_qd": built.get("peak_abs_qd"),
+            "peak_abs_qdd": built.get("peak_abs_qdd"),
+            "safety": built.get("safety"),
+            "collision_verify": verify,
+            "trajectory": traj.to_dict(include_samples=False),
+            "stored": bool(store),
+            "ui_blurb": (
+                f"G11 激励 {label or intensity_key} · "
+                f"{built.get('n_excite_samples')} 点 · "
+                f"{float(built.get('duration_s') or 0):.1f}s · "
+                f"margin {limit_margin_deg:g}°"
+            ),
+        }
+        return out
+
     def dynamics_identify(
         self,
         *,
@@ -639,7 +833,11 @@ class PlanningService:
         persist: bool = True,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        from arm_planner.dynamics.identify import identify_from_samples, synthesize_samples
+        from arm_planner.dynamics.identify import (
+            format_ident_gate_failure,
+            identify_from_samples,
+            synthesize_samples,
+        )
 
         meth = str(method or "ols").lower()
         if meth not in ("ols", "rls"):
@@ -670,10 +868,40 @@ class PlanningService:
             tau_unit=tau_unit,
             include_gravity=include_gravity,
         )
-        out: dict[str, Any] = {"ok": bool(ident.get("ok")), "identification": ident}
+        quality = ident.get("quality") or {}
+        physics_ok = bool(quality.get("physics_ok", True))
+        excitation_ok = bool(quality.get("excitation_ok", True))
+        accept = bool(ident.get("ok")) and physics_ok and excitation_ok
+        out: dict[str, Any] = {
+            "ok": accept,
+            "identification": ident,
+            "quality": quality,
+            "physics": ident.get("physics"),
+            "excitation": ident.get("excitation"),
+            "warnings": ident.get("warnings") or [],
+            # Flatten common fields so Client/recipe can read without nesting.
+            "params": ident.get("params"),
+            "residual_rms": ident.get("residual_rms"),
+            "method": meth,
+            "n_samples": ident.get("n_samples"),
+            "n_joints": ident.get("n_joints"),
+        }
+        if not accept:
+            detail = format_ident_gate_failure(
+                ident,
+                gate="FAIL",
+                require_physics=True,
+                require_excitation=True,
+            )
+            out["error"] = detail.get("error") or "physics_or_excitation_gate"
+            out["message"] = detail.get("message") or "质量门禁未通过"
+            out["gate_reasons"] = detail.get("reasons") or []
+            out["gate_joint_details"] = detail.get("joint_details") or []
+            out["gate_hints"] = detail.get("hints") or []
+            out["failure_detail"] = detail
         if truth is not None:
             out["synthetic_truth"] = truth
-        if ident.get("ok") and persist:
+        if accept and persist:
             payload = {
                 "params": ident.get("params"),
                 "method": meth,
@@ -3394,6 +3622,9 @@ class PlanningService:
         - path_frames: geometric waypoints (route preview)
         - traj_frames: timed samples (executable motion)
         Playback should follow traj_frames when present.
+
+        G11 excitation may publish ``last_trajectory`` without a plan path;
+        in that case path_frames are a downsampled view of the timed samples.
         """
         with self._lock:
             robot = self.robot
@@ -3401,35 +3632,36 @@ class PlanningService:
             traj = self.last_trajectory
         if robot is None:
             raise ServiceError("model_not_loaded", "未加载机械臂模型", 400)
-        if plan is None or not plan.path:
-            raise ServiceError("not_found", "尚无规划路径", 404)
+        has_plan_path = bool(plan is not None and getattr(plan, "path", None))
+        has_traj = bool(traj is not None and getattr(traj, "samples", None))
+        if not has_plan_path and not has_traj:
+            raise ServiceError("not_found", "尚无规划路径或时间轨迹", 404)
 
         # Path polyline: show whenever we have geometric waypoints (even if timed
         # traj failed collision). Timed traj only when collision-free + success.
         path_frames: list[dict[str, Any]] = []
-        if plan.path:
-            path_frames = [self._fk_frame(robot, wp.q) for wp in plan.path]
+        if has_plan_path:
+            path_frames = [self._fk_frame(robot, wp.q) for wp in plan.path]  # type: ignore[union-attr]
         traj_frames: list[dict[str, Any]] = []
         traj_meta: dict[str, Any] = {}
         with self._lock:
             stored_cv = self.last_trajectory_verify
         cv = traj.collision_verify if traj is not None else stored_cv
-        traj_ok = traj is not None and traj.samples and (
-            cv is None or cv.get("ok") is not False
-        )
-        if traj_ok and plan.success:
+        traj_ok = has_traj and (cv is None or cv.get("ok") is not False)
+        plan_ok = (not has_plan_path) or bool(getattr(plan, "success", False))
+        if traj_ok and plan_ok:
             traj_frames = [
                 self._fk_frame(robot, s.q, t=s.t, qd=s.qd, qdd=s.qdd)
                 for s in traj.samples  # type: ignore[union-attr]
             ]
             traj_meta = {
-                "duration": float(traj.duration),
-                "dt": float(traj.dt),
-                "method": traj.method,
-                "n_samples": int(traj.n_samples),
+                "duration": float(traj.duration),  # type: ignore[union-attr]
+                "dt": float(traj.dt),  # type: ignore[union-attr]
+                "method": traj.method,  # type: ignore[union-attr]
+                "n_samples": int(traj.n_samples),  # type: ignore[union-attr]
             }
-            if traj.collision_verify is not None:
-                cv = traj.collision_verify
+            if traj.collision_verify is not None:  # type: ignore[union-attr]
+                cv = traj.collision_verify  # type: ignore[union-attr]
                 traj_meta["collision_verify"] = {
                     "ok": bool(cv.get("ok")),
                     "source": cv.get("source"),
@@ -3452,10 +3684,34 @@ class PlanningService:
                 "auto": bool(cv.get("auto")),
             }
 
+        # Excitation-only: no RRT path — paint a thinned polyline from traj samples.
+        if not path_frames and traj_frames:
+            n = len(traj_frames)
+            stride = max(1, n // 40) if n > 40 else 1
+            path_frames = [
+                traj_frames[i]
+                for i in range(0, n, stride)
+                if i < n
+            ]
+            if path_frames and path_frames[-1] is not traj_frames[-1]:
+                path_frames.append(traj_frames[-1])
+
+        job_id = (
+            getattr(plan, "job_id", None)
+            if plan is not None
+            else getattr(traj, "job_id", None) if traj is not None else None
+        )
+        algorithm = (
+            getattr(plan, "algorithm", None)
+            if plan is not None
+            else getattr(traj, "method", None) if traj is not None else None
+        )
+        success = bool(plan.success) if plan is not None else bool(traj_frames)
+
         out: dict[str, Any] = {
-            "job_id": plan.job_id,
-            "algorithm": plan.algorithm,
-            "success": plan.success,
+            "job_id": job_id,
+            "algorithm": algorithm,
+            "success": success,
             "path_frames": path_frames,
             "traj_frames": traj_frames,
             "trajectory": traj_meta,
@@ -3463,8 +3719,9 @@ class PlanningService:
             "frames": traj_frames if traj_frames else path_frames,
             "obstacles": self._scene_obstacles(),
             "tool": self.get_tool(),
-            "tree": plan.tree.to_dict() if plan.tree else None,
+            "tree": plan.tree.to_dict() if plan is not None and plan.tree else None,
             "collision_verify": traj_meta.get("collision_verify"),
+            "source": "trajectory" if (traj_frames and not has_plan_path) else "plan",
         }
         out.update(self._viz_meta())
         return out

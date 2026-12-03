@@ -171,10 +171,14 @@
         </div>
 
         <details class="adv">
-          <summary>原始 JSON</summary>
-          <div class="subhead">Model</div>
+          <summary><span class="adv-title">原始 JSON</span></summary>
+          <div class="subhead json-subhead-row">Model
+            <button type="button" class="btn ghost compact json-copy-btn" data-copy-json="#modelBox" title="复制 Model JSON">复制</button>
+          </div>
           <pre id="modelBox" class="mono">未加载</pre>
-          <div class="subhead">Scene</div>
+          <div class="subhead json-subhead-row">Scene
+            <button type="button" class="btn ghost compact json-copy-btn" data-copy-json="#sceneBox" title="复制 Scene JSON">复制</button>
+          </div>
           <pre id="sceneBox" class="mono"></pre>
         </details>
       </section>
@@ -560,7 +564,10 @@
               <div id="gplusCards" class="gplus-cards"></div>
             </details>
             <details class="adv">
-              <summary>原始报告 JSON</summary>
+              <summary>
+                <span class="adv-title">原始报告 JSON</span>
+                <button type="button" class="btn ghost compact json-copy-btn" data-copy-json="#gplusReport" title="复制原始报告 JSON">复制</button>
+              </summary>
               <pre id="gplusReport" class="gplus-report mono muted" hidden></pre>
             </details>
           </div>
@@ -685,7 +692,10 @@
             <div class="metrics-empty muted">尚无结果 · 规划后在此查看摘要</div>
           </div>
           <details class="adv metrics-raw">
-            <summary>原始 JSON</summary>
+            <summary>
+              <span class="adv-title">原始 JSON</span>
+              <button type="button" class="btn ghost compact json-copy-btn" data-copy-json="#metricsBox" title="复制原始 JSON">复制</button>
+            </summary>
             <pre id="metricsBox" class="mono">尚无结果</pre>
           </details>
         </div>
@@ -758,7 +768,10 @@
             <div class="metrics-empty muted">尚无下发命令流 · 规划出轨迹后在「高级」里点「下发预览」</div>
           </div>
           <details class="adv exec-raw">
-            <summary>原始 JSON</summary>
+            <summary>
+              <span class="adv-title">原始 JSON</span>
+              <button type="button" class="btn ghost compact json-copy-btn" data-copy-json="#execBox" title="复制原始 JSON">复制</button>
+            </summary>
             <pre id="execBox" class="mono exec-box">尚无结果</pre>
           </details>
         </div>
@@ -1305,7 +1318,7 @@
 
   <script src="/js/api.js?v=20261129p5"></script>
   <script src="/js/viz3d.js?v=20261201teachTour1"></script>
-  <script src="/js/tours.js?v=20261203teachSteps"></script>
+  <script src="/js/tours.js?v=20261203g11motion"></script>
   <script src="/js/gplus.js?v=20261202gplus7"></script>
   <script src="/js/app.js?v=20261202gplus6"></script>
 </body>

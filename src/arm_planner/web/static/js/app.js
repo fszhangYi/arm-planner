@@ -184,6 +184,49 @@ function copyVec3(key) {
   }
 }
 
+async function copyTextToClipboard(text, okMsg) {
+  const t = text == null ? "" : String(text);
+  const empty =
+    !t.trim() ||
+    t === "尚无结果" ||
+    t === "未加载" ||
+    t === "尚无结果。";
+  if (empty) {
+    notify("没有可复制的 JSON", "warn", 1800);
+    return false;
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(t);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = t;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    notify(okMsg || "已复制 JSON", "ok", 1600);
+    return true;
+  } catch (e) {
+    notify("复制失败: " + (e.message || String(e)), "err", 2200);
+    return false;
+  }
+}
+
+document.addEventListener("click", function (ev) {
+  const btn = ev.target && ev.target.closest && ev.target.closest("[data-copy-json]");
+  if (!btn) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const sel = btn.getAttribute("data-copy-json");
+  const el = sel ? document.querySelector(sel) : null;
+  const text = el ? el.value || el.textContent || "" : "";
+  copyTextToClipboard(text, "JSON 已复制");
+});
+
 function readStartPose() {
   return {
     xyz: readVec3("startXyz"),
@@ -2200,8 +2243,99 @@ async function refreshVizFromLast(opts) {
     }
     drawEndpointPosesLive();
     syncVizRouteControls();
+    return viz;
   } catch (_) {
     await previewArmAtStart(opts);
+    return null;
+  }
+}
+
+function _dialectNominalFrames(payload) {
+  payload = payload || {};
+  if (payload.commands_truncated || (payload.summary && payload.summary.commands_truncated)) {
+    return null;
+  }
+  let nominal = Array.isArray(payload.nominal) ? payload.nominal : null;
+  if ((!nominal || !nominal.length) && Array.isArray(payload.commands)) {
+    nominal = [];
+    for (let i = 0; i < payload.commands.length; i++) {
+      const c = payload.commands[i];
+      if (!c) continue;
+      const op = String(c.op || "");
+      if (
+        op !== "tt_add_joint" &&
+        op !== "writeServoj" &&
+        op !== "writeTrajectoryPoint"
+      ) {
+        continue;
+      }
+      const q = c.joints_rad || c.q_rad || c.positions;
+      if (!Array.isArray(q) || !q.length) continue;
+      nominal.push({
+        t: c.t != null ? Number(c.t) : nominal.length * 0.008,
+        q_rad: q,
+      });
+    }
+  }
+  if (!nominal || nominal.length < 2) return null;
+  const frames = [];
+  for (let i = 0; i < nominal.length; i++) {
+    const n = nominal[i];
+    const q = n.q_rad || n.q || n.joints_rad;
+    if (!Array.isArray(q) || !q.length) continue;
+    frames.push({ t: n.t != null ? Number(n.t) : i * 0.008, q: q.slice() });
+  }
+  return frames.length >= 2 ? frames : null;
+}
+
+async function syncCanvasAfterDialect(payload) {
+  payload = payload || {};
+  try {
+    const viz = (await refreshVizFromLast({ keepCamera: true, fitCamera: false })) || {};
+    const dialectFrames = _dialectNominalFrames(payload);
+    if (dialectFrames && ArmViz.showWorkspace) {
+      const n = dialectFrames.length;
+      const stride = n > 40 ? Math.max(1, Math.floor(n / 40)) : 1;
+      const path = [];
+      for (let i = 0; i < n; i += stride) path.push(dialectFrames[i]);
+      if (path.length && path[path.length - 1] !== dialectFrames[n - 1]) {
+        path.push(dialectFrames[n - 1]);
+      }
+      const data = Object.assign({}, viz, {
+        path_frames: path,
+        traj_frames: dialectFrames,
+        frames: dialectFrames,
+        source: "dialect",
+        trajectory: Object.assign({}, viz.trajectory || {}, {
+          n_samples: dialectFrames.length,
+          duration: dialectFrames[dialectFrames.length - 1].t,
+          method: "dialect_nominal",
+        }),
+      });
+      ArmViz.showWorkspace(data, { keepCamera: true, fitCamera: false });
+      drawEndpointPosesLive();
+      syncVizRouteControls();
+    }
+    const src = document.getElementById("playSource");
+    if (src) src.value = "trajectory";
+    if (ArmViz.setPlayMode) ArmViz.setPlayMode("trajectory");
+    if (ArmViz.restartPlayback) ArmViz.restartPlayback();
+    paused = false;
+    if (ArmViz.setPaused) ArmViz.setPaused(false);
+    const btnPause = document.getElementById("btnPause");
+    if (btnPause) btnPause.textContent = "暂停";
+    const n =
+      (dialectFrames && dialectFrames.length) ||
+      (viz && viz.traj_frames && viz.traj_frames.length) ||
+      (viz && viz.path_frames && viz.path_frames.length) ||
+      0;
+    notify(
+      "方言轨迹已同步三维画布" + (n ? " · " + n + " 采样" : ""),
+      "ok",
+      1800
+    );
+  } catch (e) {
+    notify("方言轨迹同步画布失败: " + (e.message || String(e)), "warn", 2200);
   }
 }
 
@@ -3316,15 +3450,22 @@ async function previewAdapterTranslation(opts) {
       const execTab = document.querySelector('.tab[data-tab="exec"]');
       if (execTab) execTab.click();
     }
+    await syncCanvasAfterDialect(preview);
     const sum = preview.summary || {};
     const n =
       sum.n_waypoints != null
         ? sum.n_waypoints
         : sum.n_servoj != null
           ? sum.n_servoj
-          : 0;
+          : sum.n_tt != null
+            ? sum.n_tt
+            : 0;
     const opLabel =
-      adapterId === "cs66_trajectory" ? "writeTrajectoryPoint" : "writeServoj";
+      adapterId === "cs66_trajectory"
+        ? "writeTrajectoryPoint"
+        : adapterId === "ec616_tt"
+          ? "tt_add_joint"
+          : "writeServoj";
     if (st) {
       st.textContent =
         "Adapter 预览 · " +
@@ -3333,7 +3474,7 @@ async function previewAdapterTranslation(opts) {
         n +
         " 个 " +
         opLabel +
-        "（不连真机）";
+        "（已同步三维画布）";
     }
     return preview;
   } catch (e) {
@@ -4313,11 +4454,12 @@ async function exportExecutionContract() {
     }
     const raw = document.querySelector("#tab-exec details.exec-raw");
     if (raw) raw.open = true;
+    await syncCanvasAfterDialect(out);
     if (st) {
       st.textContent =
         "契约已导出 · nominal " +
         (out.n_nominal || 0) +
-        "（见原始 JSON）";
+        " · 已同步三维画布";
     }
     return out;
   } catch (e) {

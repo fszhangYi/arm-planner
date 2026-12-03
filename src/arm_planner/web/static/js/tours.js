@@ -75,7 +75,7 @@
       title: "G11 动力学辨识步骤",
       badge: "G+",
       minutes: 4,
-      summary: "逐步介绍采数→交卷→落盘；示教不代跑。配方 ec616_gplus_g11。",
+      summary: "逐步介绍激励发生器→采数→identify→交卷；示教不代跑。配方 ec616_gplus_g11。",
     },
     {
       id: "gplus_prep",
@@ -331,28 +331,28 @@
     ],
     G11: [
       {
-        title: "Planner 加载构型",
-        body: "G11 辨识结果写入当前构型 dynamics.yaml；需先 load-profile。",
+        title: "加载构型",
+        body: "落盘写入当前构型 dynamics.yaml。",
         expect: "robot 已加载",
-        ui: "顶栏构型",
+        ui: "顶栏构型 / 配方①",
       },
       {
-        title: "Client 激励采力矩",
-        body: "配方 ec616_gplus_g11：record/start → 激励运动 → samples → stop。",
-        expect: "samples 含 t,q,qd,qdd,tau",
+        title: "专用激励 + 导出",
+        body: "②多正弦（限位/v·a/碰撞）→ ③ export；无起终点 RRT。",
+        expect: "commands 非空",
         ui: "arm-client 配方 G11",
       },
       {
-        title: "交卷 OLS/RLS 辨识",
-        body: "POST G11/analyze；dry_run 可用合成样本验收算法。",
-        expect: "gate PASS/WARN/FAIL + residual_rms",
-        ui: "G+ / API analyze",
+        title: "pull 执行并采 τ",
+        body: "④ sample_dynamics；R2 安全门闩仍生效。",
+        expect: "dynamics.samples",
+        ui: "arm-client 配方 G11",
       },
       {
-        title: "持久化与复核",
-        body: "成功辨识写入 profile dynamics.yaml；GET params 复核。",
-        expect: "persisted_to 非空",
-        ui: "GET /api/model/dynamics/params",
+        title: "identify → analyze 交卷",
+        body: "⑤试算；⑥ analyze 门禁+可选落盘。",
+        expect: "gate PASS/WARN/FAIL",
+        ui: "G+ / API",
       },
     ],
   };
@@ -849,7 +849,7 @@
         {
           title: "打开 G+",
           body:
-            "点哪里：顶栏 G+ → G11。期望：卡上「怎么做」可读。示教介绍采数/交卷/落盘子步骤，不代跑。",
+            "点哪里：顶栏 G+ → G11。期望：卡上「怎么做」可读。示教介绍 R1 链采数/identify/交卷，不代跑。",
           selector: "#btnGplus",
           wf: "plan",
           run: async function () {
@@ -861,7 +861,7 @@
       pushGplusTeachWalk(g11, "G11", "hw");
       g11.push({
         title: "回到 Client 实操",
-        body: "真机/ dry_run 采数在 Client 配方 ec616_gplus_g11；学完后自行逐步运行。",
+        body: "Client 配方 ec616_gplus_g11：load→excitation→export→pull→identify→analyze。",
         selector: "#gplusSummary",
         wf: "plan",
         nextLabel: "完成",

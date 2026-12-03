@@ -314,7 +314,19 @@ html, body {
   min-width: 0;
   line-height: 1.45;
 }
+.adv summary .json-copy-btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
 .adv summary .legend { margin-left: auto; flex-shrink: 0; }
+.json-subhead-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.json-subhead-row .json-copy-btn {
+  margin-left: auto;
+}
 .adv[open] summary { margin-bottom: 10px; color: var(--text); }
 .topbar-actions { display: flex; gap: 8px; align-items: center; }
 .profile-select {
